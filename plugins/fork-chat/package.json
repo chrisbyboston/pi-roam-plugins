@@ -1,0 +1,17 @@
+{
+	"name": "@chrisbyboston/pi-roam-fork-chat",
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Adds a fork icon beside Copy under each finished answer to create a new chat with the history up to that point, named with a (1) iterator.",
+	"license": "MIT",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"scripts": {
+		"test": "node --test \"test/*.test.ts\"",
+		"check": "pi-roam plugin check ."
+	}
+}
