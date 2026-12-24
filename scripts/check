@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PLUGIN_DIR="$REPO_ROOT/plugins/fork-chat"
+
+echo "==> Checking plugin manifest & rules"
+pi-roam plugin check "$PLUGIN_DIR"
+
+echo "==> Running unit & property-based tests"
+node --test "$PLUGIN_DIR/test/naming.test.ts" "$PLUGIN_DIR/test/entries.property.test.ts"
+
+echo "==> Running hermetic E2E test against Pi Roam testServer"
+PI_ROAM_DIR="${PI_ROAM_DIR:-}"
+if [ -z "$PI_ROAM_DIR" ]; then
+	CURRENT="$HOME/.local/share/pi-roam/current/node_modules/@earendil-works/pi-roam"
+	if [ -d "$CURRENT" ]; then
+		PI_ROAM_DIR="$CURRENT"
+	fi
+fi
+
+if [ -z "$PI_ROAM_DIR" ] || [ ! -d "$PI_ROAM_DIR" ]; then
+	echo "error: Pi Roam installation not found; set PI_ROAM_DIR to @earendil-works/pi-roam" >&2
+	exit 1
+fi
+
+MODULES_DIR="$(cd "$PI_ROAM_DIR/../.." && pwd)"
+LINK_PATH="$PLUGIN_DIR/node_modules"
+CREATED_LINK=0
+cleanup() {
+	if [ "$CREATED_LINK" -eq 1 ] && [ -L "$LINK_PATH" ]; then
+		rm -f "$LINK_PATH"
+	fi
+}
+trap cleanup EXIT
+
+if [ ! -e "$LINK_PATH" ]; then
+	ln -s "$MODULES_DIR" "$LINK_PATH"
+	CREATED_LINK=1
+fi
+
+node --disable-warning=ExperimentalWarning \
+	--import "$PI_ROAM_DIR/dist/src/api/v1/testing-register.js" \
+	--test --test-timeout=60000 \
+	"$PLUGIN_DIR/test/e2e.test.ts"

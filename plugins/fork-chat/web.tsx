@@ -44,6 +44,7 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const action = useAction(held);
 	const [busy, setBusy] = useState(false);
+	const [errorText, setErrorText] = useState<string | undefined>(undefined);
 
 	const session =
 		(route.kind === "target" || route.kind === "at") && route.target.kind === "workspace"
@@ -54,10 +55,17 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 	const onFork = useCallback(() => {
 		if (held === undefined || session === undefined || timestamp === undefined || busy) return;
 		setBusy(true);
+		setErrorText(undefined);
 		void action
 			.run(async (ctx) => {
 				const result = await held.plain.fork({ session, timestamp }, ctx);
 				links.open({ kind: "workspace", workspace: result.session });
+			})
+			.then((res) => {
+				if (res.kind === "failed") {
+					console.error("[fork-chat] failed:", res.error);
+					setErrorText(res.error);
+				}
 			})
 			.finally(() => {
 				setBusy(false);
@@ -68,35 +76,46 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 		return <BuiltIn {...props} />;
 	}
 
+	const shownError = errorText ?? action.error;
 	const label = busy
 		? "Forking chat…"
-		: action.error !== undefined
-			? `Fork failed: ${action.error}`
+		: shownError !== undefined
+			? `Fork failed: ${shownError}`
 			: "Fork chat from here";
 
 	const forkButton = (
-		<Tooltip.Root disabled={narrow}>
-			<Tooltip.Trigger
-				render={
-					<IconButton
-						aria-busy={busy || undefined}
-						aria-label={label}
-						data-fork-chat=""
-						disabled={busy}
-						onClick={onFork}
-						onMouseDown={keepFocus}
-						onPointerDown={keepFocus}
-					>
-						<CallSplitIcon />
-					</IconButton>
-				}
-			/>
-			<Tooltip.Portal>
-				<Tooltip.Positioner>
-					<Tooltip.Popup>{label}</Tooltip.Popup>
-				</Tooltip.Positioner>
-			</Tooltip.Portal>
-		</Tooltip.Root>
+		<>
+			<Tooltip.Root disabled={narrow}>
+				<Tooltip.Trigger
+					render={
+						<IconButton
+							aria-busy={busy || undefined}
+							aria-label={label}
+							data-fork-chat=""
+							disabled={busy}
+							onClick={onFork}
+							onMouseDown={keepFocus}
+							onPointerDown={keepFocus}
+						>
+							<CallSplitIcon />
+						</IconButton>
+					}
+				/>
+				<Tooltip.Portal>
+					<Tooltip.Positioner>
+						<Tooltip.Popup>{label}</Tooltip.Popup>
+					</Tooltip.Positioner>
+				</Tooltip.Portal>
+			</Tooltip.Root>
+			{shownError !== undefined ? (
+				<span
+					role="alert"
+					style={{ fontSize: "12px", color: "var(--semantic-color-text-danger, #c62828)", marginInline: "4px" }}
+				>
+					{shownError}
+				</span>
+			) : null}
+		</>
 	);
 
 	return (

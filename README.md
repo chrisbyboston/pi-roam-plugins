@@ -28,6 +28,14 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 
 - **[`fork-chat`](plugins/fork-chat/)** (`chrisbyboston.fork-chat`) — Adds a fork icon beside **Copy** under each finished answer to create a new chat named `<Original Name> (1)` (incrementing `(2)`, `(3)`, etc.) with the history copied up to that answer.
 
+## Checks
+
+Run the full check suite (manifest check, unit/property-based tests, and hermetic E2E against a real isolated Pi Roam `testServer`):
+
+```sh
+./scripts/check
+```
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

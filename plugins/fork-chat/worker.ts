@@ -1,7 +1,7 @@
 // Worker facet for Fork Chat: reads fork-aware transcript entries up to a target answer
 // and appends them into a new session's main conversation with remapped `head` and `edits` IDs.
 
-import type { ContextEdit, EntryDraft, EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import type { EntryId } from "@earendil-works/pi-durable";
 import {
 	type Admission,
 	type Admit,
@@ -18,7 +18,8 @@ import {
 import { type ConversationKey, conversationId } from "@earendil-works/pi-roam/v1/harness";
 import type { Conversation } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
-import { type ForkEntry, ForkWorker, type IdPair } from "./contract.ts";
+import { ForkWorker, type IdPair } from "./contract.ts";
+import { takeBoundedPage, toEntryDraft } from "./entries.ts";
 
 const DEFAULT_PAGE = 25;
 const MAX_PAGE_BYTES = 512 * 1024;
@@ -91,23 +92,7 @@ export default defineFacet((host) => {
 						ctx,
 					);
 
-					const entries: ForkEntry[] = [];
-					let bytes = 0;
-					let truncatedBySize = false;
-					let lastId: EntryId | null = after ?? null;
-
-					for (const record of page.items) {
-						const serialized = serializeEntry(record);
-						const size = JSON.stringify(serialized).length;
-						if (entries.length > 0 && bytes + size > MAX_PAGE_BYTES) {
-							truncatedBySize = true;
-							break;
-						}
-						entries.push(serialized);
-						bytes += size;
-						lastId = record.id;
-					}
-
+					const { entries, lastId, truncatedBySize } = takeBoundedPage(page.items, MAX_PAGE_BYTES, after);
 					const done = !truncatedBySize && page.next === undefined;
 					return { cutoff: resolvedCutoff, entries, lastId, done };
 				},
@@ -162,43 +147,4 @@ async function findAnswerByTimestamp(
 		if (page.next === undefined) return undefined;
 		cursor = page.next;
 	}
-}
-
-function serializeEntry(record: EntryRecord): ForkEntry {
-	return {
-		oldId: record.id,
-		kind: record.kind,
-		...(record.model === undefined ? {} : { model: record.model }),
-		...(record.data === undefined ? {} : { data: record.data }),
-		...(record.head === undefined ? {} : { head: record.head }),
-		...(record.edits === undefined ? {} : { edits: record.edits }),
-	};
-}
-
-function toEntryDraft(item: ForkEntry, map: ReadonlyMap<number, EntryId>): EntryDraft {
-	let head: EntryId | "self" | undefined;
-	if (item.head !== undefined) {
-		if (item.head === item.oldId) head = "self";
-		else head = map.get(item.head);
-	}
-
-	let edits: ContextEdit[] | undefined;
-	if (item.edits !== undefined && item.edits.length > 0) {
-		const remapped: ContextEdit[] = [];
-		for (const raw of item.edits as readonly ContextEdit[]) {
-			const mappedTarget = map.get(raw.target);
-			if (mappedTarget === undefined) continue;
-			if (raw.action === "omit") remapped.push({ target: mappedTarget, action: "omit" });
-			else remapped.push({ target: mappedTarget, action: "replace", messages: raw.messages });
-		}
-		if (remapped.length > 0) edits = remapped;
-	}
-
-	return {
-		kind: item.kind,
-		...(item.model === undefined ? {} : { model: item.model as EntryDraft["model"] }),
-		...(item.data === undefined ? {} : { data: item.data as EntryDraft["data"] }),
-		...(head === undefined ? {} : { head }),
-		...(edits === undefined ? {} : { edits }),
-	};
 }
