@@ -1,0 +1,152 @@
+// Pure prompt formatting, transcript serialization, assistant text extraction, and handoff naming helpers.
+
+import type { EntryRecord } from "@earendil-works/pi-durable";
+
+const MAX_NAME_LENGTH = 200;
+const HANDOFF_SUFFIX = / \(handoff (\d+)\)$/;
+const FORK_SUFFIX = / \((\d+)\)$/;
+
+/** Pi Roam's structured compaction checkpoint format, adapted for handoff summaries. */
+export const HANDOFF_CHECKPOINT_FORMAT = `The messages above are a conversation to summarize for a fresh session handoff. Create a structured context checkpoint summary that the next assistant will use to continue the work. If the conversation starts with an earlier summary, preserve its relevant information and fold the newer messages into it.
+
+Do NOT call any tools. Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.
+
+Use this EXACT format:
+
+## Goal
+[What is the user trying to accomplish?]
+
+## Constraints & Preferences
+- [Any constraints, preferences, or requirements mentioned by the user]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Next Steps
+1. [Ordered list of what should happen next]
+
+## Critical Context
+- [Exact file paths, commands, identifiers, error messages, and facts needed to continue]`;
+
+/** Strip a trailing ` (handoff N)` or ` (N)` iterator suffix (only positive integers). */
+export function baseNameForHandoff(name: string): string {
+	const trimmed = name.trim();
+	const h = HANDOFF_SUFFIX.exec(trimmed);
+	if (h !== null) {
+		const n = Number(h[1]);
+		if (Number.isSafeInteger(n) && n >= 1) return trimmed.slice(0, h.index);
+	}
+	const f = FORK_SUFFIX.exec(trimmed);
+	if (f !== null) {
+		const n = Number(f[1]);
+		if (Number.isSafeInteger(n) && n >= 1) return trimmed.slice(0, f.index);
+	}
+	return trimmed || "Chat";
+}
+
+/**
+ * Compute the next handoff session name: `<base> (handoff 1)`, `<base> (handoff 2)`, etc.
+ * Picks the smallest unused positive integer iterator among existing sibling names.
+ */
+export function nextHandoffName(sourceName: string, siblingNames: Iterable<string>, maxLength = MAX_NAME_LENGTH): string {
+	const rawBase = baseNameForHandoff(sourceName);
+	const prefix = `${rawBase} (handoff `;
+	const used = new Set<number>();
+	for (const sibling of siblingNames) {
+		if (!sibling.startsWith(prefix) || !sibling.endsWith(")")) continue;
+		const inner = sibling.slice(prefix.length, -1);
+		if (!/^\d+$/.test(inner)) continue;
+		const n = Number(inner);
+		if (Number.isSafeInteger(n) && n >= 1) used.add(n);
+	}
+	let n = 1;
+	while (used.has(n)) n += 1;
+	const suffix = ` (handoff ${n})`;
+	const base =
+		rawBase.length + suffix.length > maxLength
+			? rawBase.slice(0, Math.max(1, maxLength - suffix.length)).trimEnd()
+			: rawBase;
+	return `${base}${suffix}`;
+}
+
+/** Extract plain text from a message content string or content block array (omitting thinking blocks). */
+function contentText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const block of content) {
+		if (block === null || typeof block !== "object") continue;
+		const record = block as { type?: unknown; text?: unknown; name?: unknown; arguments?: unknown };
+		if (record.type === "text" && typeof record.text === "string" && record.text.length > 0) {
+			parts.push(record.text);
+		} else if (record.type === "toolCall" && typeof record.name === "string") {
+			const args = record.arguments === undefined ? "" : `(${JSON.stringify(record.arguments)})`;
+			parts.push(`[Tool call: ${record.name}${args}]`);
+		}
+	}
+	return parts.join("\n");
+}
+
+/**
+ * Serialize Durable transcript entries into plain text for the handoff summarizer.
+ * System messages and thinking blocks are omitted so the summarizer reads a clean transcript
+ * instead of continuing the conversation or exceeding the original context size.
+ */
+export function serializeForHandoff(entries: readonly Pick<EntryRecord, "model">[]): string {
+	const lines: string[] = [];
+	for (const entry of entries) {
+		const modelMessages = entry.model;
+		if (!Array.isArray(modelMessages)) continue;
+		for (const raw of modelMessages) {
+			if (raw === null || typeof raw !== "object") continue;
+			const message = raw as { role?: unknown; content?: unknown; toolName?: unknown };
+			if (message.role === "system") continue;
+			const text = contentText(message.content).trim();
+			if (text.length === 0) continue;
+			if (message.role === "user") {
+				lines.push(`[User]: ${text}`);
+			} else if (message.role === "assistant") {
+				lines.push(`[Assistant]: ${text}`);
+			} else if (message.role === "toolResult") {
+				const name = typeof message.toolName === "string" ? message.toolName : "tool";
+				lines.push(`[Tool result (${name})]: ${text}`);
+			}
+		}
+	}
+	return lines.join("\n\n");
+}
+
+/**
+ * Build the single-shot prompt sent to the helper conversation.
+ * When `instructions` is non-blank, adds an explicit keep-vs-drop focus directive.
+ */
+export function buildHandoffPrompt(transcriptText: string, instructions?: string): string {
+	const focusText = instructions?.trim();
+	const focusBlock =
+		focusText === undefined || focusText.length === 0
+			? ""
+			: `\n\nHandoff intent: ${focusText}\nPrioritize information, file paths, decisions, constraints, and open questions that matter for this intent. Drop unrelated dead ends, superseded explorations, and verbose tool output that are not needed for it.`;
+	return `<conversation>\n${transcriptText}\n</conversation>\n\n${HANDOFF_CHECKPOINT_FORMAT}${focusBlock}`;
+}
+
+/** Extract visible assistant text from a committed assistant entry. */
+export function extractAssistantText(entry: Pick<EntryRecord, "model"> | undefined): string {
+	const message = entry?.model?.[0];
+	if (message === undefined || message === null || message.role !== "assistant") return "";
+	if (!Array.isArray(message.content)) return "";
+	return message.content
+		.flatMap((part) => (part !== null && typeof part === "object" && part.type === "text" && typeof part.text === "string" ? [part.text] : []))
+		.join("")
+		.trim();
+}

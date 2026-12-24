@@ -1,0 +1,156 @@
+// Worker facet for Handoff Chat:
+// - `readContextUpTo`: resolves the target answer's EntryId, reads Durable's active fork-aware context
+//   as of that entry (`conversation.context(ctx, { at })`), and serializes it to plain text.
+// - `runHandoff`: runs a single-shot summarization turn in an unregistered helper conversation inside the
+//   NEW session (keeping the original session untouched), then writes the resulting summary to the new
+//   session's main conversation via `main.reset(handoffText)` ("Context handed off").
+
+import type { EntryId } from "@earendil-works/pi-durable";
+import {
+	type Admission,
+	type Admit,
+	allow,
+	AssistantEntry,
+	type Context,
+	constant,
+	defineFacet,
+	deny,
+	invalid,
+	type PiRoamPrincipal,
+	until,
+} from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { Conversation } from "@earendil-works/pi-roam/v1/worker";
+import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import { HandoffWorker, MAX_TRANSCRIPT_LENGTH } from "./contract.ts";
+import { buildHandoffPrompt, extractAssistantText, serializeForHandoff } from "./prompt.ts";
+
+const FIND_SCAN_PAGE = 64;
+const TRUNCATION_NOTICE = "[earlier messages truncated]\n\n";
+
+const SERVER: Admission<Record<string, never>> = allow({});
+const NOT_SERVER: Admission<never> = deny("handoff-chat: worker endpoint takes server only");
+
+const serverOnly: Admit<typeof HandoffWorker, PiRoamPrincipal> = (_params, principal) =>
+	constant(principal.kind === "server" ? SERVER : NOT_SERVER);
+
+export default defineFacet((host) => {
+	host.serve(
+		HandoffWorker,
+		(_params, _principal, _admitted, self) => {
+			const harness = self.registry(SessionHarness);
+			const settings = self.registry(SessionSettings);
+
+			const open = async (ctx: Context): Promise<OpenHarness> => {
+				const opened = (await until(harness, (value) => value !== undefined, ctx))!;
+				if (opened.closing) throw invalid("args", "handoff-chat: session work has ended");
+				return opened;
+			};
+
+			const keyOf = async (asked: ConversationKey | undefined, ctx: Context): Promise<ConversationKey> => {
+				if (asked !== undefined) return asked;
+				const known = await until(settings, (value) => value !== undefined, ctx);
+				if (known === null || known === undefined) throw invalid("args", "handoff-chat: no session settings here");
+				if (!known.known || known.ended) throw invalid("args", "handoff-chat: session work has ended");
+				return known.main;
+			};
+
+			const conversationOf = async (opened: OpenHarness, key: ConversationKey, ctx: Context): Promise<Conversation> => {
+				const found = await opened.durable.conversation(conversationId(key), ctx);
+				if (found === undefined) throw invalid("args", `handoff-chat: conversation ${key} does not exist`);
+				return found;
+			};
+
+			return {
+				readContextUpTo: async ({ conversation, timestamp }, ctx) => {
+					const opened = await open(ctx);
+					const key = await keyOf(conversation, ctx);
+					const target = await conversationOf(opened, key, ctx);
+
+					const cutoff = await findAnswerByTimestamp(target, timestamp, ctx);
+					if (cutoff === undefined) {
+						throw invalid("args", "handoff-chat: could not find that answer in this conversation");
+					}
+
+					const view = await target.context(ctx, { at: cutoff });
+					let transcriptText = serializeForHandoff(view.entries);
+					if (transcriptText.length > MAX_TRANSCRIPT_LENGTH) {
+						const keep = MAX_TRANSCRIPT_LENGTH - TRUNCATION_NOTICE.length;
+						transcriptText = `${TRUNCATION_NOTICE}${transcriptText.slice(-keep)}`;
+					}
+
+					return { cutoff, transcriptText };
+				},
+
+				runHandoff: async ({ transcriptText, instructions }, ctx) => {
+					const opened = await open(ctx);
+					await opened.ready(ctx);
+
+					const mainKey = await keyOf(undefined, ctx);
+					const main = await conversationOf(opened, mainKey, ctx);
+					const mainAgent = await main.agent(ctx);
+					if (mainAgent.model === undefined) {
+						throw invalid("args", "handoff-chat: no model is configured for this session");
+					}
+
+					// Create an unregistered ownerless helper conversation inside the NEW session.
+					// It inherits the session's model/auth and stays hidden from the sidebar and subagent list.
+					const helper = await opened.durable.createConversation({ ownership: { kind: "ownerless" } }, ctx);
+					const prompt = buildHandoffPrompt(transcriptText, instructions);
+
+					const submissionId = await opened.submit(
+						conversationKey(helper.id),
+						{
+							text: prompt,
+							requestId: `handoff:${helper.id}:${Date.now()}`,
+							author: { kind: "plugin", plugin: "chrisbyboston.handoff-chat", name: "handoff" },
+						},
+						ctx,
+					);
+
+					const sub = await opened.durable.submission(submissionId, ctx);
+					if (sub === undefined) {
+						throw invalid("args", "handoff-chat: summary submission was not found");
+					}
+					const settled = await sub.wait(ctx);
+					if (settled.type !== "input" || settled.status !== "done") {
+						const detail = "detail" in settled && settled.detail !== undefined ? `: ${settled.detail}` : "";
+						throw invalid("args", `handoff-chat: summary generation did not complete (${settled.status}${detail})`);
+					}
+
+					const answerEntry = await helper.commit((tx) => tx.entry(settled.answer), ctx);
+					const handoffText = extractAssistantText(answerEntry);
+					if (handoffText.length === 0) {
+						throw invalid("args", "handoff-chat: summary model returned an empty handoff");
+					}
+
+					// Write a native `pi.reset` marker on the new session's main conversation ("Context handed off").
+					await main.reset(handoffText, ctx);
+					await main.waitForIdle(ctx);
+					return { chars: handoffText.length };
+				},
+			};
+		},
+		{ admit: serverOnly },
+	);
+});
+
+async function findAnswerByTimestamp(
+	conversation: Conversation,
+	timestamp: number,
+	ctx: Context,
+): Promise<EntryId | undefined> {
+	let cursor: Parameters<Conversation["entries"]>[2];
+	while (true) {
+		const page = await conversation.entries({ order: "descending" }, FIND_SCAN_PAGE, cursor, ctx);
+		for (const entry of page.items) {
+			if (!AssistantEntry.is(entry)) continue;
+			const message = entry.model?.[0];
+			if (message?.role === "assistant" && message.timestamp === timestamp) {
+				return entry.id;
+			}
+		}
+		if (page.next === undefined) return undefined;
+		cursor = page.next;
+	}
+}

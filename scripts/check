@@ -4,17 +4,21 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ANSWER_ACTIONS_DIR="$REPO_ROOT/plugins/answer-actions"
 FORK_CHAT_DIR="$REPO_ROOT/plugins/fork-chat"
+HANDOFF_CHAT_DIR="$REPO_ROOT/plugins/handoff-chat"
 
 echo "==> Checking plugin manifests & rules"
 pi-roam plugin check "$ANSWER_ACTIONS_DIR"
 pi-roam plugin check "$FORK_CHAT_DIR"
+pi-roam plugin check "$HANDOFF_CHAT_DIR"
 
 echo "==> Running unit & property-based tests"
 node --test \
 	"$ANSWER_ACTIONS_DIR/test/compose.test.ts" \
 	"$FORK_CHAT_DIR/test/naming.test.ts" \
 	"$FORK_CHAT_DIR/test/entries.property.test.ts" \
-	"$FORK_CHAT_DIR/test/orchestrator.test.ts"
+	"$FORK_CHAT_DIR/test/orchestrator.test.ts" \
+	"$HANDOFF_CHAT_DIR/test/prompt.property.test.ts" \
+	"$HANDOFF_CHAT_DIR/test/orchestrator.test.ts"
 
 echo "==> Running hermetic server E2E and Chromium UI E2E tests"
 PI_ROAM_DIR="${PI_ROAM_DIR:-}"
@@ -31,19 +35,23 @@ if [ -z "$PI_ROAM_DIR" ] || [ ! -d "$PI_ROAM_DIR" ]; then
 fi
 
 MODULES_DIR="$(cd "$PI_ROAM_DIR/../.." && pwd)"
-LINK_PATH="$FORK_CHAT_DIR/node_modules"
-CREATED_LINK=0
+CREATED_LINKS=()
 cleanup() {
-	if [ "$CREATED_LINK" -eq 1 ] && [ -L "$LINK_PATH" ]; then
-		rm -f "$LINK_PATH"
-	fi
+	for link in "${CREATED_LINKS[@]}"; do
+		if [ -L "$link" ]; then
+			rm -f "$link"
+		fi
+	done
 }
 trap cleanup EXIT
 
-if [ ! -e "$LINK_PATH" ]; then
-	ln -s "$MODULES_DIR" "$LINK_PATH"
-	CREATED_LINK=1
-fi
+for dir in "$FORK_CHAT_DIR" "$HANDOFF_CHAT_DIR"; do
+	link="$dir/node_modules"
+	if [ ! -e "$link" ]; then
+		ln -s "$MODULES_DIR" "$link"
+		CREATED_LINKS+=("$link")
+	fi
+done
 
 if [ -z "${CHROMIUM_BIN:-}" ]; then
 	CHROMIUM_BIN="$(command -v chromium || command -v google-chrome || true)"
@@ -54,4 +62,6 @@ node --disable-warning=ExperimentalWarning \
 	--import "$PI_ROAM_DIR/dist/src/api/v1/testing-register.js" \
 	--test --test-timeout=60000 \
 	"$FORK_CHAT_DIR/test/e2e.test.ts" \
-	"$FORK_CHAT_DIR/test/browser.test.ts"
+	"$FORK_CHAT_DIR/test/browser.test.ts" \
+	"$HANDOFF_CHAT_DIR/test/e2e.test.ts" \
+	"$HANDOFF_CHAT_DIR/test/browser.test.ts"

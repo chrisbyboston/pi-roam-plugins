@@ -1,0 +1,17 @@
+{
+	"name": "@chrisbyboston/pi-roam-handoff-chat",
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to start a fresh session with a tailored handoff summary.",
+	"license": "MIT",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"scripts": {
+		"test": "node --test \"test/*.test.ts\"",
+		"check": "pi-roam plugin check ."
+	}
+}
