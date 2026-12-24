@@ -1,43 +1,27 @@
-// Web facet for Fork Chat: replaces `AnswerFoot` to place a matching CallSplitIcon button
-// directly beside Copy under every finished answer.
+// Web facet for Fork Chat: contributes the Fork button to `AnswerActions` (no longer replaces `AnswerFoot`).
 
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
-import {
-	CallSplitIcon,
-	Components,
-	componentOf,
-	useAction,
-	useHeld,
-	useLinks,
-	useNarrowViewport,
-} from "@earendil-works/pi-roam/v1/web";
-import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
-import { AnswerFoot, type AnswerFootProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { CallSplitIcon, useAction, useHeld, useLinks, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { useCallback, useState } from "react";
+import { answerAction, type AnswerActionProps } from "../answer-actions/contract.web.ts";
 import { ForkService } from "./contract.ts";
 
 const EMPTY_PARAMS = {};
 const NO_READ = [] as const;
-const ANSWER_KEY_PATTERN = /^a:(\d+)$/;
 
 /** Keep focus in the composer when pressing an action button (matches Copy and Quote). */
 const keepFocus = (event: { preventDefault(): void }): void => event.preventDefault();
 
 export default defineFacet((_host, self) => {
-	self.contribute(Components, [componentOf(AnswerFoot, ForkAnswerFoot, { replaces: true })]);
+	answerAction(self, {
+		id: "chrisbyboston.fork-chat.fork",
+		order: 10,
+		component: ForkButton,
+	});
 });
 
-function parseTimestamp(key: string): number | undefined {
-	const match = ANSWER_KEY_PATTERN.exec(key);
-	if (match === null) return undefined;
-	const value = Number(match[1]);
-	return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
-
-function ForkAnswerFoot(props: AnswerFootProps) {
-	const { BuiltIn, copy, answer } = props;
-	const route = useRoute();
+function ForkButton({ session, timestamp }: AnswerActionProps) {
 	const links = useLinks();
 	const narrow = useNarrowViewport();
 	const hold = useHeld(ForkService, EMPTY_PARAMS, NO_READ);
@@ -45,12 +29,6 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 	const action = useAction(held);
 	const [busy, setBusy] = useState(false);
 	const [errorText, setErrorText] = useState<string | undefined>(undefined);
-
-	const session =
-		(route.kind === "target" || route.kind === "at") && route.target.kind === "workspace"
-			? (route.target.workspace as SessionId)
-			: undefined;
-	const timestamp = parseTimestamp(answer.key);
 
 	const onFork = useCallback(() => {
 		if (held === undefined || session === undefined || timestamp === undefined || busy) return;
@@ -73,7 +51,7 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 	}, [held, session, timestamp, busy, action, links]);
 
 	if (session === undefined || timestamp === undefined || held === undefined) {
-		return <BuiltIn {...props} />;
+		return null;
 	}
 
 	const shownError = errorText ?? action.error;
@@ -83,7 +61,7 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 			? `Fork failed: ${shownError}`
 			: "Fork chat from here";
 
-	const forkButton = (
+	return (
 		<>
 			<Tooltip.Root disabled={narrow}>
 				<Tooltip.Trigger
@@ -116,17 +94,5 @@ function ForkAnswerFoot(props: AnswerFootProps) {
 				</span>
 			) : null}
 		</>
-	);
-
-	return (
-		<BuiltIn
-			{...props}
-			copy={
-				<>
-					{copy}
-					{forkButton}
-				</>
-			}
-		/>
 	);
 }

@@ -1,8 +1,7 @@
 // Server facet for Fork Chat: verifies the signed-in person's access, resolves the `<base> (N)` name
-// under a per-parent lock (preventing duplicate `(1)` names on concurrent forks), creates the new session
-// in the same parent workspace, and copies entries across workers.
+// under a per-parent lock, creates the new session in the same parent workspace, and copies entries across workers
+// via `runFork` (with explicit error logging and tested cleanup on partial failure).
 
-import type { EntryId } from "@earendil-works/pi-durable";
 import {
 	allow,
 	callerKeyOf,
@@ -13,7 +12,6 @@ import {
 	invalid,
 	type PersonId,
 	type PiRoamPrincipal,
-	type SessionId,
 	sessionOf,
 	Workspace,
 	type WorkspaceId,
@@ -21,7 +19,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { ForkService, ForkWorker, type IdPair } from "./contract.ts";
+import { ForkService, ForkWorker } from "./contract.ts";
+import { runFork } from "./fork-orchestrator.ts";
 import { nextForkName } from "./naming.ts";
 
 /** Serialize `<base> (N)` allocation + `makeWorkspace` per parent workspace so concurrent forks never collide. */
@@ -106,102 +105,92 @@ export default defineFacet((host) => {
 							agentRef.release();
 						}
 
-						// 5. Read the first page (and verify the target answer exists) BEFORE creating any session.
+						// 5. Orchestrate read → locked create → seed → cleanup with explicit logging.
 						const sourceWorker = await server.get(ForkWorker, { session });
-						let newSession: SessionId | undefined;
-						let nextName = "";
 						try {
-							const first = await sourceWorker.readPage(
+							return await runFork(
 								{
-									...(conversation === undefined ? {} : { conversation }),
-									timestamp,
-								},
-								server,
-							);
-							if (first.cutoff === null) {
-								throw invalid("args", "fork-chat: could not resolve fork point");
-							}
-
-							// 6. Atomically allocate `<base> (N)` and create the new session under the parent lock.
-							const made = await withParentLock(parentId, async () => {
-								const parentRef = await server.get(Workspace, { workspace: parentId });
-								let siblingNames: string[];
-								try {
-									const childrenWatch = await parentRef.children.watch(server);
-									await childrenWatch.stop();
-									siblingNames = childrenWatch.value.rows.map((row) => row.name);
-								} finally {
-									parentRef.release();
-								}
-								nextName = nextForkName(sourceName, siblingNames);
-
-								const things = await server.get(Things, {});
-								try {
-									return await makeWorkspace(
-										things,
-										SessionWorkspace,
-										{
-											workspace: parentId,
-											name: nextName,
-											input: {
-												shared,
-												model,
-												location: location === null ? null : { kind: "folder", location },
-												nameFromFirstMessage: false,
+									readFirstPage: () =>
+										sourceWorker.readPage(
+											{
+												...(conversation === undefined ? {} : { conversation }),
+												timestamp,
 											},
-											by: { kind: "person", person: person as PersonId },
-										},
-										server,
-									);
-								} finally {
-									things.release();
-								}
-							});
-							newSession = sessionOf(made.workspace);
+											server,
+										),
+									readNextPage: (cutoff, after) =>
+										sourceWorker.readPage(
+											{
+												...(conversation === undefined ? {} : { conversation }),
+												cutoff,
+												after,
+											},
+											server,
+										),
+									createSession: () =>
+										withParentLock(parentId, async () => {
+											const parentRef = await server.get(Workspace, { workspace: parentId });
+											let siblingNames: string[];
+											try {
+												const childrenWatch = await parentRef.children.watch(server);
+												await childrenWatch.stop();
+												siblingNames = childrenWatch.value.rows.map((row) => row.name);
+											} finally {
+												parentRef.release();
+											}
+											const nextName = nextForkName(sourceName, siblingNames);
 
-							// 7. Seed copied entries into the new session's main conversation.
-							const targetWorker = await server.get(ForkWorker, { session: newSession });
-							try {
-								let idMap: IdPair[] = [];
-								let page = first;
-								while (true) {
-									if (page.entries.length > 0) {
-										const seeded = await targetWorker.seedPage({ entries: page.entries, idMap }, server);
-										idMap = [...idMap, ...seeded.added];
-									}
-									if (page.done || page.lastId === null) break;
-									page = await sourceWorker.readPage(
-										{
-											...(conversation === undefined ? {} : { conversation }),
-											cutoff: first.cutoff as EntryId,
-											after: page.lastId,
-										},
-										server,
-									);
-								}
-							} finally {
-								targetWorker.release();
-							}
-
-							return { session: newSession, name: nextName };
-						} catch (error) {
-							// Best-effort cleanup if seeding fails after session creation.
-							if (newSession !== undefined) {
-								try {
-									const parentCleanup = await server.get(Workspace, { workspace: parentId });
-									try {
-										const move = withTicks(parentCleanup, "move");
-										if (move !== undefined) {
-											await move.removeWorkspace({ workspace: newSession }, server);
+											const things = await server.get(Things, {});
+											try {
+												const made = await makeWorkspace(
+													things,
+													SessionWorkspace,
+													{
+														workspace: parentId,
+														name: nextName,
+														input: {
+															shared,
+															model,
+															location: location === null ? null : { kind: "folder", location },
+															nameFromFirstMessage: false,
+														},
+														by: { kind: "person", person: person as PersonId },
+													},
+													server,
+												);
+												return { session: sessionOf(made.workspace), name: nextName };
+											} finally {
+												things.release();
+											}
+										}),
+									seedPage: async (newSession, entries, idMap) => {
+										const targetWorker = await server.get(ForkWorker, { session: newSession });
+										try {
+											const seeded = await targetWorker.seedPage({ entries: [...entries], idMap: [...idMap] }, server);
+											return seeded.added;
+										} finally {
+											targetWorker.release();
 										}
-									} finally {
-										parentCleanup.release();
-									}
-								} catch {
-									// Ignore cleanup errors so the original error surfaces.
-								}
-							}
-							throw error;
+									},
+									removeSession: async (newSession) => {
+										const parentCleanup = await server.get(Workspace, { workspace: parentId });
+										try {
+											const move = withTicks(parentCleanup, "move");
+											if (move === undefined) {
+												throw new Error(`missing move tick on parent workspace ${parentId}`);
+											}
+											await move.removeWorkspace({ workspace: newSession }, server);
+										} finally {
+											parentCleanup.release();
+										}
+									},
+									logError: (message, details) => {
+										console.error(message, details);
+									},
+									invalidCutoffError: () => invalid("args", "fork-chat: could not resolve fork point"),
+								},
+								{ session, parentId, timestamp, conversation },
+							);
 						} finally {
 							sourceWorker.release();
 						}

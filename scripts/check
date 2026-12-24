@@ -2,15 +2,21 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PLUGIN_DIR="$REPO_ROOT/plugins/fork-chat"
+ANSWER_ACTIONS_DIR="$REPO_ROOT/plugins/answer-actions"
+FORK_CHAT_DIR="$REPO_ROOT/plugins/fork-chat"
 
-echo "==> Checking plugin manifest & rules"
-pi-roam plugin check "$PLUGIN_DIR"
+echo "==> Checking plugin manifests & rules"
+pi-roam plugin check "$ANSWER_ACTIONS_DIR"
+pi-roam plugin check "$FORK_CHAT_DIR"
 
 echo "==> Running unit & property-based tests"
-node --test "$PLUGIN_DIR/test/naming.test.ts" "$PLUGIN_DIR/test/entries.property.test.ts"
+node --test \
+	"$ANSWER_ACTIONS_DIR/test/compose.test.ts" \
+	"$FORK_CHAT_DIR/test/naming.test.ts" \
+	"$FORK_CHAT_DIR/test/entries.property.test.ts" \
+	"$FORK_CHAT_DIR/test/orchestrator.test.ts"
 
-echo "==> Running hermetic E2E test against Pi Roam testServer"
+echo "==> Running hermetic server E2E and Chromium UI E2E tests"
 PI_ROAM_DIR="${PI_ROAM_DIR:-}"
 if [ -z "$PI_ROAM_DIR" ]; then
 	CURRENT="$HOME/.local/share/pi-roam/current/node_modules/@earendil-works/pi-roam"
@@ -25,7 +31,7 @@ if [ -z "$PI_ROAM_DIR" ] || [ ! -d "$PI_ROAM_DIR" ]; then
 fi
 
 MODULES_DIR="$(cd "$PI_ROAM_DIR/../.." && pwd)"
-LINK_PATH="$PLUGIN_DIR/node_modules"
+LINK_PATH="$FORK_CHAT_DIR/node_modules"
 CREATED_LINK=0
 cleanup() {
 	if [ "$CREATED_LINK" -eq 1 ] && [ -L "$LINK_PATH" ]; then
@@ -39,7 +45,13 @@ if [ ! -e "$LINK_PATH" ]; then
 	CREATED_LINK=1
 fi
 
+if [ -z "${CHROMIUM_BIN:-}" ]; then
+	CHROMIUM_BIN="$(command -v chromium || command -v google-chrome || true)"
+fi
+export CHROMIUM_BIN
+
 node --disable-warning=ExperimentalWarning \
 	--import "$PI_ROAM_DIR/dist/src/api/v1/testing-register.js" \
 	--test --test-timeout=60000 \
-	"$PLUGIN_DIR/test/e2e.test.ts"
+	"$FORK_CHAT_DIR/test/e2e.test.ts" \
+	"$FORK_CHAT_DIR/test/browser.test.ts"

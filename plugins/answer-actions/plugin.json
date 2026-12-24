@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.answer-actions",
+	"version": "0.1.0",
+	"title": "Answer Actions",
+	"description": "Owns the single AnswerFoot replacement and exposes the AnswerActions registry so multiple plugins can add buttons beside Copy under finished answers without conflicting.",
+	"requires": ["pi.transcript"]
+}

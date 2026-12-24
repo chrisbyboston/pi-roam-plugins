@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0]
+
+- Moved `AnswerFoot` replacement out to `chrisbyboston.answer-actions` and registered the Fork button via `AnswerActions` so multiple plugins (e.g. Fork and Handoff) can coexist cleanly beside Copy.
+- Extracted `runFork` orchestrator (`fork-orchestrator.ts`) with explicit logging for both fork errors and cleanup errors (no longer silently swallowed).
+- Added unit tests covering partial-seed cleanup and cleanup-failure logging (`test/orchestrator.test.ts`) plus a real headless Chromium click test (`test/browser.test.ts`).
+
 ## [0.1.0]
 
 - Added `AnswerFoot` fork icon (`CallSplitIcon`) beside Copy under finished answers.

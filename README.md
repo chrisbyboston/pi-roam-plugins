@@ -26,15 +26,18 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 
 ## Plugins
 
-- **[`fork-chat`](plugins/fork-chat/)** (`chrisbyboston.fork-chat`) — Adds a fork icon beside **Copy** under each finished answer to create a new chat named `<Original Name> (1)` (incrementing `(2)`, `(3)`, etc.) with the history copied up to that answer.
+- **[`answer-actions`](plugins/answer-actions/)** (`chrisbyboston.answer-actions`) — Owns the single `AnswerFoot` replacement and exposes the `AnswerActions` registry so multiple plugins can add buttons beside **Copy** without conflicting.
+- **[`fork-chat`](plugins/fork-chat/)** (`chrisbyboston.fork-chat`) — Registers a fork icon (`CallSplitIcon`) with `answer-actions` to create a new chat named `<Original Name> (1)` (incrementing `(2)`, `(3)`, etc.) with the history copied up to that answer.
 
 ## Checks
 
-Run the full check suite (manifest check, unit/property-based tests, and hermetic E2E against a real isolated Pi Roam `testServer`):
+Run the full check suite (manifest checks, unit/property-based tests, orchestrator cleanup tests, hermetic server E2E, and real headless Chromium UI click E2E):
 
 ```sh
 ./scripts/check
 ```
+
+Note: `plugins/fork-chat/spec/ForkChat.tla` has not yet been run through TLC because `java` / `tla2tools.jar` is not installed on this machine.
 
 ## License
 

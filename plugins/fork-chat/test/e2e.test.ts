@@ -19,6 +19,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { testServer } from "@earendil-works/pi-roam/v1/testing";
 import { ForkService, ForkWorker } from "../contract.ts";
 
+const ANSWER_ACTIONS_DIR = resolve(import.meta.dirname, "..", "..", "answer-actions");
 const PLUGIN_DIR = resolve(import.meta.dirname, "..");
 
 function assistantMessage(text: string, timestamp: number) {
@@ -43,7 +44,7 @@ function assistantMessage(text: string, timestamp: number) {
 
 test("e2e: ForkService handles cutoff, head/edits remap, concurrent forks, missing timestamp, and unauthorized caller", async () => {
 	const ctx = BACKGROUND_CONTEXT;
-	const server = await testServer({ plugins: [PLUGIN_DIR] }, ctx);
+	const server = await testServer({ plugins: [ANSWER_ACTIONS_DIR, PLUGIN_DIR] }, ctx);
 	try {
 		const { owner, viewer, rootWorkspace, sourceSession } = await server.host.root(async (root) => {
 			const things = await root.get(Things, {});
