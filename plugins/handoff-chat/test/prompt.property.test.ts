@@ -7,6 +7,7 @@ import {
 	HANDOFF_CHECKPOINT_FORMAT,
 	nextHandoffName,
 	serializeForHandoff,
+	summaryThinkingLevelOf,
 } from "../prompt.ts";
 
 function mulberry32(seed: number): () => number {
@@ -156,4 +157,14 @@ test("extractAssistantText returns joined visible text blocks only", () => {
 	assert.equal(text, "Part 1 Part 2");
 	assert.equal(extractAssistantText(undefined), "");
 	assert.equal(extractAssistantText({ model: [{ role: "user", content: "not assistant" }] as never }), "");
+});
+
+test("summaryThinkingLevelOf keeps off and caps reasoning levels at low", () => {
+	assert.equal(summaryThinkingLevelOf("off"), "off");
+	assert.equal(summaryThinkingLevelOf("minimal"), "low");
+	assert.equal(summaryThinkingLevelOf("low"), "low");
+	assert.equal(summaryThinkingLevelOf("medium"), "low");
+	assert.equal(summaryThinkingLevelOf("high"), "low");
+	assert.equal(summaryThinkingLevelOf("xhigh"), "low");
+	assert.equal(summaryThinkingLevelOf(undefined), "low");
 });

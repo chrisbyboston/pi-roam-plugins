@@ -158,9 +158,20 @@ test("browser e2e: Fork and Handoff coexist beside Copy; submitting Handoff popo
 		await opened.browser.wait(`document.querySelectorAll("[data-fork-chat]").length === 2`);
 		await opened.browser.wait(`document.querySelectorAll("[data-handoff-chat]").length === 2`);
 
-		// Open the Handoff popover on the first answer, enter an intent, and submit.
+		// Open the Handoff popover on the first answer, verify textarea + opaque popup, enter an intent, and submit.
 		await opened.browser.click(`[data-handoff-chat]`);
 		await opened.browser.wait(`document.querySelector("[data-handoff-popover]") !== null`);
+		const popoverCheck = await opened.browser.evaluate<{ tag: string; bg: string }>(`(() => {
+			const input = document.querySelector("[data-handoff-intent]");
+			const popup = document.querySelector("[data-handoff-popover]");
+			return {
+				tag: input ? input.tagName : "",
+				bg: popup ? getComputedStyle(popup).backgroundColor : "",
+			};
+		})()`);
+		assert.equal(popoverCheck.tag, "TEXTAREA");
+		assert.notEqual(popoverCheck.bg, "rgba(0, 0, 0, 0)");
+		assert.notEqual(popoverCheck.bg, "transparent");
 		await opened.browser.type(`[data-handoff-intent]`, "Focus on auth migration");
 		await opened.browser.click(`[data-handoff-submit]`);
 

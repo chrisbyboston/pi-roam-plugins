@@ -23,7 +23,7 @@ import { type ConversationKey, conversationId, conversationKey } from "@earendil
 import type { Conversation } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { HandoffWorker, MAX_TRANSCRIPT_LENGTH } from "./contract.ts";
-import { buildHandoffPrompt, extractAssistantText, serializeForHandoff } from "./prompt.ts";
+import { buildHandoffPrompt, extractAssistantText, serializeForHandoff, summaryThinkingLevelOf } from "./prompt.ts";
 
 const FIND_SCAN_PAGE = 64;
 const TRUNCATION_NOTICE = "[earlier messages truncated]\n\n";
@@ -94,8 +94,19 @@ export default defineFacet((host) => {
 					}
 
 					// Create an unregistered ownerless helper conversation inside the NEW session.
-					// It inherits the session's model/auth and stays hidden from the sidebar and subagent list.
-					const helper = await opened.durable.createConversation({ ownership: { kind: "ownerless" } }, ctx);
+					// It inherits the session's model/auth and stays hidden from the sidebar and subagent list,
+					// with thinking capped at "low" (or kept "off") for fast summarization.
+					const helperThinking = summaryThinkingLevelOf(mainAgent.thinkingLevel);
+					const helper = await opened.durable.createConversation(
+						{
+							ownership: { kind: "ownerless" },
+							agent: {
+								model: mainAgent.model,
+								thinkingLevel: helperThinking,
+							},
+						},
+						ctx,
+					);
 					const prompt = buildHandoffPrompt(transcriptText, instructions);
 
 					const submissionId = await opened.submit(

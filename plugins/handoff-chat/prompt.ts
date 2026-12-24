@@ -150,3 +150,12 @@ export function extractAssistantText(entry: Pick<EntryRecord, "model"> | undefin
 		.join("")
 		.trim();
 }
+
+/**
+ * Pick a fast thinking level for the helper summarization conversation:
+ * keep `"off"` when the session already runs with thinking disabled; otherwise cap at `"low"`
+ * so handoffs don't spend `xhigh`/`high` reasoning time on pure summarization.
+ */
+export function summaryThinkingLevelOf(level: string | undefined): "off" | "low" {
+	return level === "off" ? "off" : "low";
+}
