@@ -21,7 +21,7 @@ function MyButton({ session, conversation, timestamp }: AnswerActionProps) {
 }
 ```
 
-`session` and `timestamp` name the answer in the session's main conversation. Under a subagent's answer `conversation` is set too: pass it on, or your action works on the wrong conversation.
+`session` and `timestamp` name the answer in the session's main conversation. Under a subagent's answer `conversation` is set too: pass it on, or your action works on the wrong conversation. An action that starts a new chat gets the model and folder to start it with from `setupOf` (`contract.server.ts`).
 
 ## Composition rules
 

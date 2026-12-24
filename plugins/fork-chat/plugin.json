@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.fork-chat",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"title": "Fork Chat",
 	"description": "Adds a fork icon beside Copy under each finished answer (via Answer Actions) to create a new chat with the history up to that point, named with a (1) iterator.",
 	"requires": ["pi.sessions", "pi.transcript", "pi.harness", "chrisbyboston.answer-actions"]

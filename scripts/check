@@ -58,4 +58,5 @@ node --disable-warning=ExperimentalWarning \
 	"$FORK_CHAT_DIR/test/browser.test.ts" \
 	"$FORK_CHAT_DIR/test/subagent.browser.test.ts" \
 	"$HANDOFF_CHAT_DIR/test/e2e.test.ts" \
-	"$HANDOFF_CHAT_DIR/test/browser.test.ts"
+	"$HANDOFF_CHAT_DIR/test/browser.test.ts" \
+	"$HANDOFF_CHAT_DIR/test/subagent.browser.test.ts"

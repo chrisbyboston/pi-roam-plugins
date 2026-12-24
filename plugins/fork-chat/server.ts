@@ -18,7 +18,8 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind, ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { setupOf } from "../answer-actions/contract.server.ts";
 import { ForkService, ForkWorker } from "./contract.ts";
 import { runFork } from "./fork-orchestrator.ts";
 import { nextForkName } from "./naming.ts";
@@ -94,30 +95,8 @@ export default defineFacet((host) => {
 							givesRef.release();
 						}
 
-						// 4. Read the model and working location: the session's, which its main conversation's always are, or a
-						// subagent's own where it has them.
-						const agentRef = await server.get(AgentKind.contract, { workspace: session, thing: agentThingId });
-						let model;
-						let location;
-						try {
-							model = agentRef.model.value;
-							location = agentRef.location.value;
-							if (conversation !== undefined) {
-								const choices = await agentRef.settings.watch(server);
-								await choices.stop();
-								const own = choices.value.rows.find((row) => row.conversation === conversation)?.location;
-								// Absent: it follows the session. `null`: it works nowhere, as chosen.
-								if (own !== undefined) location = own;
-								const choiceRef = await server.get(ConversationChoice, { session, conversation });
-								try {
-									model = choiceRef.model.value ?? model;
-								} finally {
-									choiceRef.release();
-								}
-							}
-						} finally {
-							agentRef.release();
-						}
+						// 4. The model and folder to start with: those of the conversation the answer is in.
+						const { model, location } = await setupOf({ session, agentThing: agentThingId, conversation }, server);
 
 						// 5. Orchestrate read → locked create → seed → cleanup with explicit logging.
 						const sourceWorker = await server.get(ForkWorker, { session });

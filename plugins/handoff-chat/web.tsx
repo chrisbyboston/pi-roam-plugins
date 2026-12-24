@@ -29,7 +29,7 @@ export default defineFacet((_host, self) => {
 	});
 });
 
-function HandoffButton({ session, timestamp }: AnswerActionProps) {
+function HandoffButton({ session, conversation, timestamp }: AnswerActionProps) {
 	const links = useLinks();
 	const narrow = useNarrowViewport();
 	const hold = useHeld(HandoffService, EMPTY_PARAMS, NO_READ);
@@ -53,6 +53,7 @@ function HandoffButton({ session, timestamp }: AnswerActionProps) {
 						{
 							session,
 							timestamp,
+							...(conversation === undefined ? {} : { conversation }),
 							...(trimmed.length === 0 ? {} : { instructions: trimmed }),
 						},
 						ctx,
@@ -71,7 +72,7 @@ function HandoffButton({ session, timestamp }: AnswerActionProps) {
 					setBusy(false);
 				});
 		},
-		[held, session, timestamp, busy, intent, action, links],
+		[held, session, conversation, timestamp, busy, intent, action, links],
 	);
 
 	if (session === undefined || timestamp === undefined || held === undefined) {

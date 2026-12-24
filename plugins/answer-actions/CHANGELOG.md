@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.0]
+
+- `setupOf` (`contract.server.ts`): the model and folder of the conversation an answer is in, for actions that start a chat from it.
+
 ## [0.2.0]
 
 - Buttons get `conversation`, the subagent's conversation under a subagent's answer. `session` now comes from where the answer is drawn, not only from the address.

@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.1]
+
+- Handoff under a subagent's answer hands off the subagent's conversation, with its model and folder. It looked in the main conversation before, and failed or summarized the wrong chat.
+
 ## [0.1.0]
 
 - Registered `HandoffButton` on `AnswerActions` (`order: 20`, directly beside Fork).

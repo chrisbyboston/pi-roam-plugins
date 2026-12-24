@@ -17,7 +17,8 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { setupOf } from "../answer-actions/contract.server.ts";
 import { HandoffService, HandoffWorker } from "./contract.ts";
 import { runHandoff } from "./handoff-orchestrator.ts";
 import { nextHandoffName } from "./prompt.ts";
@@ -93,16 +94,8 @@ export default defineFacet((host) => {
 							givesRef.release();
 						}
 
-						// 4. Read source agent's default model and working location.
-						const agentRef = await server.get(AgentKind.contract, { workspace: session, thing: agentThingId });
-						let model;
-						let location;
-						try {
-							model = agentRef.model.value;
-							location = agentRef.location.value;
-						} finally {
-							agentRef.release();
-						}
+						// 4. The model and folder to start with: those of the conversation the answer is in.
+						const { model, location } = await setupOf({ session, agentThing: agentThingId, conversation }, server);
 
 						if (model === null) {
 							throw invalid("args", "handoff-chat: configure a model on this session before handing off");

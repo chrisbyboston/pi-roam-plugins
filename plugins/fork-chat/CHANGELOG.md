@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.2]
+
+- The model and folder come from `answer-actions`' `setupOf`, shared with `handoff-chat`. No change in what Fork does.
+
 ## [0.2.1]
 
 - Fork under a subagent's answer forks the subagent's conversation, with its model and folder. It looked in the main conversation before, and failed or copied the wrong history.

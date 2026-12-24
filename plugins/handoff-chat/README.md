@@ -10,6 +10,8 @@ Clicking it opens a compact popover asking for an optional one-line focus/intent
 4. Creates a fresh session in the same parent workspace named `<base> (handoff N)` under a per-parent lock, generates the summary in an unregistered helper conversation on the **new** session's worker (using its real configured model and credentials), and writes a native `pi.reset` marker (`"Context handed off"`) to its main conversation.
 5. Opens the fresh session idle and ready for your next message.
 
+Under a subagent's answer it hands off the subagent's conversation, and the new chat starts with the subagent's model and working folder.
+
 ## Verification
 
 From the repository root:
@@ -18,4 +20,4 @@ From the repository root:
 ./scripts/check
 ```
 
-Runs `pi-roam plugin check`, seeded property-based tests (`prompt.property.test.ts`), orchestrator unit tests (`orchestrator.test.ts`), a hermetic server E2E test using `TEST_MODEL_PROVIDER` (`e2e.test.ts`), and a real headless Chromium UI E2E test (`browser.test.ts`).
+Runs `pi-roam plugin check`, seeded property-based tests (`prompt.property.test.ts`), orchestrator unit tests (`orchestrator.test.ts`), a hermetic server E2E test using `TEST_MODEL_PROVIDER` (`e2e.test.ts`), and headless Chromium tests of the popover (`browser.test.ts`) and of a handoff from a subagent's pane (`subagent.browser.test.ts`).
