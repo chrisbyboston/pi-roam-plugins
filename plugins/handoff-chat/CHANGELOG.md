@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0]
+
+- A chat too long to send keeps its start: tool output is shortened first. Its beginning was cut before, and the rules set there with it.
+- The model that summarizes has no tools. It had all of an agent's, and only its prompt told it not to use them.
+- The tests run on real models, and an eval measures how good the summaries are.
+
 ## [0.1.1]
 
 - Handoff under a subagent's answer hands off the subagent's conversation, with its model and folder. It looked in the main conversation before, and failed or summarized the wrong chat.

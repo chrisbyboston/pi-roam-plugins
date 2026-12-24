@@ -26,7 +26,6 @@ import { HandoffWorker, MAX_TRANSCRIPT_LENGTH } from "./contract.ts";
 import { buildHandoffPrompt, extractAssistantText, serializeForHandoff, summaryThinkingLevelOf } from "./prompt.ts";
 
 const FIND_SCAN_PAGE = 64;
-const TRUNCATION_NOTICE = "[earlier messages truncated]\n\n";
 
 const SERVER: Admission<Record<string, never>> = allow({});
 const NOT_SERVER: Admission<never> = deny("handoff-chat: worker endpoint takes server only");
@@ -73,13 +72,7 @@ export default defineFacet((host) => {
 					}
 
 					const view = await target.context(ctx, { at: cutoff });
-					let transcriptText = serializeForHandoff(view.entries);
-					if (transcriptText.length > MAX_TRANSCRIPT_LENGTH) {
-						const keep = MAX_TRANSCRIPT_LENGTH - TRUNCATION_NOTICE.length;
-						transcriptText = `${TRUNCATION_NOTICE}${transcriptText.slice(-keep)}`;
-					}
-
-					return { cutoff, transcriptText };
+					return { cutoff, transcriptText: serializeForHandoff(view.entries, MAX_TRANSCRIPT_LENGTH) };
 				},
 
 				runHandoff: async ({ transcriptText, instructions }, ctx) => {
@@ -103,6 +96,11 @@ export default defineFacet((host) => {
 							agent: {
 								model: mainAgent.model,
 								thinkingLevel: helperThinking,
+								// It only writes: no tools, whatever the chat it reads tells it to do, and none of an agent's
+								// instructions either.
+								extensions: [],
+								tools: [],
+								modelTools: [],
 							},
 						},
 						ctx,

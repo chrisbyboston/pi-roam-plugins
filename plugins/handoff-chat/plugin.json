@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.handoff-chat",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"title": "Handoff Chat",
 	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to summarize the chat up to that point (with an optional focus line) into a fresh session.",
 	"requires": ["pi.sessions", "pi.transcript", "pi.harness", "chrisbyboston.answer-actions"]

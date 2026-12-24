@@ -1,62 +1,39 @@
 #!/usr/bin/env bash
+# Everything that must hold before a push. Handoff's tests run on a real model, through this machine's own Pi
+# (plugins/model-relay); how good its summaries are is scripts/eval-handoff's question, run when its prompt or what it
+# sends changes.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ANSWER_ACTIONS_DIR="$REPO_ROOT/plugins/answer-actions"
-FORK_CHAT_DIR="$REPO_ROOT/plugins/fork-chat"
-HANDOFF_CHAT_DIR="$REPO_ROOT/plugins/handoff-chat"
+source "$REPO_ROOT/scripts/pi-roam-modules"
+cd "$REPO_ROOT/plugins"
 
 echo "==> Checking plugin manifests & rules"
-pi-roam plugin check "$ANSWER_ACTIONS_DIR"
-pi-roam plugin check "$FORK_CHAT_DIR"
-pi-roam plugin check "$HANDOFF_CHAT_DIR"
+for plugin in answer-actions fork-chat handoff-chat model-relay; do
+	pi-roam plugin check "$plugin"
+done
 
 echo "==> Running unit & property-based tests"
 node --test \
-	"$ANSWER_ACTIONS_DIR/test/compose.test.ts" \
-	"$FORK_CHAT_DIR/test/naming.test.ts" \
-	"$FORK_CHAT_DIR/test/entries.property.test.ts" \
-	"$FORK_CHAT_DIR/test/orchestrator.test.ts" \
-	"$HANDOFF_CHAT_DIR/test/prompt.property.test.ts" \
-	"$HANDOFF_CHAT_DIR/test/orchestrator.test.ts"
+	answer-actions/test/compose.test.ts \
+	fork-chat/test/naming.test.ts \
+	fork-chat/test/entries.property.test.ts \
+	fork-chat/test/orchestrator.test.ts \
+	handoff-chat/test/prompt.property.test.ts \
+	handoff-chat/test/orchestrator.test.ts \
+	model-relay/test/forward.property.test.ts
 
 echo "==> Model-checking the TLA+ spec and its mutants"
 "$REPO_ROOT/scripts/check-tla"
 
-echo "==> Running hermetic server E2E and Chromium UI E2E tests"
-PI_ROAM_DIR="${PI_ROAM_DIR:-}"
-if [ -z "$PI_ROAM_DIR" ]; then
-	CURRENT="$HOME/.local/share/pi-roam/current/node_modules/@earendil-works/pi-roam"
-	if [ -d "$CURRENT" ]; then
-		PI_ROAM_DIR="$CURRENT"
-	fi
-fi
-
-if [ -z "$PI_ROAM_DIR" ] || [ ! -d "$PI_ROAM_DIR" ]; then
-	echo "error: Pi Roam installation not found; set PI_ROAM_DIR to @earendil-works/pi-roam" >&2
-	exit 1
-fi
-
-MODULES_DIR="$(cd "$PI_ROAM_DIR/../.." && pwd)"
-# One link at the root serves every plugin's tests and test-support/.
-LINK="$REPO_ROOT/node_modules"
-if [ ! -e "$LINK" ]; then
-	trap 'rm -f "$LINK"' EXIT
-	ln -s "$MODULES_DIR" "$LINK"
-fi
-
-if [ -z "${CHROMIUM_BIN:-}" ]; then
-	CHROMIUM_BIN="$(command -v chromium || command -v google-chrome || true)"
-fi
-export CHROMIUM_BIN
-
-node --disable-warning=ExperimentalWarning \
-	--import "$PI_ROAM_DIR/dist/src/api/v1/testing-register.js" \
-	--test --test-timeout=60000 \
-	"$ANSWER_ACTIONS_DIR/test/isolation.browser.test.ts" \
-	"$FORK_CHAT_DIR/test/e2e.test.ts" \
-	"$FORK_CHAT_DIR/test/browser.test.ts" \
-	"$FORK_CHAT_DIR/test/subagent.browser.test.ts" \
-	"$HANDOFF_CHAT_DIR/test/e2e.test.ts" \
-	"$HANDOFF_CHAT_DIR/test/browser.test.ts" \
-	"$HANDOFF_CHAT_DIR/test/subagent.browser.test.ts"
+echo "==> Running server and Chromium tests, on real models"
+export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-chrome || true)}"
+exec_with_pi_roam --test --test-timeout=120000 \
+	answer-actions/test/isolation.browser.test.ts \
+	fork-chat/test/e2e.test.ts \
+	fork-chat/test/browser.test.ts \
+	fork-chat/test/subagent.browser.test.ts \
+	handoff-chat/test/eval.test.ts \
+	handoff-chat/test/e2e.test.ts \
+	handoff-chat/test/browser.test.ts \
+	handoff-chat/test/subagent.browser.test.ts

@@ -168,3 +168,37 @@ test("summaryThinkingLevelOf keeps off and caps reasoning levels at low", () => 
 	assert.equal(summaryThinkingLevelOf("xhigh"), "low");
 	assert.equal(summaryThinkingLevelOf(undefined), "low");
 });
+
+test("property: a chat too long to send keeps every word said, and gives up tool output first", () => {
+	const rng = mulberry32(77);
+	let shortenedChats = 0;
+	for (let trial = 0; trial < 200; trial++) {
+		const max = randomInt(rng, 6_000, 40_000);
+		const said: string[] = [];
+		const entries = Array.from({ length: randomInt(rng, 3, 12) }, (_, index) => {
+			if (index % 3 === 1) {
+				const content = [{ type: "text", text: "log ".repeat(randomInt(rng, 1, 9_000)) }];
+				return { model: [{ role: "toolResult", toolName: "bash", content }] };
+			}
+			const words = `said-${trial}-${index} ${"word ".repeat(randomInt(rng, 0, 40))}`.trim();
+			said.push(words);
+			const call = { type: "toolCall", name: "write", arguments: { text: "x".repeat(randomInt(rng, 0, 30_000)) } };
+			if (index % 3 === 2) return { model: [{ role: "assistant", content: [{ type: "text", text: words }, call] }] };
+			return { model: [{ role: "user", content: words }] };
+		}) as never;
+		const whole = serializeForHandoff(entries);
+		const sent = serializeForHandoff(entries, max);
+		assert.ok(sent.length <= max, `trial ${trial}: ${sent.length} > ${max}`);
+		for (const words of said) assert.ok(sent.includes(words), `trial ${trial} lost: ${words.slice(0, 30)}`);
+		if (whole.length <= max) assert.equal(sent, whole, "nothing is left out of a chat that fits");
+		else shortenedChats++;
+	}
+	assert.ok(shortenedChats > 50 && shortenedChats < 200, `${shortenedChats} shortened`);
+});
+
+test("words alone too long keep the start, where the rules are, and the end, where the work is", () => {
+	const entries = Array.from({ length: 400 }, (_, index) => ({ model: [{ role: "user", content: `turn ${index} ${"words ".repeat(20)}` }] })) as never;
+	const sent = serializeForHandoff(entries, 10_000);
+	assert.ok(sent.length <= 10_000 && sent.length > 9_000);
+	assert.ok(sent.startsWith("[User]: turn 0 ") && sent.includes("turn 399 ") && sent.includes("characters left out"));
+});

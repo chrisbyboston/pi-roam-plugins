@@ -12,12 +12,15 @@ Clicking it opens a compact popover asking for an optional one-line focus/intent
 
 Under a subagent's answer it hands off the subagent's conversation, and the new chat starts with the subagent's model and working folder.
 
+A chat longer than is sent to the model (500,000 characters) gives up tool output first, never what was said: rules and decisions are often at its start. The model that summarizes has no tools: a chat can hold text that gives orders.
+
 ## Verification
 
-From the repository root:
-
 ```sh
-./scripts/check
+./scripts/check         # its tests, on a real model
+./scripts/eval-handoff  # how good its summaries are, on several
 ```
 
-Runs `pi-roam plugin check`, seeded property-based tests (`prompt.property.test.ts`), orchestrator unit tests (`orchestrator.test.ts`), a hermetic server E2E test using `TEST_MODEL_PROVIDER` (`e2e.test.ts`), and headless Chromium tests of the popover (`browser.test.ts`) and of a handoff from a subagent's pane (`subagent.browser.test.ts`).
+The tests ask what any summary worth having gets right. The eval (`evals/`) asks how good summaries are: it hands off made-up chats, each built around something that goes wrong in handoffs, then asks the new chat what a person would need it to know. An answer is right, missed, wrong or made up, and costs what that would cost the person. Run it when the prompt changes, or what is sent; it compares with `evals/baseline.json`, and `--save` replaces that. `--control` asks with no handoff at all: every answer should be "unknown".
+
+Both use the providers signed in to this machine's Pi, through the `model-relay` plugin there, and count toward their limits.

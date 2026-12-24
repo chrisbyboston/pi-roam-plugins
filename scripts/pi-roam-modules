@@ -1,0 +1,16 @@
+# Sourced: runs a file against the installed Pi Roam. `exec_with_pi_roam [node options] <file> [arguments]`.
+PI_ROAM_DIR="${PI_ROAM_DIR:-$HOME/.local/share/pi-roam/current/node_modules/@earendil-works/pi-roam}"
+if [ ! -d "$PI_ROAM_DIR" ]; then
+	echo "error: Pi Roam installation not found; set PI_ROAM_DIR to @earendil-works/pi-roam" >&2
+	exit 1
+fi
+
+exec_with_pi_roam() {
+	# One link at the root serves every plugin and test-support/.
+	local link="$REPO_ROOT/node_modules"
+	if [ ! -e "$link" ]; then
+		trap 'rm -f "$REPO_ROOT/node_modules"' EXIT
+		ln -s "$(cd "$PI_ROAM_DIR/../.." && pwd)" "$link"
+	fi
+	node --disable-warning=ExperimentalWarning --import "$PI_ROAM_DIR/dist/src/api/v1/testing-register.js" "$@"
+}

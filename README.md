@@ -29,6 +29,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 - **[`answer-actions`](plugins/answer-actions/)** (`chrisbyboston.answer-actions`) — Owns the single `AnswerFoot` replacement and exposes the `AnswerActions` registry so multiple plugins can add buttons beside **Copy** without conflicting.
 - **[`fork-chat`](plugins/fork-chat/)** (`chrisbyboston.fork-chat`) — Registers a fork icon (`CallSplitIcon`) with `answer-actions` to create a new chat named `<Original Name> (1)` (incrementing `(2)`, `(3)`, etc.) with the history copied up to that answer.
 - **[`handoff-chat`](plugins/handoff-chat/)** (`chrisbyboston.handoff-chat`) — Registers a handoff icon (`SubdirectoryArrowRightIcon`) with `answer-actions` that asks for an optional focus/intent line, summarizes the chat up to that answer in Pi Roam's structured compaction format, and opens a fresh session with a native `pi.reset` marker named `<Original Name> (handoff 1)`.
+- **[`model-relay`](plugins/model-relay/)** (`chrisbyboston.model-relay`) — For developing plugins: lets a test Pi on the same machine use the model providers signed in to this one, which sends the requests itself, so no key or token leaves it.
 
 ## Checks
 
@@ -38,7 +39,9 @@ Run the full check suite (manifest checks, unit/property-based tests, the TLA+ s
 ./scripts/check
 ```
 
-It needs an installed Pi Roam, Chromium, and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
+Handoff's tests run on a real model (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another), and `./scripts/eval-handoff` measures its summaries.
+
+They need Pi Roam running on this machine with the `model-relay` plugin and an Anthropic login, Chromium, and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
 
 ## License
 

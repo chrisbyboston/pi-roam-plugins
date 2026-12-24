@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.model-relay",
+	"version": "0.1.0",
+	"title": "Model Relay",
+	"description": "Lets a test Pi on this machine use the model providers signed in here: it sends their requests for them, so no key or token leaves this Pi.",
+	"requires": ["pi.providers"]
+}

@@ -1,0 +1,17 @@
+{
+	"name": "@chrisbyboston/pi-roam-model-relay",
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Lets a test Pi on this machine use the model providers signed in to another Pi, which sends the requests itself.",
+	"license": "MIT",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"scripts": {
+		"test": "node --test \"test/*.test.ts\"",
+		"check": "pi-roam plugin check ."
+	}
+}

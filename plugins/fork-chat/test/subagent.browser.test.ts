@@ -3,23 +3,24 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openSubagentPage } from "../../../test-support/subagent-page.ts";
+import { entriesOf, readChat, wordsOf } from "../../../test-support/chats.ts";
+import { MAIN, openSubagentPage, SUBAGENT } from "../../../test-support/subagent-page.ts";
 
 test("browser e2e: Fork in a subagent's pane forks the subagent's conversation, with its model and folder", async () => {
-	const page = await openSubagentPage({ plugins: ["answer-actions", "fork-chat"] });
+	const page = await openSubagentPage("answer-actions", "fork-chat");
 	try {
-		const { server, browser, session, subagent, setup, pane, notesOf, setupOf } = page;
+		const { server, browser, session, subagent, setup, pane, setupOf, openedChat } = page;
 		await browser.wait(`document.querySelector(${JSON.stringify(`${pane} [data-fork-chat]`)}) !== null`);
 		await browser.click(`${pane} [data-fork-chat]`);
-		const forked = await page.openedChat();
+		const forked = await openedChat();
 
 		assert.notEqual(forked, session, "Fork opened a new chat");
-		assert.deepEqual(await notesOf(forked), ["subagent question", "subagent answer"]);
+		assert.deepEqual(wordsOf(await readChat(server, forked)), wordsOf(entriesOf(SUBAGENT)));
 		assert.deepEqual(await setupOf(forked), setup);
 
 		// The chat it came from is as it was, both conversations.
-		assert.deepEqual(await notesOf(session), ["main question", "main answer"]);
-		assert.deepEqual(await notesOf(session, subagent), ["subagent question", "subagent answer"]);
+		assert.deepEqual(wordsOf(await readChat(server, session)), wordsOf(entriesOf(MAIN)));
+		assert.deepEqual(wordsOf(await readChat(server, session, subagent)), wordsOf(entriesOf(SUBAGENT)));
 		assert.deepEqual(server.errors, []);
 		assert.deepEqual(server.pageErrors, []);
 	} finally {
