@@ -20,6 +20,9 @@ node --test \
 	"$HANDOFF_CHAT_DIR/test/prompt.property.test.ts" \
 	"$HANDOFF_CHAT_DIR/test/orchestrator.test.ts"
 
+echo "==> Model-checking the TLA+ spec and its mutants"
+"$REPO_ROOT/scripts/check-tla"
+
 echo "==> Running hermetic server E2E and Chromium UI E2E tests"
 PI_ROAM_DIR="${PI_ROAM_DIR:-}"
 if [ -z "$PI_ROAM_DIR" ]; then
@@ -35,23 +38,12 @@ if [ -z "$PI_ROAM_DIR" ] || [ ! -d "$PI_ROAM_DIR" ]; then
 fi
 
 MODULES_DIR="$(cd "$PI_ROAM_DIR/../.." && pwd)"
-CREATED_LINKS=()
-cleanup() {
-	for link in "${CREATED_LINKS[@]}"; do
-		if [ -L "$link" ]; then
-			rm -f "$link"
-		fi
-	done
-}
-trap cleanup EXIT
-
-for dir in "$FORK_CHAT_DIR" "$HANDOFF_CHAT_DIR"; do
-	link="$dir/node_modules"
-	if [ ! -e "$link" ]; then
-		ln -s "$MODULES_DIR" "$link"
-		CREATED_LINKS+=("$link")
-	fi
-done
+# One link at the root serves every plugin's tests and test-support/.
+LINK="$REPO_ROOT/node_modules"
+if [ ! -e "$LINK" ]; then
+	trap 'rm -f "$LINK"' EXIT
+	ln -s "$MODULES_DIR" "$LINK"
+fi
 
 if [ -z "${CHROMIUM_BIN:-}" ]; then
 	CHROMIUM_BIN="$(command -v chromium || command -v google-chrome || true)"
@@ -61,7 +53,9 @@ export CHROMIUM_BIN
 node --disable-warning=ExperimentalWarning \
 	--import "$PI_ROAM_DIR/dist/src/api/v1/testing-register.js" \
 	--test --test-timeout=60000 \
+	"$ANSWER_ACTIONS_DIR/test/isolation.browser.test.ts" \
 	"$FORK_CHAT_DIR/test/e2e.test.ts" \
 	"$FORK_CHAT_DIR/test/browser.test.ts" \
+	"$FORK_CHAT_DIR/test/subagent.browser.test.ts" \
 	"$HANDOFF_CHAT_DIR/test/e2e.test.ts" \
 	"$HANDOFF_CHAT_DIR/test/browser.test.ts"

@@ -18,7 +18,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ForkService, ForkWorker } from "./contract.ts";
 import { runFork } from "./fork-orchestrator.ts";
 import { nextForkName } from "./naming.ts";
@@ -94,13 +94,27 @@ export default defineFacet((host) => {
 							givesRef.release();
 						}
 
-						// 4. Read source agent's default model and working location.
+						// 4. Read the model and working location: the session's, which its main conversation's always are, or a
+						// subagent's own where it has them.
 						const agentRef = await server.get(AgentKind.contract, { workspace: session, thing: agentThingId });
 						let model;
 						let location;
 						try {
 							model = agentRef.model.value;
 							location = agentRef.location.value;
+							if (conversation !== undefined) {
+								const choices = await agentRef.settings.watch(server);
+								await choices.stop();
+								const own = choices.value.rows.find((row) => row.conversation === conversation)?.location;
+								// Absent: it follows the session. `null`: it works nowhere, as chosen.
+								if (own !== undefined) location = own;
+								const choiceRef = await server.get(ConversationChoice, { session, conversation });
+								try {
+									model = choiceRef.model.value ?? model;
+								} finally {
+									choiceRef.release();
+								}
+							}
 						} finally {
 							agentRef.release();
 						}

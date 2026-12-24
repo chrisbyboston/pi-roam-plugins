@@ -2,6 +2,7 @@
 // Other plugins contribute buttons here instead of replacing `AnswerFoot` directly.
 
 import type { FacetSelf, SessionId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { AnswerFootProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import type { ComponentType } from "react";
 import { answerActionsPlugin } from "./plugin.ts";
@@ -12,8 +13,13 @@ export type AnswerActionProps = {
 	readonly time: AnswerFootProps["time"];
 	readonly quote: AnswerFootProps["quote"];
 	readonly arrived: AnswerFootProps["arrived"];
-	/** The current session workspace ID when derived from the route, or `undefined`. */
+	/** The session the answer is in, or `undefined` where it can't be told. */
 	readonly session: SessionId | undefined;
+	/**
+	 * The subagent's conversation when the answer is a subagent's, `undefined` for the session's main conversation. An
+	 * action on the answer must pass it on: `timestamp` alone may name an answer in both.
+	 */
+	readonly conversation: ConversationKey | undefined;
 	/** Parsed assistant message timestamp (`ms` since epoch) from `answer.key` (`a:<ms>`), or `undefined`. */
 	readonly timestamp: number | undefined;
 };

@@ -32,13 +32,13 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 
 ## Checks
 
-Run the full check suite (manifest checks, unit/property-based tests, orchestrator cleanup tests, hermetic server E2E, and real headless Chromium UI click E2E):
+Run the full check suite (manifest checks, unit/property-based tests, the TLA+ spec and its mutants, orchestrator cleanup tests, hermetic server E2E, and real headless Chromium UI click E2E):
 
 ```sh
 ./scripts/check
 ```
 
-Note: `plugins/fork-chat/spec/ForkChat.tla` has not yet been run through TLC because `java` / `tla2tools.jar` is not installed on this machine.
+It needs an installed Pi Roam, Chromium, and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
 
 ## License
 

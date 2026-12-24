@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-fork-chat",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"type": "module",
 	"description": "Adds a fork icon beside Copy under each finished answer to create a new chat with the history up to that point, named with a (1) iterator.",
 	"license": "MIT",

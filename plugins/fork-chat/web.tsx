@@ -21,7 +21,7 @@ export default defineFacet((_host, self) => {
 	});
 });
 
-function ForkButton({ session, timestamp }: AnswerActionProps) {
+function ForkButton({ session, conversation, timestamp }: AnswerActionProps) {
 	const links = useLinks();
 	const narrow = useNarrowViewport();
 	const hold = useHeld(ForkService, EMPTY_PARAMS, NO_READ);
@@ -36,7 +36,10 @@ function ForkButton({ session, timestamp }: AnswerActionProps) {
 		setErrorText(undefined);
 		void action
 			.run(async (ctx) => {
-				const result = await held.plain.fork({ session, timestamp }, ctx);
+				const result = await held.plain.fork(
+					{ session, timestamp, ...(conversation === undefined ? {} : { conversation }) },
+					ctx,
+				);
 				links.open({ kind: "workspace", workspace: result.session });
 			})
 			.then((res) => {
@@ -48,7 +51,7 @@ function ForkButton({ session, timestamp }: AnswerActionProps) {
 			.finally(() => {
 				setBusy(false);
 			});
-	}, [held, session, timestamp, busy, action, links]);
+	}, [held, session, conversation, timestamp, busy, action, links]);
 
 	if (session === undefined || timestamp === undefined || held === undefined) {
 		return null;

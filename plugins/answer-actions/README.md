@@ -16,13 +16,20 @@ export default defineFacet((_host, self) => {
 	});
 });
 
-function MyButton({ session, timestamp }: AnswerActionProps) {
+function MyButton({ session, conversation, timestamp }: AnswerActionProps) {
 	// ...
 }
 ```
+
+`session` and `timestamp` name the answer in the session's main conversation. Under a subagent's answer `conversation` is set too: pass it on, or your action works on the wrong conversation.
 
 ## Composition rules
 
 - Sorted by ascending `order`; ties preserve plugin order.
 - Duplicate `id`s are reported as a registry conflict and the first in plugin order is kept.
 - Note: a plugin that replaces `AnswerFoot` directly outside `answer-actions` will still conflict with `answer-actions`.
+- A button that throws while rendering is reported and left out; Copy, the answer and the other buttons stay.
+
+## How it finds the session and conversation
+
+Pi Roam 1.11.0 passes `AnswerFoot` neither, so `place.ts` reads them from the attributes Pi Roam puts on the elements around a transcript. They are not a documented API; the browser tests fail if an update drops them.

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1]
+
+- Fork under a subagent's answer forks the subagent's conversation, with its model and folder. It looked in the main conversation before, and failed or copied the wrong history.
+- The TLA+ spec runs in `scripts/check` and passes: it stopped at a false deadlock once every fork was done. Mutants without the lock and without the cleanup must be refuted.
+
 ## [0.2.0]
 
 - Moved `AnswerFoot` replacement out to `chrisbyboston.answer-actions` and registered the Fork button via `AnswerActions` so multiple plugins (e.g. Fork and Handoff) can coexist cleanly beside Copy.

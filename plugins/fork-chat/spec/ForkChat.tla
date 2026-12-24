@@ -4,31 +4,29 @@ EXTENDS Integers, Sequences, FiniteSets
 \* Models concurrent ForkService calls against one parent workspace:
 \* - Per-parent lock serializes sibling-name scan + session creation (`NoDuplicateForkName`).
 \* - Seed failures clean up the newly created session (`NoOrphanSession`).
-\* - Source entries are never mutated (`OriginalUnchanged`).
+\* `UseLock` and `UseCleanup` are TRUE in ForkChat.cfg. The two mutant configs turn one off each; scripts/check expects
+\* TLC to refute them, so an invariant that stops catching anything fails the check.
 
-CONSTANTS Workers, MaxIter
+CONSTANTS Workers, MaxIter, UseLock, UseCleanup
 
 VARIABLES
     lockHolder,   \* "none" or w \in Workers
     phase,        \* [w \in Workers |-> "idle" | "validated" | "locked" | "created" | "seeded" | "failed" | "done"]
     chosenNum,    \* [w \in Workers |-> 0..MaxIter]
-    sessions,     \* set of live forked session records [id |-> w, num |-> n, complete |-> BOOLEAN]
-    sourceLen     \* entry count in original session
+    sessions      \* set of live forked session records [id |-> w, num |-> n, complete |-> BOOLEAN]
 
-vars == <<lockHolder, phase, chosenNum, sessions, sourceLen>>
+vars == <<lockHolder, phase, chosenNum, sessions>>
 
 TypeOK ==
     /\ lockHolder \in {"none"} \cup Workers
     /\ phase \in [Workers -> {"idle", "validated", "locked", "created", "seeded", "failed", "done"}]
     /\ chosenNum \in [Workers -> 0..MaxIter]
-    /\ sourceLen = 4
 
 Init ==
     /\ lockHolder = "none"
     /\ phase = [w \in Workers |-> "idle"]
     /\ chosenNum = [w \in Workers |-> 0]
     /\ sessions = {}
-    /\ sourceLen = 4
 
 SmallestFree(used) ==
     CHOOSE n \in 1..MaxIter :
@@ -37,44 +35,50 @@ SmallestFree(used) ==
 ValidateCutoff(w) ==
     /\ phase[w] = "idle"
     /\ phase' = [phase EXCEPT ![w] = "validated"]
-    /\ UNCHANGED <<lockHolder, chosenNum, sessions, sourceLen>>
+    /\ UNCHANGED <<lockHolder, chosenNum, sessions>>
 
 AcquireLockAndPick(w) ==
     /\ phase[w] = "validated"
-    /\ lockHolder = "none"
+    /\ (UseLock => lockHolder = "none")
     /\ LET used == {s.num : s \in sessions}
        IN /\ chosenNum' = [chosenNum EXCEPT ![w] = SmallestFree(used)]
           /\ lockHolder' = w
           /\ phase' = [phase EXCEPT ![w] = "locked"]
-          /\ UNCHANGED <<sessions, sourceLen>>
+          /\ UNCHANGED sessions
 
 CreateSessionAndUnlock(w) ==
     /\ phase[w] = "locked"
-    /\ lockHolder = w
+    /\ (UseLock => lockHolder = w)
     /\ sessions' = sessions \cup {[id |-> w, num |-> chosenNum[w], complete |-> FALSE]}
     /\ lockHolder' = "none"
     /\ phase' = [phase EXCEPT ![w] = "created"]
-    /\ UNCHANGED <<chosenNum, sourceLen>>
+    /\ UNCHANGED chosenNum
 
 SeedSucceeds(w) ==
     /\ phase[w] = "created"
     /\ sessions' = {IF s.id = w THEN [s EXCEPT !.complete = TRUE] ELSE s : s \in sessions}
     /\ phase' = [phase EXCEPT ![w] = "done"]
-    /\ UNCHANGED <<lockHolder, chosenNum, sourceLen>>
+    /\ UNCHANGED <<lockHolder, chosenNum>>
 
 SeedFails(w) ==
     /\ phase[w] = "created"
     /\ phase' = [phase EXCEPT ![w] = "failed"]
-    /\ UNCHANGED <<lockHolder, chosenNum, sessions, sourceLen>>
+    /\ UNCHANGED <<lockHolder, chosenNum, sessions>>
 
 CleanupFailed(w) ==
     /\ phase[w] = "failed"
-    /\ sessions' = {s \in sessions : s.id /= w}
+    /\ sessions' = IF UseCleanup THEN {s \in sessions : s.id /= w} ELSE sessions
     /\ phase' = [phase EXCEPT ![w] = "done"]
-    /\ UNCHANGED <<lockHolder, chosenNum, sourceLen>>
+    /\ UNCHANGED <<lockHolder, chosenNum>>
+
+\* Every fork ended: the one state with no next step. Said here so that TLC still reports any other as a deadlock.
+AllDone ==
+    /\ \A w \in Workers : phase[w] = "done"
+    /\ UNCHANGED vars
 
 Next ==
-    \E w \in Workers :
+    \/ AllDone
+    \/ \E w \in Workers :
         \/ ValidateCutoff(w)
         \/ AcquireLockAndPick(w)
         \/ CreateSessionAndUnlock(w)
@@ -92,9 +96,5 @@ NoDuplicateForkName ==
 NoOrphanSession ==
     (\A w \in Workers : phase[w] = "done") =>
         (\A s \in sessions : s.complete = TRUE)
-
-\* Invariant 3: Original session history length never changes.
-OriginalUnchanged ==
-    sourceLen = 4
 
 ====

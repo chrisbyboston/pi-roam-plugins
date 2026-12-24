@@ -1,0 +1,6 @@
+{
+	"name": "chrisbyboston.test-subagent-fixture",
+	"version": "0.1.0",
+	"title": "Test Subagent Fixture",
+	"description": "Test only: registers a subagent conversation without running a model."
+}
