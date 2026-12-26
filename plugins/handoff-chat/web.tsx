@@ -180,7 +180,7 @@ function HandoffButton({ session, conversation, timestamp }: AnswerActionProps) 
 								maxLength={MAX_INSTRUCTIONS_LENGTH}
 								onKeyDown={onKeyDown}
 								onValueChange={(value: string) => setIntent(value)}
-								placeholder="e.g. I'm going to fix the TurnTime Pro deploy bug — keep only relevant context."
+								placeholder="e.g. Fix the deploy bug we just diagnosed"
 								rows={3}
 								style={{ width: "100%", resize: "vertical" }}
 								value={intent}
