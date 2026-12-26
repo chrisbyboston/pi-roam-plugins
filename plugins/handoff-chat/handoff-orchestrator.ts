@@ -8,7 +8,12 @@ export type HandoffContext = {
 export type HandoffDeps<TSession> = {
 	readContext(): Promise<HandoffContext>;
 	createSession(): Promise<{ readonly session: TSession; readonly name: string }>;
-	runHandoff(session: TSession, transcriptText: string): Promise<void>;
+	/** Writes the summary into the new session, and answers the title its model gave it (`null`: none). */
+	runHandoff(session: TSession, transcriptText: string): Promise<string | null>;
+	/** Renames the new session unless someone renamed it since it was made as `madeAs`; answers the name it has then. */
+	nameSession(session: TSession, title: string, madeAs: string): Promise<string>;
+	/** Sets the new session to work on what the person asked for; left out: it waits for them. */
+	startSession?(session: TSession): Promise<void>;
 	removeSession(session: TSession): Promise<void>;
 	logError?(message: string, details: unknown): void;
 };
@@ -18,7 +23,9 @@ export type HandoffDeps<TSession> = {
  * 1. Read & verify source context BEFORE creating any session (never leaks an orphan on bad cutoff).
  * 2. Create the new session workspace.
  * 3. Run handoff summarization + `main.reset(handoffText)` on the new session's worker.
- * 4. On any error after session creation, remove the partial session and log both primary and cleanup errors.
+ * 4. Name it by the summary's title (a failure is logged, and the name it was made with stays).
+ * 5. Start it on what the person asked for, if they did.
+ * 6. On any other error after session creation, remove the partial session and log both primary and cleanup errors.
  */
 export async function runHandoff<TSession>(
 	deps: HandoffDeps<TSession>,
@@ -37,8 +44,17 @@ export async function runHandoff<TSession>(
 
 		const made = await deps.createSession();
 		createdSession = made.session;
-		await deps.runHandoff(createdSession, context.transcriptText);
-		return made;
+		const title = await deps.runHandoff(createdSession, context.transcriptText);
+		let name = made.name;
+		if (title !== null) {
+			try {
+				name = await deps.nameSession(createdSession, title, made.name);
+			} catch (error) {
+				log("[handoff-chat] naming failed, keeping the first name:", { ...meta, session: createdSession, error });
+			}
+		}
+		await deps.startSession?.(createdSession);
+		return { session: made.session, name };
 	} catch (error) {
 		log("[handoff-chat] handoff failed:", { ...meta, error });
 		if (createdSession !== undefined) {

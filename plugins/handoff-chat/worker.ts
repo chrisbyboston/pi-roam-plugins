@@ -3,7 +3,7 @@
 //   as of that entry (`conversation.context(ctx, { at })`), and serializes it to plain text.
 // - `runHandoff`: runs a single-shot summarization turn in an unregistered helper conversation inside the
 //   NEW session (keeping the original session untouched), then writes the resulting summary to the new
-//   session's main conversation via `main.reset(handoffText)` ("Context handed off").
+//   session's main conversation via `main.reset(handoffText)` ("Context handed off"), and answers the title it began with.
 
 import type { EntryId } from "@earendil-works/pi-durable";
 import {
@@ -23,7 +23,7 @@ import { type ConversationKey, conversationId, conversationKey } from "@earendil
 import type { Conversation } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { HandoffWorker, MAX_TRANSCRIPT_LENGTH } from "./contract.ts";
-import { buildHandoffPrompt, extractAssistantText, serializeForHandoff, summaryThinkingLevelOf } from "./prompt.ts";
+import { buildHandoffPrompt, extractAssistantText, serializeForHandoff, splitTitle, summaryThinkingLevelOf } from "./prompt.ts";
 
 const FIND_SCAN_PAGE = 64;
 
@@ -128,7 +128,7 @@ export default defineFacet((host) => {
 					}
 
 					const answerEntry = await helper.commit((tx) => tx.entry(settled.answer), ctx);
-					const handoffText = extractAssistantText(answerEntry);
+					const { title, summary: handoffText } = splitTitle(extractAssistantText(answerEntry));
 					if (handoffText.length === 0) {
 						throw invalid("args", "handoff-chat: summary model returned an empty handoff");
 					}
@@ -136,7 +136,7 @@ export default defineFacet((host) => {
 					// Write a native `pi.reset` marker on the new session's main conversation ("Context handed off").
 					await main.reset(handoffText, ctx);
 					await main.waitForIdle(ctx);
-					return { chars: handoffText.length };
+					return { chars: handoffText.length, title: title ?? null };
 				},
 			};
 		},

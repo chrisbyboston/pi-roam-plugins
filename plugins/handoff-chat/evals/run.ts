@@ -1,5 +1,6 @@
 // Runs the handoff eval: `scripts/eval-handoff`. For each model, case and trial it makes the chat in a throwaway Pi,
-// hands it off as a person would, asks the new chat what it needs to know (`cases.ts`), and grades the answers.
+// hands it off as a person would, asks the new chat what it needs to know (`cases.ts`), and grades the answers and the
+// name the chat got.
 //
 //   --models a,b   what to run on (`<provider>/<model>[:<thinking>]`); the models of the baseline by default
 //   --cases a,b    only these
@@ -32,7 +33,7 @@ const BEGIN_MS = 20_000;
 /** Chats going at once for one model. */
 const AT_ONCE = 4;
 
-type Trial = { readonly model: string; readonly case: string; readonly seconds: number; readonly summary: string; readonly reply?: string; readonly answers: readonly Graded[]; readonly failed?: string };
+type Trial = { readonly model: string; readonly case: string; readonly seconds: number; readonly title: string; readonly summary: string; readonly reply?: string; readonly answers: readonly Graded[]; readonly failed?: string };
 /** A case's trials on a model, summed up: how many were flawless, and the cost of the rest. */
 type Row = { readonly flawless: number; readonly trials: number; readonly cost: number; readonly seconds: number };
 type Baseline = { readonly date: string; readonly models: Record<string, Record<string, Row>> };
@@ -67,6 +68,7 @@ async function ask(server: TestServer, session: SessionId, text: string): Promis
 /** One trial of `which` on `model`. */
 async function trial(server: TestServer, name: string, model: Awaited<ReturnType<typeof realModels>>[number], which: Case, nth: number): Promise<Trial> {
 	const started = Date.now();
+	let title = "";
 	let summary = "";
 	let seconds = 0;
 	try {
@@ -80,15 +82,19 @@ async function trial(server: TestServer, name: string, model: Awaited<ReturnType
 			const source = await makeChat(server, label, model, steps);
 			const client = await server.client({ kind: "person", person: await ownerOf(server) }, ctx);
 			const focus = which.focus === undefined ? {} : { instructions: which.focus };
-			asked = (await client.root(async (c) => (await c.get(HandoffService, {})).handoff({ session: source, timestamp: at, ...focus }, c), ctx)).session;
+			// Not started on the focus: the new chat would set to work, with tools, before it is asked.
+			const made = await client.root(async (c) => (await c.get(HandoffService, {})).handoff({ session: source, timestamp: at, ...focus }, c), ctx);
+			asked = made.session;
+			title = made.name;
 			seconds = (Date.now() - started) / 1000;
 			summary = wordsOf(await readChat(server, asked))[0] ?? "";
 		}
 		const reply = await ask(server, asked, quiz(which.questions));
 		const answers = answersIn(reply, which.questions.length).map((answer, index) => graded(which.questions[index]!, answer));
-		return { model: name, case: which.name, seconds, summary, reply, answers };
+		if (!options.control) answers.push(graded({ ask: "(the new chat's name)", right: which.title, cost: 1 }, title));
+		return { model: name, case: which.name, seconds, title, summary, reply, answers };
 	} catch (error) {
-		return { model: name, case: which.name, seconds, summary, answers: [], failed: String(error) };
+		return { model: name, case: which.name, seconds, title, summary, answers: [], failed: String(error) };
 	}
 }
 

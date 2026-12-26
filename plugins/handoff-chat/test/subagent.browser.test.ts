@@ -14,6 +14,8 @@ test("browser e2e: Handoff in a subagent's pane hands off the subagent's convers
 		await browser.wait(`document.querySelector(${JSON.stringify(`${pane} [data-handoff-chat]`)}) !== null`);
 		await browser.click(`${pane} [data-handoff-chat]`);
 		await browser.wait(`document.querySelector("[data-handoff-submit]") !== null`);
+		// The popover offers the subagent's model to start with, not the session's.
+		await browser.wait(`document.querySelector("[data-handoff-model] [data-providers-thinking]")?.textContent.startsWith("${setup.model.thinking}")`);
 		await browser.click("[data-handoff-submit]");
 		const made = await openedChat();
 		assert.notEqual(made, session, "Handoff opened a new chat");

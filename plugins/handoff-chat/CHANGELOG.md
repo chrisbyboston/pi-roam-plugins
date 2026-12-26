@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0]
+
+- The new chat starts at once on what you type in the popover, sent as your first message there. Left empty, it waits for you as before.
+- The popover picks the new chat's model and thinking level, from those of the conversation handed off.
+- The new chat is named by a short title its summary's model writes. It keeps `<base> (handoff N)` where the model gives none.
+
 ## [0.2.0]
 
 - A chat too long to send keeps its start: tool output is shortened first. Its beginning was cut before, and the rules set there with it.

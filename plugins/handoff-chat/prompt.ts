@@ -3,6 +3,8 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 
 const MAX_NAME_LENGTH = 200;
+/** The longest title a new chat gets from the summary: what a sidebar row shows. */
+export const MAX_TITLE_LENGTH = 60;
 const HANDOFF_SUFFIX = / \(handoff (\d+)\)$/;
 const FORK_SUFFIX = / \((\d+)\)$/;
 
@@ -12,6 +14,8 @@ export const HANDOFF_CHECKPOINT_FORMAT = `The messages above are a conversation 
 Do NOT call any tools. Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.
 
 Use this EXACT format:
+
+Title: [3 to 6 words naming what the next session is for, specific enough to find it in a list of chats, in the user's language; no quotes, no final period]
 
 ## Goal
 [What is the user trying to accomplish?]
@@ -78,6 +82,36 @@ export function nextHandoffName(sourceName: string, siblingNames: Iterable<strin
 			? rawBase.slice(0, Math.max(1, maxLength - suffix.length)).trimEnd()
 			: rawBase;
 	return `${base}${suffix}`;
+}
+
+const TITLE_LINE = /^[\s#*_]*title[\s*_]*:[\s*_]*(.*?)[\s*_]*$/i;
+
+/**
+ * The model's answer apart: the title it gave the new chat, cleaned to one short line (`undefined`: none), and the
+ * summary without the title's line. A title counts only above the summary's first section.
+ */
+export function splitTitle(answer: string): { readonly title: string | undefined; readonly summary: string } {
+	const lines = answer.split("\n");
+	const section = lines.findIndex((line) => /^\s*##\s/.test(line));
+	const head = section === -1 ? lines.length : section;
+	const at = lines.findIndex((line, index) => index < head && TITLE_LINE.test(line));
+	if (at === -1) return { title: undefined, summary: answer.trim() };
+	const summary = [...lines.slice(0, at), ...lines.slice(at + 1)].join("\n").trim();
+	return { title: cleanTitle(TITLE_LINE.exec(lines[at]!)![1]!), summary };
+}
+
+/** `raw` as a chat's name: one line, no quotes, brackets or final period around it, cut at a word. */
+function cleanTitle(raw: string): string | undefined {
+	const words = raw
+		.replaceAll("`", "")
+		.replace(/[\s\p{Cc}]+/gu, " ")
+		.replace(/^[\s"'“”‘’«»[]+|[\s"'“”‘’«»\].]+$/gu, "");
+	if (!/[\p{L}\p{N}]/u.test(words)) return undefined;
+	const characters = [...words];
+	if (characters.length <= MAX_TITLE_LENGTH) return words;
+	const cut = characters.slice(0, MAX_TITLE_LENGTH).join("");
+	const space = cut.lastIndexOf(" ");
+	return (space > MAX_TITLE_LENGTH / 2 && characters[MAX_TITLE_LENGTH] !== " " ? cut.slice(0, space) : cut).trimEnd();
 }
 
 /** `text` in at most about `limit` characters: its start and its end, where a tool's output says most. */
@@ -164,7 +198,7 @@ export function buildHandoffPrompt(transcriptText: string, instructions?: string
 	const focusBlock =
 		focusText === undefined || focusText.length === 0
 			? ""
-			: `\n\nHandoff intent: ${focusText}\nPrioritize information, file paths, decisions, constraints, and open questions that matter for this intent. Drop unrelated dead ends, superseded explorations, and verbose tool output that are not needed for it.`;
+			: `\n\nHandoff intent: ${focusText}\nPrioritize information, file paths, decisions, constraints, and open questions that matter for this intent. Drop unrelated dead ends, superseded explorations, and verbose tool output that are not needed for it. The title names this intent.`;
 	return `<conversation>\n${transcriptText}\n</conversation>\n\n${HANDOFF_CHECKPOINT_FORMAT}${focusBlock}`;
 }
 

@@ -1,11 +1,12 @@
 // Chats for tests and evals: made with a given history in a test's own Pi, read back, and talked to.
 
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type PersonId, type SessionId, sessionOf, Workspace } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { ForkWorker } from "../plugins/fork-chat/contract.ts";
 import type { ForkEntry } from "../plugins/fork-chat/contract.ts";
@@ -23,6 +24,8 @@ export type Step =
 	/** What the context starts from: an earlier compaction or handoff. */
 	| { readonly summary: string };
 
+/** How long a real model may take over one short answer. */
+const ANSWER_MS = 90_000;
 const FIRST = 1_700_000_000_000;
 const usage = {
 	...{ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
@@ -95,6 +98,18 @@ export async function readChat(server: TestServer, session: SessionId, conversat
 		async (root) => (await (await root.get(ForkWorker, { session })).readPage({ ...of, limit: 100 }, root)).entries,
 		ctx,
 	);
+}
+
+/** The newest answer in `session`, once it has one and works on nothing. */
+export async function answered(server: TestServer, session: SessionId): Promise<string> {
+	return server.host.root(async (root) => {
+		const control = await root.get(SessionControl, { session });
+		for (const end = Date.now() + ANSWER_MS; Date.now() < end; await sleep(200)) {
+			const { state, answers } = await control.answer({ entries: 20 }, root);
+			if (state === "idle" && answers.length > 0) return answers.at(-1)!.text;
+		}
+		throw new Error("the chat gave no answer");
+	}, ctx);
 }
 
 /** The words of `entries`, thinking left out, one text per entry. */

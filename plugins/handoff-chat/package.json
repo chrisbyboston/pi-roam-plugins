@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-handoff-chat",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"type": "module",
 	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to start a fresh session with a tailored handoff summary.",
 	"license": "MIT",

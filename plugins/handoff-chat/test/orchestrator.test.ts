@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runHandoff } from "../handoff-orchestrator.ts";
+import { type HandoffDeps, runHandoff } from "../handoff-orchestrator.ts";
 
-test("runHandoff passes transcript to target session and returns session/name", async () => {
+test("runHandoff summarizes, names the new chat by the summary's title, then starts it", async () => {
 	const calls: string[] = [];
 	const logs: string[] = [];
 	const result = await runHandoff({
@@ -16,6 +16,14 @@ test("runHandoff passes transcript to target session and returns session/name", 
 		},
 		runHandoff: async (session, text) => {
 			calls.push(`runHandoff:${session}:${text}`);
+			return "Say hello";
+		},
+		nameSession: async (session, title, madeAs) => {
+			calls.push(`nameSession:${session}:${madeAs}:${title}`);
+			return title;
+		},
+		startSession: async (session) => {
+			calls.push(`startSession:${session}`);
 		},
 		removeSession: async () => {
 			calls.push("removeSession");
@@ -23,8 +31,14 @@ test("runHandoff passes transcript to target session and returns session/name", 
 		logError: (msg) => logs.push(msg),
 	});
 
-	assert.deepEqual(result, { session: "sess-2", name: "Chat (handoff 1)" });
-	assert.deepEqual(calls, ["readContext", "createSession", "runHandoff:sess-2:[User]: hello"]);
+	assert.deepEqual(result, { session: "sess-2", name: "Say hello" });
+	assert.deepEqual(calls, [
+		"readContext",
+		"createSession",
+		"runHandoff:sess-2:[User]: hello",
+		"nameSession:sess-2:Chat (handoff 1):Say hello",
+		"startSession:sess-2",
+	]);
 	assert.deepEqual(logs, []);
 });
 
@@ -40,7 +54,8 @@ test("runHandoff skips createSession when cutoff is null or transcript is blank"
 					created += 1;
 					return { session: "s", name: "n" };
 				},
-				runHandoff: async () => {},
+				runHandoff: async () => null,
+				nameSession: async (_session, title) => title,
 				removeSession: async () => {},
 				logError: (msg) => logs.push(msg),
 			}),
@@ -55,7 +70,8 @@ test("runHandoff skips createSession when cutoff is null or transcript is blank"
 					created += 1;
 					return { session: "s", name: "n" };
 				},
-				runHandoff: async () => {},
+				runHandoff: async () => null,
+				nameSession: async (_session, title) => title,
 				removeSession: async () => {},
 				logError: (msg) => logs.push(msg),
 			}),
@@ -81,6 +97,7 @@ test("runHandoff removes partial session on error and logs both primary and clea
 					runHandoff: async () => {
 						throw primary;
 					},
+					nameSession: async (_session, title) => title,
 					removeSession: async (session) => {
 						removed.push(session);
 						throw cleanup;
@@ -96,4 +113,35 @@ test("runHandoff removes partial session on error and logs both primary and clea
 	assert.equal(logs.length, 2);
 	assert.ok(logs[0]!.includes("handoff failed"));
 	assert.ok(logs[1]!.includes("cleanup failed for partial session"));
+});
+
+/** A handoff whose steps all work but those given, and what it did. */
+function handoffWith(steps: Partial<HandoffDeps<string>>) {
+	const did: string[] = [];
+	const deps: HandoffDeps<string> = {
+		readContext: async () => ({ cutoff: 1, transcriptText: "[User]: work" }),
+		createSession: async () => ({ session: "new", name: "Chat (handoff 1)" }),
+		runHandoff: async () => "A title",
+		nameSession: async (_session, title) => title,
+		startSession: async () => void did.push("start"),
+		removeSession: async () => void did.push("remove"),
+		logError: (message) => void did.push(message.includes("naming failed") ? "log naming" : "log"),
+		...steps,
+	};
+	return { did, result: runHandoff(deps) };
+}
+
+test("a chat that can't be named, or got no title, keeps its first name and still starts", async () => {
+	const unnamed = handoffWith({ nameSession: async () => Promise.reject(new Error("rename refused")) });
+	assert.equal((await unnamed.result).name, "Chat (handoff 1)");
+	assert.deepEqual(unnamed.did, ["log naming", "start"]);
+	const untitled = handoffWith({ runHandoff: async () => null, nameSession: async () => assert.fail("nothing to name it") });
+	assert.equal((await untitled.result).name, "Chat (handoff 1)");
+	assert.deepEqual(untitled.did, ["start"]);
+});
+
+test("a chat that can't start is removed: the person still has their words to try again", async () => {
+	const stuck = handoffWith({ startSession: async () => Promise.reject(new Error("no worker")) });
+	await assert.rejects(() => stuck.result, /no worker/);
+	assert.deepEqual(stuck.did, ["log", "remove"]);
 });

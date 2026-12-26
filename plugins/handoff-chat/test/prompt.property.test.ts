@@ -5,8 +5,10 @@ import {
 	buildHandoffPrompt,
 	extractAssistantText,
 	HANDOFF_CHECKPOINT_FORMAT,
+	MAX_TITLE_LENGTH,
 	nextHandoffName,
 	serializeForHandoff,
+	splitTitle,
 	summaryThinkingLevelOf,
 } from "../prompt.ts";
 
@@ -201,4 +203,33 @@ test("words alone too long keep the start, where the rules are, and the end, whe
 	const sent = serializeForHandoff(entries, 10_000);
 	assert.ok(sent.length <= 10_000 && sent.length > 9_000);
 	assert.ok(sent.startsWith("[User]: turn 0 ") && sent.includes("turn 399 ") && sent.includes("characters left out"));
+});
+
+const SUMMARY = "## Goal\nShip it.\n\n## Next Steps\n1. Title: the page needs one.";
+
+test("splitTitle takes the title off the summary, however the model dressed it up", () => {
+	for (const line of ["Title: Rotate the staging secret", "**Title:** Rotate the staging secret", "# Title: \"Rotate the staging secret.\"", "title : [Rotate the staging secret]"])
+		assert.deepEqual(splitTitle(`${line}\n\n${SUMMARY}`), { title: "Rotate the staging secret", summary: SUMMARY }, line);
+	assert.deepEqual(splitTitle(`Here it is:\n\nTitle: Fix \`login\`\n${SUMMARY}`), { title: "Fix login", summary: `Here it is:\n\n${SUMMARY}` });
+});
+
+test("splitTitle finds no title where the model gave none, and keeps the summary whole", () => {
+	assert.deepEqual(splitTitle(SUMMARY), { title: undefined, summary: SUMMARY });
+	assert.deepEqual(splitTitle(`Title: "…"\n${SUMMARY}`), { title: undefined, summary: SUMMARY });
+	assert.deepEqual(splitTitle(""), { title: undefined, summary: "" });
+});
+
+test("property: a title is one short line cut at a word, and no summary text is lost", () => {
+	const rng = mulberry32(20261226);
+	for (let i = 0; i < 500; i += 1) {
+		const words = Array.from({ length: randomInt(rng, 1, 14) }, () => randomBase(rng).replace(/[^a-z0-9]/gi, "") || "x");
+		const { title, summary } = splitTitle(`Title: ${words.join("  ")}\n${SUMMARY}`);
+		assert.equal(summary, SUMMARY);
+		assert.ok(title !== undefined && title.length > 0 && title.length <= MAX_TITLE_LENGTH, title);
+		const whole = words.join(" ");
+		assert.ok(whole.startsWith(title));
+		if (whole.length <= MAX_TITLE_LENGTH) assert.equal(title, whole);
+		// Cut inside a word only where the word alone is most of the title.
+		else assert.ok(whole[title.length] === " " || title.lastIndexOf(" ") <= MAX_TITLE_LENGTH / 2, `${title}|${whole}`);
+	}
 });
