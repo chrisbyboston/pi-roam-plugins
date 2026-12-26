@@ -15,17 +15,15 @@ import {
 	AddIcon,
 	AppCannotShow,
 	type AppProps,
-	ArrowBackIcon,
-	ChatBubbleIcon,
 	ErrorLine,
 	homePath,
-	MenuBookIcon,
 	MenuIcon,
 	navigate,
 	useLinks,
 	useMakeIn,
 	useMessages,
 	useNarrowViewport,
+	useSheet,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { useChrome } from "@earendil-works/pi-roam/v1/web/chrome";
@@ -56,6 +54,7 @@ import { useAboveKeyboard } from "./above-keyboard.ts";
 import { LearnApp, LearnLibrary, TutorKind } from "./contract.ts";
 import styles from "./learn.module.css";
 import { LearnInlineContext } from "./learn-context.ts";
+import { DRAWER, LearnDrawer, LearnSidebar, useRailCollapsed } from "./learn-rail.tsx";
 import { LessonFailure } from "./lesson-failure.tsx";
 import { messages } from "./messages.ts";
 import { shortTitleFromParts } from "./short-title.ts";
@@ -74,7 +73,7 @@ function isPresentLibrary(row: ChildRow): boolean {
 	return row.kind === LearnLibrary.name && row.presence.kind === "present";
 }
 
-/** The Learn app root component: single 44px bar, LearnLibrary-backed Chats drawer, inline stream. */
+/** The Learn app: its sidebar (a drawer under a slim bar on a phone) beside the start or the lesson. */
 export function LearnAppView({ root, path, focus }: AppProps) {
 	// Hide Pi Roam's outer global top bar while Learn is mounted.
 	useChrome(false);
@@ -85,7 +84,9 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const links = useLinks();
 	const narrow = useNarrowViewport();
 	const pi = useWorkspace(PI_WORKSPACE, PI_READ);
-	const [chatsOpen, setChatsOpen] = useState(false);
+	const [collapsed] = useRailCollapsed();
+	const sheet = useSheet();
+	const main = useRef<HTMLElement>(null);
 
 	const libraryRow = useMemo(() => {
 		if (pi.kind !== "ready") return undefined;
@@ -95,8 +96,8 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const libraryId = libraryRow?.workspace;
 	const library = useWorkspace(libraryId, LIBRARY_READ);
 
-	const sessions = useMemo(() => {
-		if (library.kind !== "ready") return [];
+	const lessons = useMemo(() => {
+		if (library.kind !== "ready") return undefined;
 		return library.held.data.children.rows
 			.filter(isPresentSession)
 			.sort((a, b) => b.presence.touchedAt - a.presence.touchedAt);
@@ -116,106 +117,56 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 
 	const piId = pi.kind === "ready" ? pi.held.data.info.workspace : undefined;
 	const lessonTitle =
-		sessionInfo.kind === "ready" && sessionInfo.held.data.info.present
-			? sessionInfo.held.data.info.name
-			: "";
+		sessionInfo.kind === "ready" && sessionInfo.held.data.info.present ? sessionInfo.held.data.info.name : "";
 
 	// Make sessions directly inside the dedicated LearnLibrary when it exists (else create it first under Root).
 	const startParentId = libraryId ?? piId;
 	const libraryMake = library.kind === "ready" ? library.held.can.make : undefined;
 	const piMake = pi.kind === "ready" ? pi.held.can.make : undefined;
+	const rail = {
+		pi: piId,
+		library: libraryId,
+		lessons,
+		shown: activeSessionId,
+		error: pi.kind === "unavailable" || library.kind === "unavailable" ? t("piUnavailable") : undefined,
+		sheet,
+	};
 
 	return (
 		<div className={styles.app} data-learn-app="" ref={app}>
-			<header className={styles.topBar}>
-				<div className={styles.topLeft}>
+			{narrow ? (
+				<header className={styles.topBar}>
 					<button
 						type="button"
 						className={styles.iconBtn}
-						aria-label={t("backHome")}
-						onClick={() => navigate(homePath([]))}
-					>
-						<ArrowBackIcon />
-					</button>
-					<button
-						type="button"
-						className={styles.iconBtn}
-						data-active={chatsOpen ? "true" : undefined}
-						aria-label={chatsOpen ? t("hideChats") : t("showChats")}
-						onClick={() => setChatsOpen((open) => !open)}
+						aria-label={t("showChats")}
+						onClick={() => sheet.open(DRAWER)}
 					>
 						<MenuIcon />
 					</button>
-					{activeSessionId === undefined ? (
-						<span className={styles.brand}>
-							<MenuBookIcon />
-							<span>{t("app")}</span>
-						</span>
-					) : (
+					<div className={styles.topTitle}>{activeSessionId === undefined ? t("app") : lessonTitle}</div>
+					{activeSessionId === undefined ? null : (
 						<button
 							type="button"
 							className={styles.iconBtn}
 							aria-label={t("newChat")}
-							onClick={() => {
-								setChatsOpen(false);
-								navigate(homePath([], LearnApp));
-							}}
+							onClick={() => navigate(homePath([], LearnApp))}
 						>
 							<AddIcon />
-							{!narrow ? <span>{t("newChat")}</span> : null}
 						</button>
 					)}
-				</div>
-
-				{activeSessionId !== undefined ? <div className={styles.topTitle}>{lessonTitle}</div> : null}
-
-				<div className={styles.topRight} />
-			</header>
+				</header>
+			) : null}
 
 			<div className={styles.body}>
-				{chatsOpen ? (
-					<>
-						<button
-							type="button"
-							className={styles.scrim}
-							aria-label={t("hideChats")}
-							onClick={() => setChatsOpen(false)}
-						/>
-						<aside className={styles.sidebar} aria-label={t("chats")}>
-							<div className={styles.sectionLabel}>{t("chats")}</div>
-							{pi.kind === "unavailable" || library.kind === "unavailable" ? (
-								<div className={styles.emptyHint}>{t("piUnavailable")}</div>
-							) : sessions.length === 0 ? (
-								<div className={styles.emptyHint}>{t("noChatsYet")}</div>
-							) : (
-								sessions.map((row) => {
-									const sid = sessionOf(row.workspace);
-									return (
-										<button
-											key={row.workspace}
-											type="button"
-											className={styles.chatItem}
-											data-active={activeSessionId === sid ? "true" : undefined}
-											data-learn-chat=""
-											onClick={() => {
-												setChatsOpen(false);
-												links.open(
-													{ kind: "workspace", workspace: row.workspace },
-													{ kind: "app", app: LearnApp },
-												);
-											}}
-										>
-											<ChatBubbleIcon />
-											<span className={styles.chatLabel}>{row.name}</span>
-										</button>
-									);
-								})
-							)}
-						</aside>
-					</>
-				) : null}
+				{narrow ? <LearnDrawer {...rail} within={main} /> : <LearnSidebar {...rail} />}
 
-				<main className={styles.main}>
+				<div className={styles.page}>
+					{/* The open sidebar marks the lesson shown; without it the bar names it, as in Coding. */}
+					{!narrow && collapsed && activeSessionId !== undefined ? (
+						<header className={styles.titleBar}>{lessonTitle}</header>
+					) : null}
+				<main className={styles.main} ref={main}>
 					{activeSessionId !== undefined ? (
 						<LearnInlineContext.Provider value={true}>
 							<LearnStreamView session={activeSessionId} />
@@ -236,6 +187,7 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 						/>
 					) : null}
 				</main>
+				</div>
 			</div>
 		</div>
 	);

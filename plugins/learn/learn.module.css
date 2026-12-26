@@ -1,5 +1,5 @@
 /* Learn app : single-column explorable-explanation studio.
- * One slim top bar; prose and live interactive HTML widgets / canvas boards flow inline together. */
+ * A sidebar (learn-rail.module.css), on a phone behind a slim top bar; prose and live interactive HTML widgets / canvas boards flow inline together. */
 
 .app {
 	display: flex;
@@ -15,8 +15,7 @@
 .topBar {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
+	gap: 6px;
 	block-size: 52px;
 	/* Clear of a camera cutout, where the page's host gives one (Pi Roam sets the insets). */
 	padding-inline: max(6px, var(--safe-area-inset-left, 0px)) max(6px, var(--safe-area-inset-right, 0px));
@@ -26,23 +25,9 @@
 	background: var(--semantic-color-background-surface);
 }
 
-.topLeft,
-.topRight {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-shrink: 0;
-	min-inline-size: 44px;
-}
-
-.topRight {
-	justify-content: flex-end;
-}
-
 .topTitle {
 	flex: 1;
 	min-inline-size: 0;
-	text-align: center;
 	font-size: 14px;
 	font-weight: 550;
 	color: var(--semantic-color-text-primary);
@@ -50,17 +35,6 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	padding-inline: 6px;
-}
-
-.brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	font-size: 14px;
-	font-weight: 600;
-	letter-spacing: -0.01em;
-	color: var(--semantic-color-text-primary);
-	padding-inline: 2px 4px;
 }
 
 .iconBtn {
@@ -88,11 +62,6 @@
 	color: var(--semantic-color-text-primary);
 }
 
-.iconBtn[data-active="true"] {
-	background: var(--semantic-color-background-fill-selected);
-	color: var(--semantic-color-text-primary);
-}
-
 .body {
 	display: flex;
 	flex: 1;
@@ -102,89 +71,30 @@
 	overflow: hidden;
 }
 
-.scrim {
-	position: absolute;
-	inset: 0;
-	z-index: 15;
-	background: rgba(0, 0, 0, 0.28);
-	border: none;
-	padding: 0;
-	cursor: default;
-}
-
-.sidebar {
-	position: absolute;
-	inset-block: 0;
-	inset-inline-start: 0;
-	z-index: 20;
+/* The start or the lesson, beside the sidebar. */
+.page {
 	display: flex;
+	flex: 1;
 	flex-direction: column;
-	inline-size: 272px;
-	max-inline-size: 84vw;
+	min-inline-size: 0;
 	min-block-size: 0;
-	border-inline-end: var(--semantic-dimension-border-width-default, 1px) solid
-		var(--semantic-color-border-secondary);
-	background: var(--semantic-color-background-surface);
-	box-shadow: 8px 0 28px rgba(0, 0, 0, 0.22);
-	padding: 10px 8px;
-	gap: 4px;
-	overflow-y: auto;
 }
 
-.sectionLabel {
-	padding: 6px 9px 4px;
-	font-size: 11px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.05em;
-	color: var(--semantic-color-text-secondary);
-}
-
-.chatItem {
-	min-block-size: 44px;
-	flex-shrink: 0;
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	inline-size: 100%;
-	padding: 8px 9px;
-	border: none;
-	border-radius: 8px;
-	background: transparent;
-	color: var(--semantic-color-text-primary);
-	font: inherit;
-	font-size: 13.5px;
-	text-align: start;
-	cursor: pointer;
-}
-
-.chatItem:hover {
-	background: var(--semantic-color-background-fill-ghost-hover);
-}
-
-.chatItem[data-active="true"] {
-	background: var(--semantic-color-background-fill-selected);
-	font-weight: 500;
-}
-
-.chatLabel {
+.titleBar {
+	flex: none;
+	padding: 14px 20px 0;
+	font-size: 14px;
+	font-weight: 550;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	flex: 1;
-	min-inline-size: 0;
 }
 
-.emptyHint {
-	padding: 10px 9px;
-	font-size: 12.5px;
-	line-height: 1.45;
-	color: var(--semantic-color-text-secondary);
-}
-
-/* Hide the empty-chats prompt as soon as at least one Learn chat row renders. */
-.sidebar:has([data-learn-chat]) [data-learn-empty-chats] {
-	display: none;
+/* A phone's sideways drag opens the drawer (`useDrawerSwipe`); scrollers inside keep their own. */
+@media (width < 48rem) {
+	.main {
+		touch-action: pan-y pinch-zoom;
+	}
 }
 
 .main {
@@ -205,6 +115,12 @@
 	inline-size: 100%;
 	overflow-y: auto;
 	padding-block: 24px;
+}
+
+@media (width >= 48rem) {
+	.startWrap {
+		padding-block-start: 12vh;
+	}
 }
 
 .startStack {
@@ -351,15 +267,6 @@
 @media (max-width: 640px) {
 	.inlineVisualBody {
 		block-size: clamp(420px, 68vh, 580px);
-	}
-
-	/* Beside the buttons, not centred: a narrow bar has room for it on one side only. */
-	.topTitle {
-		text-align: start;
-	}
-
-	.topRight {
-		display: none;
 	}
 
 	/* The message box on one line while nothing is written: attach, the words, send. */

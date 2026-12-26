@@ -4,7 +4,7 @@ A chat app for Pi Roam that teaches any subject, concept or repository, with int
 
 ## What it adds
 
-- **Learn app** (`chrisbyboston.learn.app`): a tile beside **Coding** on Home. It opens on "What do you want to learn?", with its lessons behind the menu button.
+- **Learn app** (`chrisbyboston.learn.app`): a tile beside **Coding** on Home. It opens on "What do you want to learn?", beside a sidebar of its lessons, whose rows are Coding's own (`RailRowView`).
 - **Learn workspace** (`chrisbyboston.learn.library`): holds every lesson, apart from Coding's sessions, and is hidden from Coding's sidebar. Search still finds lessons.
 - **Visual tutor** (`chrisbyboston.learn.tutor`): marks a session as a lesson. While a session holds one, its agent's prompt asks for visuals first, short words around them, and a short title.
 - **Inline visuals**: a widget or board the tutor opens shows in the transcript, in Learn only. A widget is as tall as its content.

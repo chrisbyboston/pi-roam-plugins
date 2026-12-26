@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0]
+
+- Learn's lessons are in a sidebar like Coding's: beside the page on a wide screen, collapsing to icons, and a drawer opened by ☰ or a swipe on a phone.
+- Each lesson's row is Coding's own: how long ago it was used or its status, rename, share, archive and delete.
+- **Search**, and an **Archive** to restore lessons from.
+- **Home** and **Settings** are in the sidebar's foot; a wide screen has no top bar.
+
 ## [0.7.0]
 
 - Inline widgets are as tall as their content: no gap below a short one, no scroll inside a tall one.

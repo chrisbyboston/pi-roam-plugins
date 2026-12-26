@@ -1,0 +1,267 @@
+/* Learn's sidebar and drawer (learn-rail.tsx), on Coding's rail's measures: its rows are Coding's, which read the
+ * `--rail-*` lengths set here. Elanor's tokens only. */
+
+:is(.sidebar, .drawer) {
+	--rail-inset: var(--semantic-dimension-space-padding-medium);
+	--rail-row-end: var(--semantic-dimension-space-control-padding-inline-small);
+	--rail-row-start: calc(var(--rail-row-end) + var(--semantic-dimension-space-padding-small));
+	/* Buttons fill neutral, as the rows do, not with the brand's tint. */
+	--semantic-color-background-fill-ghost-hover: var(--semantic-color-background-fill-ghost-neutral-hover);
+	--semantic-color-background-fill-ghost-active: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.sidebar {
+	flex: none;
+	gap: 0;
+	inline-size: calc(18rem + var(--semantic-dimension-space-padding-x-large));
+	max-inline-size: 50%;
+	padding-block: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-x-large);
+	padding-inline: 0;
+	border-inline-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.sidebar[data-collapsed] {
+	inline-size: auto;
+	overflow-y: auto;
+	scrollbar-width: none;
+}
+
+.content {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+}
+
+.sidebar[data-collapsed] .content {
+	content-visibility: hidden;
+}
+
+.compactTop {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.drawer {
+	--rail-row-start: var(--rail-row-end);
+
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: min(20rem, 85vw);
+	block-size: 100dvh;
+	padding-inline: var(--safe-area-inset-left, 0px) 0;
+	padding-block: max(
+			var(--semantic-dimension-space-padding-medium),
+			var(--safe-area-inset-top, 0px),
+			calc(var(--titlebar-area-y, 0px) + var(--titlebar-area-height, 0px))
+		)
+		max(var(--semantic-dimension-space-padding-medium), var(--safe-area-inset-bottom, 0px));
+	border-radius: 0;
+}
+
+/* Closed, it stays mounted and hidden: the flex above would draw it anyway. */
+.drawer[hidden] {
+	display: none;
+}
+
+.drawerScroll {
+	flex: 1;
+	min-block-size: 0;
+	overflow: auto;
+}
+
+.unseen {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.rail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-inline: var(--rail-inset);
+}
+
+.actions {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+}
+
+.actions [data-icon-start] {
+	justify-content: flex-start;
+	gap: var(--semantic-dimension-space-control-gap-large);
+	min-inline-size: 0;
+	padding-inline-start: var(--rail-row-start);
+	color: var(--semantic-color-text-secondary);
+}
+
+.actions [data-icon-start] svg {
+	color: var(--semantic-color-icon-secondary);
+}
+
+.list {
+	gap: 0;
+	padding: 0;
+}
+
+.name {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-align: start;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.fold,
+.restore {
+	display: flex;
+	align-items: center;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-block: 0;
+	padding-inline: var(--rail-row-start) var(--rail-row-end);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+.fold {
+	gap: var(--semantic-dimension-space-control-gap-large);
+	inline-size: 100%;
+}
+
+.fold > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.fold > .chevron {
+	transition: rotate var(--semantic-transition-movement-disclosure);
+}
+
+.fold[aria-expanded="false"] > .chevron {
+	rotate: -90deg;
+}
+
+:is(.fold, .restore):focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+
+.archived {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* One step in: an archived lesson starts under "Archive". */
+.archivedLine {
+	display: flex;
+	align-items: center;
+	padding-inline: calc(var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-control-gap-large)) 0;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.restore {
+	flex: 1;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.time {
+	flex: none;
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+	:is(.fold, .archivedLine):hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+.note {
+	margin: 0;
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--rail-row-start) var(--rail-row-end);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.foot {
+	--foot-inset: calc(
+		var(--rail-inset) -
+		(var(--semantic-dimension-size-small) - var(--semantic-dimension-size-icon)) /
+		2
+	);
+
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+	padding-inline: calc(var(--foot-inset) + var(--rail-row-start)) calc(var(--foot-inset) + var(--rail-row-end));
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.sidebar .foot {
+	padding-block-start: var(--semantic-dimension-space-padding-x-large);
+}
+
+.foot[data-collapsed] {
+	flex-direction: column;
+	padding-inline-end: calc(var(--foot-inset) + var(--rail-row-start));
+}
+
+.footEnd {
+	display: flex;
+	margin-inline-start: auto;
+}
+
+.foot[data-collapsed] > .footEnd {
+	margin-inline-start: 0;
+	order: -1;
+}
+
+.collapse {
+	margin: 0;
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
+}
+
+/* An action to expand, not a selected destination. */
+.collapse[aria-expanded="false"]:not(:hover, :active) {
+	background: transparent;
+}
+
+/* Touch sizes for the phone's drawer, as Coding's rows have there. */
+@media (width < 48rem) {
+	.actions [data-icon-start],
+	.fold,
+	.restore {
+		min-block-size: var(--semantic-dimension-size-large);
+	}
+
+	:is(.fold, .restore) {
+		font: var(--semantic-typography-ui-primary);
+	}
+
+	.icon {
+		inline-size: 44px;
+		block-size: 44px;
+	}
+}
