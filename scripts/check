@@ -34,6 +34,7 @@ export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-
 exec_with_pi_roam --test --test-timeout=120000 \
 	answer-actions/test/isolation.browser.test.ts \
 	dictation/test/e2e.test.ts \
+	dictation/test/browser.test.ts \
 	fork-chat/test/e2e.test.ts \
 	fork-chat/test/browser.test.ts \
 	fork-chat/test/subagent.browser.test.ts \

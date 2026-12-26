@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.dictation",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Voice Dictation",
-	"description": "Adds a microphone button down by the + Attach button in the composer to dictate prompts via a local M4 Max MLX STT service (Qwen3-ASR-1.7B with context biasing and Cohere Transcribe 2).",
-	"requires": ["pi.transcript", "pi.sessions"]
+	"description": "A microphone in the composer that dictates prompts through a speech-to-text service of your own, set up in Settings, with the names of the chat as words to expect.",
+	"requires": ["pi.transcript", "pi.preferences", "pi.secrets"]
 }

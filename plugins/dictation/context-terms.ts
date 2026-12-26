@@ -1,5 +1,4 @@
-// Pure helpers for extracting concise, high-signal technical context terms
-// to feed into Qwen3-ASR's structured "Technical terms: ..." prompt.
+// The words a chat's and its project's names give the speech model to expect.
 
 const STOP_WORDS = new Set([
 	"the",
@@ -37,7 +36,7 @@ const STOP_WORDS = new Set([
 	"handoff",
 ]);
 
-/** Maximum session-derived terms sent ahead of the M4 Max base dictionary. */
+/** The most words names give. */
 export const MAX_CONTEXT_TERMS = 24;
 
 /** Split workspace/project/folder names into clean candidate vocabulary terms. */
@@ -85,46 +84,4 @@ export function extractTermsFromNames(names: readonly (string | undefined | null
 		if (out.length >= MAX_CONTEXT_TERMS) break;
 	}
 	return out.slice(0, MAX_CONTEXT_TERMS);
-}
-
-/** Merge client-provided terms, session-derived terms, and config terms with deduplication. */
-export function mergeContextTerms(
-	groups: readonly (readonly string[])[],
-	limit = MAX_CONTEXT_TERMS,
-): string[] {
-	const out: string[] = [];
-	const seen = new Set<string>();
-	for (const group of groups) {
-		for (const raw of group) {
-			const cleaned = raw.replace(/[\r\n\t]+/g, " ").trim();
-			if (!cleaned || cleaned.length > 64) continue;
-			const key = cleaned.toLowerCase();
-			if (seen.has(key)) continue;
-			seen.add(key);
-			out.push(cleaned);
-			if (out.length >= limit) return out;
-		}
-	}
-	return out;
-}
-
-/** Parse a comma-separated or JSON-array `terms` query param safely. */
-export function parseTermsParam(raw: string | null): string[] {
-	if (!raw) return [];
-	const trimmed = raw.trim();
-	if (!trimmed) return [];
-	if (trimmed.startsWith("[")) {
-		try {
-			const parsed: unknown = JSON.parse(trimmed);
-			if (Array.isArray(parsed)) {
-				return parsed.filter((v): v is string => typeof v === "string");
-			}
-		} catch {
-			return [];
-		}
-	}
-	return trimmed
-		.split(",")
-		.map((s) => s.trim())
-		.filter(Boolean);
 }

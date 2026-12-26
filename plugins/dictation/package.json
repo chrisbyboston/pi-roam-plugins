@@ -1,8 +1,8 @@
 {
 	"name": "@chrisbyboston/pi-roam-dictation",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"type": "module",
-	"description": "Microphone button by the + Attach control in the Pi Roam composer, backed by local M4 Max MLX STT.",
+	"description": "A microphone in Pi Roam's composer that dictates prompts through a speech-to-text service of your own.",
 	"license": "MIT",
 	"exports": {
 		"./contract": "./contract.ts"
@@ -11,7 +11,14 @@
 		"@earendil-works/pi-roam": "^1.11.0"
 	},
 	"scripts": {
-		"test": "node --test \"test/*.test.ts\"",
-		"check": "pi-roam plugin check ."
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"format": "biome check --write .",
+		"test": "node --test test/*.unit.test.ts"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.3.5",
+		"@earendil-works/pi-roam": "1.11.0",
+		"@types/node": "22.19.19",
+		"typescript": "7.1.1-rc"
 	}
 }

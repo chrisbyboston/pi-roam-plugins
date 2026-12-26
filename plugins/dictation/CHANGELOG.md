@@ -1,7 +1,13 @@
 # Changelog
 
+## [0.2.0]
+
+- The speech service is set up in Pi Roam's Settings, its token kept in Pi's vault, instead of in `~/.config/pi/stt.json`. The file is taken over once; delete it afterwards. `PI_STT_URL` and `PI_STT_TOKEN` are no longer read.
+- The model and *Leave out um and uh* are yours in every browser, not one browser's.
+- The microphone stands right after **+** (and chat mode's switch), in the order the keyboard reaches them.
+- What went wrong is said beside the microphone: no service, no answer, a refused token, a busy service, no permission.
+- Escape also forgets a recording that is being turned into text. A second press while the browser asks for permission no longer starts a second recording, and leaving the chat then no longer leaves the microphone on.
+
 ## [0.1.0]
 
-- Initial release: composer microphone button positioned beside `+` Attach (`order: -1` in `Composer.Controls`).
-- Authenticated server proxy routes (`/x/chrisbyboston.dictation/status` and `/x/chrisbyboston.dictation/transcribe`) with session-name context term extraction.
-- Support for M4 Max MLX STT (`qwen3-asr` with `"Technical terms: ..."` biasing and `cohere-transcribe-2` with native clean mode), live level meter, Escape-to-cancel, and right-click settings popover.
+- A microphone in the composer, on a speech-to-text service of your own, with the names of the chat as words to expect.
