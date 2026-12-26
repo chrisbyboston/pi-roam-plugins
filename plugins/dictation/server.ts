@@ -7,6 +7,8 @@ import {
 	contribute,
 	type Ctx,
 	defineFacet,
+	type Host,
+	type PiRoamPrincipal,
 	SessionId,
 	Workspace,
 	type WorkspaceId,
@@ -108,11 +110,11 @@ async function handleStatus(): Promise<HttpResponse> {
 
 async function readSessionTerms(
 	sessionRaw: string | null,
-	runtime: { readonly host: { root<T>(fn: (server: Ctx) => Promise<T>): Promise<T> } },
+	runtime: { readonly host: Host<PiRoamPrincipal> },
 	ctx: Ctx,
 ): Promise<string[]> {
-	if (!sessionRaw || !checkValue(SessionId, sessionRaw)) return [];
-	const principal = ctx.principal;
+	if (!sessionRaw || checkValue(SessionId, sessionRaw) !== undefined) return [];
+	const principal = ctx.principal as PiRoamPrincipal | undefined;
 	if (principal === undefined || principal.kind !== "person") return [];
 	const session = sessionRaw as SessionId;
 	const callerKey = callerKeyOf({ kind: "person", person: principal.person });
@@ -152,8 +154,10 @@ async function readSessionTerms(
 			}
 
 			return extractTermsFromNames(names);
-		});
-	} catch {
+		}, ctx);
+	} catch (error) {
+		// Dictation works without the names, only less exactly.
+		console.error("[dictation] couldn't read the chat's names:", error);
 		return [];
 	}
 }
@@ -179,7 +183,7 @@ async function readAllBytes(stream: AsyncIterable<Uint8Array>): Promise<Uint8Arr
 
 async function handleTranscribe(
 	request: HttpRequest,
-	runtime: { readonly host: { root<T>(fn: (server: Ctx) => Promise<T>): Promise<T> } },
+	runtime: { readonly host: Host<PiRoamPrincipal> },
 	ctx: Ctx,
 ): Promise<HttpResponse> {
 	const cfg = await loadSttConfig();
