@@ -1,0 +1,455 @@
+/* Learn app : single-column explorable-explanation studio.
+ * One slim top bar; prose and live interactive HTML widgets / canvas boards flow inline together. */
+
+.app {
+	display: flex;
+	flex-direction: column;
+	block-size: 100%;
+	min-block-size: 0;
+	inline-size: 100%;
+	overflow: hidden;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+}
+
+.topBar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	block-size: 52px;
+	/* Clear of a camera cutout, where the page's host gives one (Pi Roam sets the insets). */
+	padding-inline: max(6px, var(--safe-area-inset-left, 0px)) max(6px, var(--safe-area-inset-right, 0px));
+	flex-shrink: 0;
+	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid
+		var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-surface);
+}
+
+.topLeft,
+.topRight {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+	min-inline-size: 44px;
+}
+
+.topRight {
+	justify-content: flex-end;
+}
+
+.topTitle {
+	flex: 1;
+	min-inline-size: 0;
+	text-align: center;
+	font-size: 14px;
+	font-weight: 550;
+	color: var(--semantic-color-text-primary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding-inline: 6px;
+}
+
+.brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	color: var(--semantic-color-text-primary);
+	padding-inline: 2px 4px;
+}
+
+.iconBtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-block-size: 44px;
+	min-inline-size: 44px;
+	padding-inline: 10px;
+	border: none;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	white-space: nowrap;
+	transition: background 110ms ease, color 110ms ease;
+}
+
+.iconBtn:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.iconBtn[data-active="true"] {
+	background: var(--semantic-color-background-fill-selected);
+	color: var(--semantic-color-text-primary);
+}
+
+.body {
+	display: flex;
+	flex: 1;
+	position: relative;
+	min-block-size: 0;
+	min-inline-size: 0;
+	overflow: hidden;
+}
+
+.scrim {
+	position: absolute;
+	inset: 0;
+	z-index: 15;
+	background: rgba(0, 0, 0, 0.28);
+	border: none;
+	padding: 0;
+	cursor: default;
+}
+
+.sidebar {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-start: 0;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	inline-size: 272px;
+	max-inline-size: 84vw;
+	min-block-size: 0;
+	border-inline-end: var(--semantic-dimension-border-width-default, 1px) solid
+		var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-surface);
+	box-shadow: 8px 0 28px rgba(0, 0, 0, 0.22);
+	padding: 10px 8px;
+	gap: 4px;
+	overflow-y: auto;
+}
+
+.sectionLabel {
+	padding: 6px 9px 4px;
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--semantic-color-text-secondary);
+}
+
+.chatItem {
+	min-block-size: 44px;
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	inline-size: 100%;
+	padding: 8px 9px;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	font-size: 13.5px;
+	text-align: start;
+	cursor: pointer;
+}
+
+.chatItem:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+}
+
+.chatItem[data-active="true"] {
+	background: var(--semantic-color-background-fill-selected);
+	font-weight: 500;
+}
+
+.chatLabel {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.emptyHint {
+	padding: 10px 9px;
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Hide the empty-chats prompt as soon as at least one Learn chat row renders. */
+.sidebar:has([data-learn-chat]) [data-learn-empty-chats] {
+	display: none;
+}
+
+.main {
+	display: flex;
+	flex: 1;
+	min-inline-size: 0;
+	min-block-size: 0;
+	overflow: hidden;
+}
+
+.startWrap {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: center;
+	min-inline-size: 0;
+	min-block-size: 0;
+	inline-size: 100%;
+	overflow-y: auto;
+	padding-block: 24px;
+}
+
+.startStack {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	inline-size: 100%;
+}
+
+.startHeading {
+	margin: 0;
+	font-size: 30px;
+	font-weight: 600;
+	letter-spacing: -0.025em;
+	line-height: 1.2;
+	text-align: center;
+	color: var(--semantic-color-text-primary);
+}
+
+.startLogin {
+	max-inline-size: 460px;
+	margin-inline: auto;
+	inline-size: 100%;
+}
+
+/* Single calm reading column with inline interactive widgets. */
+.streamPane {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+	inline-size: 100%;
+	overflow: hidden;
+	background: var(--semantic-color-background-canvas);
+}
+
+.streamScroll {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-block-size: 0;
+	min-inline-size: 0;
+	overflow: hidden;
+}
+
+/* Hide noisy coding telemetry (location icon, context bar, cost) inside Learn's composer only. */
+.streamPane :global([data-composer-footer]) > div:last-child:not(:first-child) {
+	display: none;
+}
+
+/* Inline interactive visual card woven right into the article stream. */
+.inlineVisual {
+	display: flex;
+	flex-direction: column;
+	inline-size: 100%;
+	margin-block: 10px 14px;
+	border-radius: 14px;
+	border: var(--semantic-dimension-border-width-default, 1px) solid
+		var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-surface);
+	overflow: hidden;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.inlineVisualHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 0 2px 0 12px;
+	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid
+		var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-surface);
+}
+
+.inlineVisualTitle {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-inline-size: 0;
+}
+
+.inlineVisualIcon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--semantic-color-icon-information);
+	flex-shrink: 0;
+}
+
+.inlineVisualName {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--semantic-color-text-primary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inlineVisualActions {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+.inlineVisualBtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 44px;
+	block-size: 44px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.inlineVisualBtn:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.inlineVisualBody {
+	display: flex;
+	flex-direction: column;
+	block-size: clamp(440px, 64vh, 620px);
+	inline-size: 100%;
+	min-block-size: 0;
+	overflow: hidden;
+}
+
+.inlineVisual[data-tall="true"] .inlineVisualBody {
+	block-size: min(84vh, 920px);
+}
+
+/* Remove the redundant `< Version 1 >` bar inside inline embeds so the visual reads natively. */
+.inlineVisualBody :global([data-html-widgets-view]) > div:first-child {
+	display: none;
+}
+
+@media (max-width: 640px) {
+	.inlineVisualBody {
+		block-size: clamp(420px, 68vh, 580px);
+	}
+
+	/* Beside the buttons, not centred: a narrow bar has room for it on one side only. */
+	.topTitle {
+		text-align: start;
+	}
+
+	.topRight {
+		display: none;
+	}
+
+	/* The message box on one line while nothing is written: attach, the words, send. */
+	.streamPane :global([data-composer-field]):has(:global([data-message][data-empty])) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+	}
+}
+
+/*
+ * The transcript's failure rows (one per retry, the provider's raw error) are hidden while `LessonFailure` says what
+ * happened (`data-learn-failures`). The composer's own notices stay.
+ */
+.streamPane[data-learn-failures="card"] :global([data-notice="negative"]):not(:global([data-composer] *)) {
+	display: none;
+}
+
+.failure {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	border-radius: 10px;
+	border: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
+	background: var(--semantic-color-background-surface);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.failure p {
+	margin: 0;
+}
+
+.failureWords {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.failureWords > svg {
+	flex-shrink: 0;
+	color: var(--semantic-color-text-negative);
+}
+
+.failureDetail {
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.failureDetail > summary {
+	cursor: pointer;
+	padding-block: 4px;
+}
+
+.failureActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.failurePrimary,
+.failureSecondary {
+	min-block-size: 44px;
+	padding-inline: 16px;
+	border-radius: 8px;
+	font: inherit;
+	font-weight: 550;
+	cursor: pointer;
+}
+
+.failurePrimary {
+	border: none;
+	background: var(--semantic-color-background-fill-primary-information);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+
+.failureSecondary {
+	border: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+}
+
+.failureSecondary:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+/* Hide Learn chats (`TutorKind`) from the Coding app's sidebar rail (CSP-safe: no inline `<style>`). */
+:global([data-coding-rail]) :global([data-learn-hidden="true"]) {
+	display: none;
+}

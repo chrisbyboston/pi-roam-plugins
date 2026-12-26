@@ -9,7 +9,7 @@ source "$REPO_ROOT/scripts/pi-roam-modules"
 cd "$REPO_ROOT/plugins"
 
 echo "==> Checking plugin manifests & rules"
-for plugin in answer-actions fork-chat handoff-chat model-relay; do
+for plugin in answer-actions fork-chat handoff-chat model-relay learn; do
 	pi-roam plugin check "$plugin"
 done
 
@@ -21,7 +21,8 @@ node --test \
 	fork-chat/test/orchestrator.test.ts \
 	handoff-chat/test/prompt.property.test.ts \
 	handoff-chat/test/orchestrator.test.ts \
-	model-relay/test/forward.property.test.ts
+	model-relay/test/forward.property.test.ts \
+	learn/test/*.test.ts
 
 echo "==> Model-checking the TLA+ spec and its mutants"
 "$REPO_ROOT/scripts/check-tla"
