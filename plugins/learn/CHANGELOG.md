@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.0]
+
+- A press on a file a lesson names opens it: in a pane at the right on a wide screen, as a page over the lesson on a phone. An answer's steps and other things open there too.
+- The tutor works in the folder of the repository it teaches, so the files it names are found.
+- While a pane needs the room, the sidebar shrinks to its icons.
+
 ## [0.8.0]
 
 - Learn's lessons are in a sidebar like Coding's: beside the page on a wide screen, collapsing to icons, and a drawer opened by ☰ or a swipe on a phone.

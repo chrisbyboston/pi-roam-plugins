@@ -64,9 +64,12 @@ type RailProps = {
 };
 
 /** The sidebar beside the page. */
-export function LearnSidebar(props: RailProps) {
+export function LearnSidebar({
+	collapsed,
+	setCollapsed,
+	...props
+}: RailProps & { readonly collapsed: boolean; readonly setCollapsed: (collapsed: boolean) => void }) {
 	const { t } = useMessages(messages);
-	const [collapsed, setCollapsed] = useRailCollapsed();
 	const toggle = (
 		<RailIcon label={t(collapsed ? "expandRail" : "collapseRail")} side={collapsed ? "inline-end" : "top"}>
 			{(label) => (

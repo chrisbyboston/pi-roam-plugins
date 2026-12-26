@@ -158,6 +158,87 @@
 	background: var(--semantic-color-background-canvas);
 }
 
+/* The lesson and what is open beside it (learn-side.tsx). */
+.lessonArea {
+	display: flex;
+	flex: 1;
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+.lesson {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+.side {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+	border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-canvas);
+}
+
+.sideBar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	min-block-size: 48px;
+	padding-inline: 6px;
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.sideTitle {
+	flex: 1;
+	min-inline-size: 0;
+	padding-inline: 8px;
+	overflow: hidden;
+	font-size: 14px;
+	font-weight: 550;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sideBtn {
+	flex: none;
+	inline-size: 44px;
+	block-size: 44px;
+}
+
+.sideBody {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-large, 16px);
+	overflow: auto;
+	/* What it shows lays out by the pane's width, not the window's. */
+	container-type: inline-size;
+}
+
+/* On a phone, a page over the lesson and its bar, clear of a camera as that bar is. */
+@media (width < 48rem) {
+	.side {
+		position: fixed;
+		inset: 0;
+		z-index: 20;
+		border: none;
+	}
+
+	.sideBar {
+		min-block-size: 52px;
+		padding-inline: max(6px, var(--safe-area-inset-left, 0px)) max(6px, var(--safe-area-inset-right, 0px));
+		background: var(--semantic-color-background-surface);
+	}
+}
+
 .streamScroll {
 	display: flex;
 	flex-direction: column;

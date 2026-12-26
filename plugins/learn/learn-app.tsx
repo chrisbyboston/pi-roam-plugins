@@ -55,6 +55,7 @@ import { LearnApp, LearnLibrary, TutorKind } from "./contract.ts";
 import styles from "./learn.module.css";
 import { LearnInlineContext } from "./learn-context.ts";
 import { DRAWER, LearnDrawer, LearnSidebar, useRailCollapsed } from "./learn-rail.tsx";
+import { LessonSide } from "./learn-side.tsx";
 import { LessonFailure } from "./lesson-failure.tsx";
 import { messages } from "./messages.ts";
 import { shortTitleFromParts } from "./short-title.ts";
@@ -62,6 +63,8 @@ import { shortTitleFromParts } from "./short-title.ts";
 const PI_READ = ["info", "children"] as const;
 const LIBRARY_READ = ["info", "children"] as const;
 const SESSION_INFO = ["info"] as const;
+/** The width (px) from which the sidebar, a lesson and what is open beside it all fit. */
+const ROOM_FOR_ALL = 1280;
 
 function isPresentSession(
 	row: ChildRow,
@@ -84,7 +87,18 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const links = useLinks();
 	const narrow = useNarrowViewport();
 	const pi = useWorkspace(PI_WORKSPACE, PI_READ);
-	const [collapsed] = useRailCollapsed();
+	const [kept, setKept] = useRailCollapsed();
+	// While something is open beside a lesson and both need the room, the sidebar is its icons.
+	const [tucked, setTucked] = useState(false);
+	const collapsed = kept || tucked;
+	const setCollapsed = useCallback(
+		(next: boolean) => {
+			setTucked(false);
+			setKept(next);
+		},
+		[setKept],
+	);
+	const onSide = useCallback((open: boolean) => setTucked(open && window.innerWidth < ROOM_FOR_ALL), []);
 	const sheet = useSheet();
 	const main = useRef<HTMLElement>(null);
 
@@ -159,17 +173,19 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 			) : null}
 
 			<div className={styles.body}>
-				{narrow ? <LearnDrawer {...rail} within={main} /> : <LearnSidebar {...rail} />}
+				{narrow ? <LearnDrawer {...rail} within={main} /> : <LearnSidebar {...rail} collapsed={collapsed} setCollapsed={setCollapsed} />}
 
 				<div className={styles.page}>
-					{/* The open sidebar marks the lesson shown; without it the bar names it, as in Coding. */}
-					{!narrow && collapsed && activeSessionId !== undefined ? (
-						<header className={styles.titleBar}>{lessonTitle}</header>
-					) : null}
 				<main className={styles.main} ref={main}>
 					{activeSessionId !== undefined ? (
 						<LearnInlineContext.Provider value={true}>
-							<LearnStreamView session={activeSessionId} />
+							<LearnStreamView
+								key={activeSessionId}
+								onSide={onSide}
+								session={activeSessionId}
+								// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
+								title={!narrow && collapsed ? lessonTitle : undefined}
+							/>
 						</LearnInlineContext.Provider>
 					) : pi.kind === "failed" ? (
 						<div className={styles.startWrap}>
@@ -300,7 +316,15 @@ function StartChatView({
 	);
 }
 
-function LearnStreamView({ session }: { readonly session: SessionId }) {
+function LearnStreamView({
+	session,
+	title,
+	onSide,
+}: {
+	readonly session: SessionId;
+	readonly title: string | undefined;
+	readonly onSide: (open: boolean) => void;
+}) {
 	const [told, setTold] = useState<MainConversationTold>(NOT_TOLD);
 	const main = told.main;
 	const composer = useRef<SessionComposerHandle>(null);
@@ -312,30 +336,33 @@ function LearnStreamView({ session }: { readonly session: SessionId }) {
 	return (
 		<div className={styles.streamPane} data-learn-failures={failuresKnown ? "card" : undefined}>
 			<MainConversationOf onTold={setTold} session={session} />
-			<AttachDrop to={composer}>
-				<div className={styles.streamScroll}>
-					<Transcript
-						conversation={main}
-						onPickModel={pickModel}
-						onQuote={quote}
-						onShown={onShown}
-						session={session}
-					/>
-					<TranscriptDock>
-						{main !== undefined ? (
-							<>
-								<LessonFailure
-									conversation={main}
-									onKnown={setFailuresKnown}
-									onPickModel={pickModel}
-									session={session}
-								/>
-								<SessionComposer conversation={main} ref={composer} session={session} />
-							</>
-						) : null}
-					</TranscriptDock>
-				</div>
-			</AttachDrop>
+			<LessonSide conversation={main} onOpen={onSide} session={session}>
+				{title === undefined ? null : <header className={styles.titleBar}>{title}</header>}
+				<AttachDrop to={composer}>
+					<div className={styles.streamScroll}>
+						<Transcript
+							conversation={main}
+							onPickModel={pickModel}
+							onQuote={quote}
+							onShown={onShown}
+							session={session}
+						/>
+						<TranscriptDock>
+							{main !== undefined ? (
+								<>
+									<LessonFailure
+										conversation={main}
+										onKnown={setFailuresKnown}
+										onPickModel={pickModel}
+										session={session}
+									/>
+									<SessionComposer conversation={main} ref={composer} session={session} />
+								</>
+							) : null}
+						</TranscriptDock>
+					</div>
+				</AttachDrop>
+			</LessonSide>
 		</div>
 	);
 }

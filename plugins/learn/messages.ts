@@ -15,6 +15,8 @@ export const messages = learnPlugin.messages({
 		chats: "Chats",
 		showChats: "Show chats",
 		search: "Search",
+		back: "Back",
+		close: "Close",
 		settings: "Settings",
 		collapseRail: "Collapse sidebar",
 		expandRail: "Expand sidebar",

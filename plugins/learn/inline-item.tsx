@@ -74,8 +74,8 @@ function isVisualKind(kind: KindName): boolean {
 	return kind === WidgetKind.name || kind === BoardKind.name;
 }
 
-export function LearnThingItem({ session, thing, said, unseen }: ThingItemProps) {
-	const inline = useLearnInline();
+/** `thing` where it lives, else as `session` sees it. */
+export function useSeenThing(session: WorkspaceId, thing: ThingId): Seen {
 	const place = useHeld(ThingPlace, { thing }, PLACE);
 	const home = place.kind === "ready" && place.held.data.workspace !== "" ? place.held.data.workspace : undefined;
 	const fromHome = useLocate(home === undefined ? undefined : { kind: "thing", workspace: home, thing });
@@ -85,7 +85,12 @@ export function LearnThingItem({ session, thing, said, unseen }: ThingItemProps)
 			(home === undefined ||
 				(fromHome.kind !== "loading" && fromHome.kind !== "failed" && !usable(locatedThing(fromHome)))));
 	const fromSession = useLocate(refused ? { kind: "thing", workspace: session, thing } : undefined);
-	const seen = seenFrom(place, home, fromHome, session, fromSession);
+	return seenFrom(place, home, fromHome, session, fromSession);
+}
+
+export function LearnThingItem({ session, thing, said, unseen }: ThingItemProps) {
+	const inline = useLearnInline();
+	const seen = useSeenThing(session, thing);
 
 	switch (seen.kind) {
 		case "loading":
