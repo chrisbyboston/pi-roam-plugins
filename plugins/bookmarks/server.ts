@@ -1,0 +1,62 @@
+// The Bookmarks plugin's server facet: the X account (`store.ts` does its work), the place its chats are in, and X's
+// pictures and videos.
+
+import { contribute, defineFacet, invalid } from "@earendil-works/pi-roam/v1";
+import { thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
+import { OAUTH_CALLBACK_PATH } from "@earendil-works/pi-roam/v1/server/auth";
+import { constant } from "@earendil-works/pi-roam/v1";
+import { AccountKind, BookmarksApp, BookmarksLibrary } from "./contract.ts";
+import { serveMedia } from "./media.ts";
+import { messages } from "./messages.ts";
+import { bookmarksPlugin } from "./plugin.ts";
+import { BookmarksStore, serveStore } from "./store.ts";
+
+/** How many posts a page starts with, and how many more each `more` shows. */
+const PAGE = 30;
+
+export default defineFacet((host) => {
+	serveStore(host);
+	contribute(host, bookmarksPlugin.id("http"), serveMedia);
+	workspaceServer(host, BookmarksLibrary, {
+		making: async () => ({ private: true, opensWith: { kind: "app", app: BookmarksApp } }),
+	});
+	thingServer(host, AccountKind, {
+		implement: ({ thing, self }) => {
+			const store = self.get(BookmarksStore, {});
+			let posts: ReturnType<typeof list> | undefined;
+			const list = () => self.list("posts", [[store.posts.feed, {}]], { first: PAGE });
+			const thePosts = () => {
+				posts ??= list();
+				return posts;
+			};
+			return {
+				connection: () => store.connection,
+				clientId: () => store.clientId,
+				hasSecret: () => store.hasSecret,
+				callback: () => constant(OAUTH_CALLBACK_PATH),
+				posts: () => thePosts().value,
+				chats: () => self.list("chats", [[store.chats.all, {}]]).value,
+				older: () => store.older,
+				reading: () => store.reading,
+				problem: () => store.problem,
+				more: (_args, ctx) => thePosts().more(ctx),
+				post: (args, ctx) => store.post(args, ctx),
+				refresh: ({ now }, ctx) => store.refresh({ thing, now }, ctx),
+				readOlder: (_args, ctx) => store.readOlder({ thing }, ctx),
+				noteChat: (chat, ctx) => store.noteChat(chat, ctx),
+				setApp: ({ clientId, secret }, ctx) =>
+					store.setApp(
+						{ thing, clientId: clientId.trim(), ...(secret === undefined ? {} : { secret: secret.trim() }) },
+						ctx,
+					),
+				signIn: (_args, ctx) => {
+					// X sends the person back to where they are now, so the page's own address decides.
+					if (ctx.admittedOrigin === undefined)
+						throw invalid("args", "bookmarks: a sign-in starts from a page", { message: messages.message("wrongOrigin") });
+					return store.signIn({ thing, origin: ctx.admittedOrigin }, ctx);
+				},
+				signOut: (_args, ctx) => store.signOut({ thing }, ctx),
+			};
+		},
+	});
+});

@@ -1,0 +1,8 @@
+# Changelog
+
+## [0.1.0] - 2026-12-27
+
+- Official X API v2 bookmarks feed (`GET /2/users/:id/bookmarks`) using OAuth 2.0 Authorization Code with PKCE and rotating refresh tokens stored in Pi's vault.
+- Low-cost `max_results=1` no-expansion head probe for automatic refreshes, growing catch-up pages (`5 → 20 → 100`), bounded cursor resets, and preservation of older cached bookmarks when X omits `meta.next_token`.
+- On-demand X Article body hydration when `note_tweet` and `article` are requested together, plus 3-tier field/expansion fallback (`tweet.fields` full, `tweet.fields` core, `post.fields`).
+- Private admin-only `Bookmarks` library and authenticated media proxy for photos, GIFs, and MP4 `Range` streaming.

@@ -34,6 +34,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 - **[`model-relay`](plugins/model-relay/)** (`chrisbyboston.model-relay`) — For developing plugins: lets a test Pi on the same machine use the model providers signed in to this one, which sends the requests itself, so no key or token leaves it.
 - **[`learn`](plugins/learn/)** (`chrisbyboston.learn`) — A chat app that teaches any subject, concept or repository, with interactive widgets in line with the words.
 - **[`dictation`](plugins/dictation/)** (`chrisbyboston.dictation`) — A microphone button beside **+** in the composer that dictates prompts through a speech-to-text service of your own.
+- **[`bookmarks`](plugins/bookmarks/)** (`chrisbyboston.bookmarks`) — Your X bookmarks via the official X API v2 (OAuth 2.0 PKCE) as an X-style feed; press any post to start a private chat with its full text, links, article, quote, and media already attached.
 
 ## Checks
 

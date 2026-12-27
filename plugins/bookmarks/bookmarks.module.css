@@ -1,0 +1,256 @@
+/* The Bookmarks app: the feed's pane in X's measure beside the pane a press opens. */
+
+.app {
+	--x-line: light-dark(#eff3f4, #2f3336);
+
+	display: flex;
+	inline-size: 100%;
+	block-size: 100%;
+	min-block-size: 0;
+	overflow: hidden;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+}
+
+.left {
+	flex: none;
+	inline-size: clamp(360px, 42%, 600px);
+	min-block-size: 0;
+	border-inline-end: 1px solid var(--x-line);
+}
+
+.left[hidden] {
+	display: none;
+}
+
+.right {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+@media (width < 48rem) {
+	.left {
+		flex: 1;
+		inline-size: 100%;
+		border: 0;
+	}
+}
+
+.feed,
+.scroll {
+	block-size: 100%;
+	min-block-size: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.scroll {
+	flex: 1;
+}
+
+.feedHead,
+.paneHead {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	min-block-size: 53px;
+	padding-inline: max(8px, var(--safe-area-inset-left, 0px)) max(8px, var(--safe-area-inset-right, 0px));
+	padding-block-start: var(--safe-area-inset-top, 0px);
+	border-block-end: 1px solid var(--x-line);
+}
+
+.feedHead {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 1;
+	background: color-mix(in srgb, var(--semantic-color-background-canvas) 85%, transparent);
+	backdrop-filter: blur(12px);
+}
+
+.feedTitle {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.feedTitle h1,
+.paneHead h2 {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 700;
+	line-height: 24px;
+}
+
+.feedTitle span {
+	font-size: 13px;
+	line-height: 16px;
+}
+
+.paneHead h2 {
+	flex: 1;
+	padding-inline-start: 8px;
+}
+
+.quiet,
+.end,
+.blank {
+	color: var(--semantic-color-text-secondary);
+}
+
+.end,
+.blank {
+	margin: 0;
+	padding: 24px 16px;
+	text-align: center;
+}
+
+.problem {
+	margin: 12px 16px;
+}
+
+@keyframes turn {
+	to {
+		rotate: 1turn;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.turning {
+		animation: turn 900ms linear infinite;
+	}
+}
+
+.chatsMark {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	color: light-dark(#00ba7c, #00ba7c);
+	font-weight: 600;
+}
+
+.session,
+.newChat {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.about {
+	flex: 1;
+	min-block-size: 0;
+	overflow-y: auto;
+	padding-block: 12px;
+}
+
+.start {
+	max-inline-size: 32rem;
+	margin-inline: auto;
+	padding: 18vh 24px 24px;
+}
+
+.start > p {
+	margin: 0 0 32px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 17px;
+	text-align: center;
+}
+
+.chats {
+	padding: 12px 16px;
+}
+
+.chats h3 {
+	margin: 0 0 4px;
+	font-size: 15px;
+	font-weight: 700;
+}
+
+.chats ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.chats a {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-block-size: 40px;
+	margin-inline: -10px;
+	padding-inline: 10px;
+	border-radius: 8px;
+	color: inherit;
+	text-decoration: none;
+}
+
+.chats a:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.chats a > :first-child {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.connect,
+.settings {
+	box-sizing: border-box;
+	max-inline-size: 30rem;
+	margin-inline: auto;
+	padding: 32px 24px;
+}
+
+.connect h2 {
+	margin: 16px 0 8px;
+	font-size: 24px;
+	font-weight: 800;
+	line-height: 28px;
+}
+
+.connect p,
+.appForm p {
+	margin: 0 0 12px;
+}
+
+.account {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 16px;
+}
+
+.account summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.appForm {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-block-start: 12px;
+}
+
+.callback,
+.signedIn {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.callback code {
+	overflow-wrap: anywhere;
+	user-select: all;
+	font-size: 13px;
+}

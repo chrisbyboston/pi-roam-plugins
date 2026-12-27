@@ -9,7 +9,7 @@ source "$REPO_ROOT/scripts/pi-roam-modules"
 cd "$REPO_ROOT/plugins"
 
 echo "==> Checking plugin manifests & rules"
-for plugin in answer-actions fork-chat handoff-chat model-relay model-shortlist provider-usage learn dictation; do
+for plugin in answer-actions fork-chat handoff-chat model-relay model-shortlist provider-usage learn dictation bookmarks; do
 	pi-roam plugin check "$plugin"
 done
 
@@ -29,7 +29,8 @@ node --test \
 	provider-usage/test/format.test.ts \
 	provider-usage/test/google.test.ts \
 	learn/test/*.test.ts \
-	dictation/test/context-terms.test.ts
+	dictation/test/context-terms.test.ts \
+	bookmarks/test/order.property.test.ts
 
 echo "==> Model-checking the TLA+ spec and its mutants"
 "$REPO_ROOT/scripts/check-tla"
@@ -49,4 +50,7 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	handoff-chat/test/subagent.browser.test.ts \
 	model-shortlist/test/browser.test.ts \
 	provider-usage/test/e2e.test.ts \
-	provider-usage/test/browser.test.ts
+	provider-usage/test/browser.test.ts \
+	bookmarks/test/x-post.test.ts \
+	bookmarks/test/e2e.test.ts \
+	bookmarks/test/browser.test.ts
