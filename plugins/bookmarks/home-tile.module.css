@@ -1,0 +1,32 @@
+.tile {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-block-size: 7.5rem;
+	padding: 0.875rem 0.875rem var(--semantic-dimension-space-padding-large);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: 600 1.125rem/1.5rem var(--semantic-font-family-ui);
+	cursor: pointer;
+}
+
+.tile svg {
+	inline-size: calc(2.1875rem + 4px);
+	margin-block-end: var(--semantic-dimension-space-padding-large);
+}
+
+.tile::after {
+	content: "";
+	block-size: 1.25rem;
+}
+
+.tile:hover {
+	border-color: var(--semantic-color-border-primary);
+}
+
+.tile:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}

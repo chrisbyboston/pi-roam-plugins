@@ -8,7 +8,7 @@ Your X bookmarks inside Pi Roam as an X-style feed. Press any post to open a com
    ```sh
    pi-roam plugin install ./plugins/bookmarks --yes
    ```
-2. Open the **Bookmarks** app in Pi Roam (admin only).
+2. On Pi Roam Home, select **Bookmarks** (admin only). You can also use the app switcher.
 3. Copy the callback URL shown in **Your X developer app** (it ends in `/x/pi.auth/callback`).
 4. In the [X Developer Console](https://console.x.com):
    - Create or open a Project and App under your own X account (needed for X's Owned Read rate).

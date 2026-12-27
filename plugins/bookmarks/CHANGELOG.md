@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.1] - 2026-12-27
+
+- Add an admin-only Bookmarks tile to Home without displacing Learn or another app beside Coding. Opening Home does not sync with X.
+
 ## [0.1.0] - 2026-12-27
 
 - Official X API v2 bookmarks feed (`GET /2/users/:id/bookmarks`) using OAuth 2.0 Authorization Code with PKCE and rotating refresh tokens stored in Pi's vault.

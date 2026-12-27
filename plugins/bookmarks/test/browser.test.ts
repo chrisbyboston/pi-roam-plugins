@@ -10,12 +10,40 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
-import { DESKTOP, openPage } from "@earendil-works/pi-roam/v1/testing";
-import { ownerOf, plugins } from "../../../test-support/chats.ts";
+import { DESKTOP, openPage, person } from "@earendil-works/pi-roam/v1/testing";
+import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 import { resetFieldProbe } from "../x-client.ts";
 import { CLIENT, OTHER, photo, saved, standInX } from "./stand-in-x.ts";
 
-test("Chromium: OAuth setup, rich feed, attached post & photo reach the model without a second X bookmarks call", async () => {
+const home = "/?app=pi.home.app";
+const tile = "[data-bookmarks-tile]";
+
+test("Chromium: a viewer sees Coding and Learn on Home but not the private Bookmarks tile", async () => {
+	const ctx = BACKGROUND_CONTEXT;
+	const opened = await openPage(
+		{
+			plugins: plugins("learn", "bookmarks"),
+			leaveOut: ["onboarding"],
+			as: async (server) => person(server, { name: "Reader", in: [await piOf(server)], role: "viewer" }, ctx),
+			viewport: DESKTOP,
+		},
+		ctx,
+	);
+	try {
+		const { browser } = opened;
+		await opened.open(home);
+		await browser.wait(`document.querySelector('[data-app-tile="tile"]')?.textContent.includes('Learn')`);
+		assert.match(await browser.text('[data-app-tile="coding"]'), /Coding/);
+		assert.equal(await browser.evaluate(`document.querySelector('${tile}') === null`), true);
+		await opened.open("/?app=chrisbyboston.bookmarks.app");
+		await browser.wait(`document.body.textContent.includes('Bookmarks are private to admins')`);
+		assert.deepEqual(browser.errors, []);
+	} finally {
+		await opened.close(ctx);
+	}
+});
+
+test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & photo reach the model without a second X bookmarks call", async () => {
 	const ctx = BACKGROUND_CONTEXT;
 	resetFieldProbe();
 	const x = await standInX();
@@ -70,7 +98,8 @@ test("Chromium: OAuth setup, rich feed, attached post & photo reach the model wi
 
 	const opened = await openPage(
 		{
-			plugins: plugins("answer-actions", "fork-chat", "bookmarks"),
+			plugins: plugins("answer-actions", "fork-chat", "learn", "bookmarks"),
+			leaveOut: ["onboarding"],
 			as: async (server) => ({ kind: "person", person: await ownerOf(server), name: "Owner" }),
 			viewport: DESKTOP,
 		},
@@ -101,7 +130,15 @@ test("Chromium: OAuth setup, rich feed, attached post & photo reach the model wi
 			}),
 		);
 
-		await opened.open("/?app=chrisbyboston.bookmarks.app");
+		await opened.open(home);
+		await waitFor(`document.querySelector('[data-app-tile="tile"]')?.textContent.includes('Learn')`, "Learn tile");
+		await waitFor(`document.querySelector('${tile}')`, "Bookmarks tile alongside Coding and Learn");
+		assert.deepEqual(
+			await browser.evaluate(`Array.from(document.querySelector('[data-app-tile="coding"]').parentElement.children, el => el.textContent)`),
+			["Coding", "Learn", "Bookmarks"],
+		);
+		assert.equal(x.asked.length, 0, "Home does not ask X for bookmarks");
+		await browser.click(tile);
 		await waitFor(`document.querySelector('[data-bookmarks-connect="needsApp"]')`, "needsApp connect screen");
 
 		// Callback URL is displayed and matches Pi's OAuth callback route.
@@ -133,6 +170,13 @@ test("Chromium: OAuth setup, rich feed, attached post & photo reach the model wi
 		await waitFor(`document.querySelectorAll('[data-bookmark]').length === 2`, "2 bookmarks in feed");
 		const readsAfterSignIn = x.asked.filter((req) => req.includes("/bookmarks")).length;
 		assert.equal(readsAfterSignIn, 1);
+
+		// Returning to Home restores one launcher. Opening it again shows the cached feed.
+		await browser.click('[data-bookmarks-feed] button[aria-label="Home"]');
+		await waitFor(`document.querySelectorAll('${tile}').length === 1`, "one Bookmarks tile after returning Home");
+		assert.equal(x.asked.filter((req) => req.includes("/bookmarks")).length, readsAfterSignIn);
+		await browser.click(tile);
+		await waitFor(`document.querySelectorAll('[data-bookmark]').length === 2`, "bookmarks after reopening from Home");
 
 		// Open post 500 in right pane; mention chip is inserted automatically.
 		await browser.click('[data-bookmark="500"] > a');

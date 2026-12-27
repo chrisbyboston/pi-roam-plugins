@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-bookmarks",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"type": "module",
 	"description": "Your X bookmarks as a feed that looks like X. Press a post to start a chat about it: its text, links, quoted post, photos and videos are already in the message.",
 	"license": "MIT",
