@@ -9,11 +9,12 @@ source "$REPO_ROOT/scripts/pi-roam-modules"
 cd "$REPO_ROOT/plugins"
 
 echo "==> Checking plugin manifests & rules"
-for plugin in answer-actions fork-chat handoff-chat model-relay model-shortlist learn dictation; do
+for plugin in answer-actions fork-chat handoff-chat model-relay model-shortlist provider-usage learn dictation; do
 	pi-roam plugin check "$plugin"
 done
 
 echo "==> Running unit & property-based tests"
+python3 -B provider-usage/test/google_bridge_test.py
 node --test \
 	answer-actions/test/compose.test.ts \
 	fork-chat/test/naming.test.ts \
@@ -23,6 +24,10 @@ node --test \
 	handoff-chat/test/orchestrator.test.ts \
 	model-relay/test/forward.property.test.ts \
 	model-shortlist/test/shortlist.property.test.ts \
+	provider-usage/test/adapters.property.test.ts \
+	provider-usage/test/cache.test.ts \
+	provider-usage/test/format.test.ts \
+	provider-usage/test/google.test.ts \
 	learn/test/*.test.ts \
 	dictation/test/context-terms.test.ts
 
@@ -42,4 +47,6 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	handoff-chat/test/e2e.test.ts \
 	handoff-chat/test/browser.test.ts \
 	handoff-chat/test/subagent.browser.test.ts \
-	model-shortlist/test/browser.test.ts
+	model-shortlist/test/browser.test.ts \
+	provider-usage/test/e2e.test.ts \
+	provider-usage/test/browser.test.ts

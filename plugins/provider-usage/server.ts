@@ -1,0 +1,422 @@
+// Server facet for Provider Usage:
+// - Serves the caller-scoped `ProviderUsage` remote object (`snapshot` + `refresh`).
+// - Discovers every `ModelProvider` thing the caller may see (at Global and optionally at `workspace`).
+// - Resolves provider auth strictly on the server via `ModelProvider.authorize({})` (auto-refreshing OAuth
+//   tokens under Pi Roam's lease), runs the matching adapter through the shared `UsageCache` (TTL + single-flight
+//   + exponential backoff + `Retry-After`), and never sends tokens or raw error bodies to any client.
+// - Also registers a `ServerCommands` command (`chrisbyboston.provider-usage.status`) on the Pi's private
+//   socket for diagnostics and CLI inspection.
+
+import {
+	type Admission,
+	type Admit,
+	allow,
+	BACKGROUND_CONTEXT,
+	type Context,
+	callerKeyOf,
+	constant,
+	contribute,
+	type Ctx,
+	defineFacet,
+	deny,
+	type EpochMs,
+	type JsonValue,
+	type KindName,
+	PI_WORKSPACE,
+	type PersonId,
+	type PiRoamPrincipal,
+	PluginError,
+	type SessionId,
+	type ThingId,
+	withAbortSignal,
+	withTicks,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import {
+	builtInModelProviders,
+	CompatibleKind,
+	ModelProvider,
+} from "@earendil-works/pi-roam/v1/providers";
+import { Gives, ServerCommands, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { googleAdapterFor } from "./adapters/google.ts";
+import { findAdapter, unsupportedReasonFor } from "./adapters/index.ts";
+import { readTestOrigins } from "./adapters/types.ts";
+import { FRESH_TTL_MS, fingerprintToken, type ProviderDescriptor, UsageCache } from "./cache.ts";
+import {
+	type ProviderQuota,
+	ProviderUsage,
+	USAGE_COMMAND,
+	type UsageSnapshot,
+} from "./contract.ts";
+import { providerUsagePlugin } from "./plugin.ts";
+
+/** Background refresh cadence while at least one client holds `ProviderUsage`. */
+const FOLLOW_REFRESH_MS = FRESH_TTL_MS;
+
+type AdmittedCaller =
+	| { readonly kind: "person"; readonly id: string }
+	| { readonly kind: "worker"; readonly id: string }
+	| { readonly kind: "server"; readonly id: string };
+
+const DENIED = deny("provider-usage: sign in to read provider usage");
+
+const admitCaller: Admit<typeof ProviderUsage, PiRoamPrincipal, AdmittedCaller> = (_params, principal) => {
+	if (principal.kind === "person") {
+		return constant(allow({ kind: "person", id: principal.person }) as Admission<AdmittedCaller>);
+	}
+	if (principal.kind === "worker") {
+		return constant(allow({ kind: "worker", id: principal.session }) as Admission<AdmittedCaller>);
+	}
+	if (principal.kind === "server") {
+		return constant(allow({ kind: "server", id: "server" }) as Admission<AdmittedCaller>);
+	}
+	return constant(DENIED);
+};
+
+type DiscoveredProvider = {
+	readonly thing: ThingId;
+	readonly workspace: WorkspaceId;
+	readonly kind: KindName;
+	readonly name: string;
+	readonly depth: number;
+};
+
+/** Finds the built-in or compatible kind contract matching `kind`, or `undefined` for external kinds (e.g. Radius). */
+function kindContractOf(kind: KindName) {
+	if (kind === CompatibleKind.name) return CompatibleKind.contract;
+	const builtIn = builtInModelProviders().find((entry) => entry.name === kind);
+	return builtIn?.contract;
+}
+
+/**
+ * Discovers all `ModelProvider` things visible to `caller` at Global (`pi`) and optionally `workspace`,
+ * deduplicated by thing id and ordered deterministically (Global first, then alphabetical by name).
+ */
+async function discoverProviders(
+	server: Ctx<PiRoamPrincipal>,
+	caller: AdmittedCaller,
+	workspace: WorkspaceId,
+): Promise<DiscoveredProvider[]> {
+	const things = await server.get(Things, {});
+	let pi: WorkspaceId;
+	let callerKey: ReturnType<typeof callerKeyOf>;
+	try {
+		pi = await things.pi({}, server);
+		if (caller.kind === "person") {
+			callerKey = callerKeyOf({ kind: "person", person: caller.id as PersonId });
+		} else if (caller.kind === "worker") {
+			callerKey = callerKeyOf({ kind: "agent", session: caller.id as SessionId });
+		} else {
+			const owner = await things.owner({}, server);
+			callerKey = callerKeyOf({ kind: "person", person: owner });
+		}
+	} finally {
+		things.release();
+	}
+
+	const requiredTick = caller.kind === "worker" ? "use" : "read";
+	const workspacesToScan: WorkspaceId[] = [pi];
+	if (workspace !== PI_WORKSPACE && workspace !== pi) {
+		workspacesToScan.push(workspace);
+	}
+
+	const found = new Map<ThingId, DiscoveredProvider>();
+	for (const ws of workspacesToScan) {
+		let givesRef: Awaited<ReturnType<typeof server.get<typeof Gives>>> | undefined;
+		try {
+			givesRef = await server.get(Gives, { workspace: ws, callerKey });
+			const answers = givesRef.answers.value;
+			for (const [id, entry] of Object.entries(answers)) {
+				if (entry.implements !== ModelProvider.name) continue;
+				const hasTick =
+					entry.ticks.includes(requiredTick) ||
+					(requiredTick === "read" && entry.ticks.includes("manage"));
+				if (!hasTick) continue;
+				const thing = id as ThingId;
+				const prev = found.get(thing);
+				// Keep the closest (smallest depth) workspace reference so opening the thing uses its home place.
+				if (prev === undefined || entry.depth < prev.depth) {
+					found.set(thing, {
+						thing,
+						workspace: ws,
+						kind: entry.kind,
+						name: entry.name,
+						depth: entry.depth,
+					});
+				}
+			}
+		} catch {
+			// A workspace the caller cannot reach or that was archived is simply skipped.
+		} finally {
+			givesRef?.release();
+		}
+	}
+
+	return [...found.values()].sort(
+		(a, b) => b.depth - a.depth || a.name.localeCompare(b.name) || a.thing.localeCompare(b.thing),
+	);
+}
+
+/** Evaluates quota for a single discovered provider using server-side auth and the shared cache. */
+async function readProviderQuota(
+	server: Ctx<PiRoamPrincipal>,
+	item: DiscoveredProvider,
+	cache: UsageCache,
+	options: { readonly force?: boolean; readonly dataDir: string; readonly testOrigins: Readonly<Record<string, string>> },
+): Promise<ProviderQuota> {
+	const contract = kindContractOf(item.kind);
+	if (contract === undefined) {
+		// Non-built-in ModelProvider kind (e.g. pi.radius.models) — no direct OAuth/API usage adapter.
+		const inferredType = item.kind.startsWith("pi.radius.") ? "radius" : item.kind;
+		return unsupportedQuota(
+			{
+				provider: item.thing,
+				kind: item.kind,
+				name: item.name || "Provider",
+				providerType: inferredType,
+				providerName: item.name || inferredType,
+				method: "oauth",
+			},
+			unsupportedReasonFor(inferredType, "oauth"),
+		);
+	}
+
+	const ref = await server.get(contract, { workspace: item.workspace, thing: item.thing as never });
+	try {
+		const info = ref.info.value;
+		const desc: ProviderDescriptor = {
+			provider: item.thing,
+			kind: item.kind,
+			name: item.name || info.providerName,
+			providerType: info.providerType,
+			providerName: info.providerName,
+			method: info.method,
+		};
+
+		const adapter = info.providerType === "google" && info.method === "api_key"
+			? await googleAdapterFor(options.dataDir, item.thing)
+			: findAdapter(info.providerType, info.method);
+		if (adapter === undefined) {
+			cache.delete(item.thing);
+			return unsupportedQuota(desc, unsupportedReasonFor(info.providerType, info.method));
+		}
+
+		if (info.status === "signInAgain") {
+			cache.delete(item.thing);
+			return {
+				...desc,
+				status: "needs_sign_in",
+				reason: "This provider needs to be signed in again in its Settings.",
+				plan: null,
+				accountLabel: null,
+				windows: [],
+				extraUsage: null,
+				resets: null,
+				resetError: null,
+				fetchedAt: null,
+				retryAt: null,
+				cached: false,
+				error: { code: "sign_in_required", message: "Sign in again in provider settings." },
+			};
+		}
+
+		const usable = withTicks(ref, "use");
+		if (usable === undefined) {
+			return unsupportedQuota(desc, "Server could not obtain Use access on this provider.");
+		}
+
+		return await cache.getOrFetch(desc, { force: options.force, scope: adapter.cacheScope }, async () => {
+			let authResult: Awaited<ReturnType<typeof usable.authorize>>;
+			try {
+				authResult = await usable.authorize({}, server);
+			} catch (error) {
+				if (error instanceof PluginError && error.code === "pi.providers.needs-model") {
+					return {
+						tokenFingerprint: "",
+						result: {
+							kind: "error",
+							error: {
+								code: "configured_override",
+								message:
+									"This provider has custom model or connection configuration; automatic usage lookup is skipped.",
+							},
+						},
+					};
+				}
+				return {
+					tokenFingerprint: "",
+					result: {
+						kind: "error",
+						error: { code: "auth_failed", message: "Could not resolve credentials for this provider." },
+					},
+				};
+			}
+
+			const apiKey = authResult.auth.apiKey;
+			if (!apiKey) {
+				return {
+					tokenFingerprint: "",
+					result: {
+						kind: "error",
+						error: { code: "no_credential", message: "No credential is stored for this provider." },
+						needsSignIn: true,
+					},
+				};
+			}
+
+			const tokenFingerprint = fingerprintToken(apiKey);
+			const cachedIdentity = cache.cachedIdentity(desc.provider, tokenFingerprint);
+			const signal = server.abortSignal ?? new AbortController().signal;
+			const result = await adapter.fetch({
+				providerType: desc.providerType,
+				method: desc.method,
+				auth: { apiKey, baseUrl: authResult.auth.baseUrl },
+				signal,
+				cachedIdentity,
+				testOrigins: options.testOrigins,
+			});
+
+			return { tokenFingerprint, result };
+		});
+	} finally {
+		ref.release();
+	}
+}
+
+function unsupportedQuota(desc: ProviderDescriptor, reason: string): ProviderQuota {
+	return {
+		...desc,
+		status: "unsupported",
+		reason,
+		plan: null,
+		accountLabel: null,
+		windows: [],
+		extraUsage: null,
+		resets: null,
+		resetError: null,
+		fetchedAt: null,
+		retryAt: null,
+		cached: false,
+		error: null,
+	};
+}
+
+/** Evaluates all providers visible to `caller` at `workspace`, optionally forcing a refresh for one or all. */
+async function collectSnapshot(
+	{ host, dataDir }: Pick<ServerRuntime, "host" | "dataDir">,
+	caller: AdmittedCaller,
+	workspace: WorkspaceId,
+	cache: UsageCache,
+	options: { readonly provider?: ThingId; readonly force?: boolean },
+	context: Context,
+): Promise<UsageSnapshot> {
+	const testOrigins = readTestOrigins();
+	return host.root(async (server) => {
+		const discovered = await discoverProviders(server, caller, workspace);
+		const providers = await Promise.all(
+			discovered.map((item) => {
+				const shouldForce =
+					options.force === true && (options.provider === undefined || options.provider === item.thing);
+				return readProviderQuota(server, item, cache, { force: shouldForce, testOrigins, dataDir });
+			}),
+		);
+		// Supported providers first (sorted by providerName then name), unsupported last.
+		providers.sort((a, b) => {
+			const aUnsup = a.status === "unsupported" ? 1 : 0;
+			const bUnsup = b.status === "unsupported" ? 1 : 0;
+			if (aUnsup !== bUnsup) return aUnsup - bUnsup;
+			return a.providerName.localeCompare(b.providerName) || a.name.localeCompare(b.name);
+		});
+		return {
+			providers,
+			refreshing: false,
+			updatedAt: Date.now() as EpochMs,
+		};
+	}, context);
+}
+
+const INITIAL_SNAPSHOT: UsageSnapshot = {
+	providers: [],
+	refreshing: true,
+	updatedAt: null,
+};
+
+export default defineFacet((host) => {
+	// Shared across every caller and tab so concurrent viewers coalesce into a single upstream request.
+	const cache = new UsageCache();
+
+	host.serve(
+		ProviderUsage,
+		({ workspace }, _principal, admitted, self) => {
+			const runtime = self.registry(ServerRuntime);
+			const snapshot = self.writable<UsageSnapshot>(INITIAL_SNAPSHOT);
+			let generation = 0;
+
+			const runCollect = async (
+				opts: { readonly provider?: ThingId; readonly force?: boolean },
+				context: Context,
+			): Promise<UsageSnapshot> => {
+				const seq = ++generation;
+				snapshot.set({ ...snapshot.value, refreshing: true });
+				try {
+					const next = await collectSnapshot(runtime.value, admitted, workspace, cache, opts, context);
+					if (seq === generation) {
+						snapshot.set(next);
+					}
+					return next;
+				} catch {
+					const fallback: UsageSnapshot = { ...snapshot.value, refreshing: false };
+					if (seq === generation) snapshot.set(fallback);
+					return fallback;
+				}
+			};
+
+			// Lifecycle bound to active holders: runs an initial read and gentle periodic refresh
+			// ONLY while at least one client holds this object; stops immediately when released.
+			self.open(
+				async () => {
+					const controller = new AbortController();
+					const bg = withAbortSignal(controller.signal, BACKGROUND_CONTEXT);
+					void runCollect({}, bg);
+					const timer = setInterval(() => {
+						void runCollect({}, bg);
+					}, FOLLOW_REFRESH_MS);
+					timer.unref?.();
+					return { controller, timer };
+				},
+				({ controller, timer }) => {
+					clearInterval(timer);
+					controller.abort();
+				},
+			);
+
+			return {
+				snapshot: self.derive([snapshot], ([now]) => now),
+				refresh: ({ provider, force }, ctx) =>
+					runCollect({ provider, force: force ?? true }, ctx),
+			};
+		},
+		{ admit: admitCaller },
+	);
+
+	// Private socket command (`pi-roam` / diagnostics) returning the owner's live usage snapshot.
+	contribute(host, providerUsagePlugin.id("command"), (self) => {
+		const runtime = self.registry(ServerRuntime);
+		self.contribute(ServerCommands, {
+			name: USAGE_COMMAND,
+			run: async (context, args): Promise<JsonValue> => {
+				const force =
+					args !== null && typeof args === "object" && "force" in args && (args as { force?: unknown }).force === true;
+				const snap = await collectSnapshot(
+					runtime.value,
+					{ kind: "server", id: "server" },
+					PI_WORKSPACE,
+					cache,
+					{ force },
+					context,
+				);
+				return snap as unknown as JsonValue;
+			},
+		});
+	});
+});

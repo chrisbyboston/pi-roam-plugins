@@ -1,0 +1,301 @@
+/* Styles for the Provider Usage title bar chip and modal cards.
+ * Uses Elanor semantic CSS tokens with clean fallbacks so light and dark themes both read crisply. */
+
+/* Roam Duo's bridge reports a zero-width titlebarArea. That makes Pi reserve the entire
+ * window as right padding. Give just this bar the usable span between Duo's camera insets. */
+:root:has([id="roam-duo-native-overrides"]) [data-title-bar]:has(.chip) {
+	--titlebar-area-x: var(--safe-area-inset-left, 0px);
+	--titlebar-area-width: calc(100% - var(--titlebar-area-x) - var(--safe-area-inset-right, 0px));
+}
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 8px;
+	border: 1px solid var(--semantic-color-border-subtle, color-mix(in srgb, currentColor 14%, transparent));
+	border-radius: 999px;
+	background: transparent;
+	color: var(--semantic-color-text-secondary, inherit);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+	cursor: pointer;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.chip:hover {
+	background: var(--semantic-color-surface-hover, color-mix(in srgb, currentColor 8%, transparent));
+	color: var(--semantic-color-text-primary, inherit);
+}
+
+.chip[data-severity="warn"] {
+	color: var(--semantic-color-text-warning, #b45309);
+	border-color: color-mix(in srgb, var(--semantic-color-text-warning, #d97706) 35%, transparent);
+	background: color-mix(in srgb, var(--semantic-color-text-warning, #d97706) 10%, transparent);
+}
+
+.chip[data-severity="critical"] {
+	color: var(--semantic-color-text-danger, #dc2626);
+	border-color: color-mix(in srgb, var(--semantic-color-text-danger, #dc2626) 40%, transparent);
+	background: color-mix(in srgb, var(--semantic-color-text-danger, #dc2626) 12%, transparent);
+}
+
+.chipIcon {
+	display: inline-flex;
+	align-items: center;
+	font-size: 15px;
+}
+
+.dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	background: var(--semantic-color-text-success, #16a34a);
+	flex-shrink: 0;
+}
+
+.dot[data-severity="warn"] {
+	background: var(--semantic-color-text-warning, #d97706);
+}
+
+.dot[data-severity="critical"] {
+	background: var(--semantic-color-text-danger, #dc2626);
+}
+
+.dot[data-severity="unknown"] {
+	background: var(--semantic-color-text-tertiary, color-mix(in srgb, currentColor 35%, transparent));
+}
+
+.modalBody {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding-bottom: 8px;
+}
+
+.toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.metaText {
+	font-size: 12px;
+	color: var(--semantic-color-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
+}
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 14px;
+	border-radius: 12px;
+	border: 1px solid var(--semantic-color-border-subtle, color-mix(in srgb, currentColor 12%, transparent));
+	background: var(--semantic-color-surface-secondary, color-mix(in srgb, currentColor 3%, transparent));
+}
+
+.cardHeader {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.providerTitle {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.providerNames {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: 2px;
+}
+
+.providerName {
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.25;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.accountLabel {
+	font-size: 12px;
+	color: var(--semantic-color-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.planBadge {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--semantic-color-text-secondary, inherit);
+	background: color-mix(in srgb, currentColor 8%, transparent);
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.windows {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.windowRow {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+
+.windowTop {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.windowLabel {
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.windowPct {
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.windowPct[data-severity="warn"] {
+	color: var(--semantic-color-text-warning, #b45309);
+}
+
+.windowPct[data-severity="critical"] {
+	color: var(--semantic-color-text-danger, #dc2626);
+}
+
+.barTrack {
+	position: relative;
+	height: 7px;
+	border-radius: 999px;
+	background: color-mix(in srgb, currentColor 11%, transparent);
+	overflow: hidden;
+}
+
+.barFill {
+	height: 100%;
+	border-radius: 999px;
+	background: var(--semantic-color-text-success, #16a34a);
+	transition: width 220ms ease;
+}
+
+.barFill[data-severity="warn"] {
+	background: var(--semantic-color-text-warning, #d97706);
+}
+
+.barFill[data-severity="critical"] {
+	background: var(--semantic-color-text-danger, #dc2626);
+}
+
+.barFill[data-severity="unknown"] {
+	background: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.windowSub {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--semantic-color-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
+	font-variant-numeric: tabular-nums;
+}
+
+.subSection {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-top: 8px;
+	border-top: 1px solid var(--semantic-color-border-subtle, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.subHeading {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	color: var(--semantic-color-text-secondary, color-mix(in srgb, currentColor 62%, transparent));
+}
+
+.subValue {
+	font-size: 12.5px;
+	line-height: 1.4;
+}
+
+.grantList {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.grantRow {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12.5px;
+}
+
+.noticeBanner {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	font-size: 12px;
+	line-height: 1.4;
+	background: color-mix(in srgb, var(--semantic-color-text-warning, #d97706) 10%, transparent);
+	color: var(--semantic-color-text-warning, #92400e);
+}
+
+.noticeBanner[data-kind="error"] {
+	background: color-mix(in srgb, var(--semantic-color-text-danger, #dc2626) 10%, transparent);
+	color: var(--semantic-color-text-danger, #b91c1c);
+}
+
+.unsupportedList {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.unsupportedRow {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px dashed var(--semantic-color-border-subtle, color-mix(in srgb, currentColor 12%, transparent));
+	font-size: 12px;
+	color: var(--semantic-color-text-secondary, color-mix(in srgb, currentColor 68%, transparent));
+}
+
+.unsupportedName {
+	font-weight: 600;
+	color: var(--semantic-color-text-primary, inherit);
+}
