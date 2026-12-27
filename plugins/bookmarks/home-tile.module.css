@@ -30,3 +30,15 @@
 .tile:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
+
+/* A compact row below the provider setup on first run. */
+[data-map] > .tile {
+	flex-direction: row;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-large);
+	min-block-size: auto;
+}
+
+[data-map] > .tile svg {
+	margin: 0;
+}

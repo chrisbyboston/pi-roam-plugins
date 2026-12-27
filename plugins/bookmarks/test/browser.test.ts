@@ -10,13 +10,31 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
-import { DESKTOP, openPage, person } from "@earendil-works/pi-roam/v1/testing";
+import { DESKTOP, openPage, owner, person } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 import { resetFieldProbe } from "../x-client.ts";
 import { CLIENT, OTHER, photo, saved, standInX } from "./stand-in-x.ts";
 
 const home = "/?app=pi.home.app";
 const tile = "[data-bookmarks-tile]";
+
+test("Chromium: on first run Bookmarks stays clear of the Coding-to-provider connector", async () => {
+	const ctx = BACKGROUND_CONTEXT;
+	const opened = await openPage({ plugins: plugins("bookmarks"), as: owner, viewport: DESKTOP }, ctx);
+	try {
+		const { browser } = opened;
+		await opened.open(home);
+		await browser.wait(`document.querySelector('[data-app-tile="tile"]') && document.querySelector('[data-slot]') && document.querySelector('${tile}')`);
+		assert.equal(
+			await browser.evaluate(`document.querySelector('${tile}').getBoundingClientRect().top >= document.querySelector('[data-slot]').getBoundingClientRect().bottom`),
+			true,
+			"the launcher follows the provider setup on first run",
+		);
+		assert.deepEqual(browser.errors, []);
+	} finally {
+		await opened.close(ctx);
+	}
+});
 
 test("Chromium: a viewer sees Coding and Learn on Home but not the private Bookmarks tile", async () => {
 	const ctx = BACKGROUND_CONTEXT;

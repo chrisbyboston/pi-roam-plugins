@@ -20,21 +20,23 @@ function HomeAccess() {
 
 function Tile() {
 	const { t } = useMessages(messages);
-	const [grid, setGrid] = useState<HTMLElement | null>(null);
+	const [host, setHost] = useState<HTMLElement | null>(null);
 	useLayoutEffect(() => {
 		// Home can mount its tiles after the provider list resolves, or replace them on a live apply.
 		let target: HTMLElement | null = null;
 		const find = () => {
 			if (target?.isConnected) return;
-			target = document.querySelector('[data-home-app] [data-map] [data-app-tile="coding"]')?.parentElement ?? null;
-			setGrid(target);
+			// On first run the provider connection runs through the second row. Follow the setup instead.
+			const map = document.querySelector<HTMLElement>("[data-home-app] [data-map]");
+			target = map?.querySelector("[data-map-wires]") ? map : map?.querySelector('[data-app-tile="coding"]')?.parentElement ?? null;
+			setHost(target);
 		};
 		find();
 		const observer = new MutationObserver(find);
 		observer.observe(document.body, { childList: true, subtree: true });
 		return () => observer.disconnect();
 	}, []);
-	if (!grid) return null;
+	if (!host) return null;
 	return createPortal(
 		<button className={styles.tile} data-bookmarks-tile="" onClick={() => navigate(homePath([], BookmarksApp))} type="button">
 			<svg aria-hidden="true" viewBox="0 0 39 39">
@@ -45,6 +47,6 @@ function Tile() {
 			</svg>
 			{t("app")}
 		</button>,
-		grid,
+		host,
 	);
 }
