@@ -18,6 +18,7 @@ CONSTANTS
     UsePublishServerCheck,   \* TRUE in real spec; FALSE in MutantNoPublishServerCheck (e2e.test.ts Bug 1 regression test)
     UseServerGoneGrantGuard, \* TRUE in real spec; FALSE in MutantNoServerGoneGrantGuard (e2e.test.ts Bug 2 regression test)
     UsePublishServerCleanup, \* TRUE in real spec; FALSE in MutantNoPublishServerCleanup (e2e.test.ts S1c)
+    UsePublishVaultCleanup,  \* TRUE in real spec; FALSE in MutantNoPublishVaultCleanup (e2e.test.ts S1c vaultRecordsOf)
     UseAbortRevoke,          \* TRUE in real spec; FALSE in MutantNoAbortRevoke (e2e.test.ts S1b, S1c)
     UseCancelDrain,          \* TRUE in real spec; FALSE in MutantNoCancelDrain (e2e.test.ts S1c)
     UseRemoveDrain,          \* TRUE in real spec; FALSE in MutantNoRemoveDrain (e2e.test.ts S2)
@@ -216,7 +217,7 @@ SignInCommitPublish ==
           /\ liveServer' = IF UsePublishServerCleanup /\ ~ok /\ ~siHadServer /\ liveServer = siSrv
                            THEN 0
                            ELSE liveServer
-          /\ vault' = IF accountLive THEN KeepOnlyVault(nextGrant) ELSE vault
+          /\ vault' = IF accountLive /\ (ok \/ UsePublishVaultCleanup) THEN KeepOnlyVault(nextGrant) ELSE vault
           /\ grantExpired' = IF ok THEN FALSE ELSE grantExpired
           /\ renewalsThisExpiry' = IF ok THEN 0 ELSE renewalsThisExpiry
           /\ siPhase' = "published"

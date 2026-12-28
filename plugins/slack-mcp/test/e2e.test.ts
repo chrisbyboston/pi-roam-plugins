@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { type McpServerId, McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, ThingRecords, Things } from "@earendil-works/pi-roam/v1/server";
 import { OAUTH_CALLBACK_PATH } from "@earendil-works/pi-roam/v1/server/auth";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
@@ -163,6 +163,13 @@ async function whoAmI({ chat, workspace }: Pick<Placed, "chat" | "workspace">) {
 
 const tokenOf = (at: Placed) =>
 	server.host.root(async (root) => (await root.get(SignIns, {})).token({ account: at.thing }, root), ctx);
+
+/** The vault secret records stored under `at.thing` (1 when signed out with an app secret, 2 when signed in). */
+const vaultRecordsOf = (at: Placed) =>
+	server.host.root(async (root) => {
+		const records = (await root.get(ThingRecords, {})).records.ofThing;
+		return (await records.page({ owner: "pi.secrets" as never, thing: at.thing }, 100, root)).items;
+	}, ctx);
 
 test("e2e: an app and a sign-in make a connected MCP server, and the account says whose it is", async (t) => {
 	const dotterel = await freshProject(t, "Dotterel");
@@ -409,6 +416,7 @@ test("e2e: cancelling a sign-in while held at exchange, whoAmI, or publish leave
 		}
 		assert.equal(await kindOf(), "signedOut");
 		assert.deepEqual(await serversIn(at.workspace), [], "uncommitted MCP server was removed");
+		assert.equal((await vaultRecordsOf(at)).length, 1, "uncommitted grant was dropped from vault (app secret only)");
 		assert.deepEqual(slack.signedIn(), [], "cancelled sign-in revoked the grant at Slack");
 	}
 });
@@ -526,6 +534,7 @@ test("e2e: deleting the MCP server while the first sign-in is held at publish si
 	await withAccount(server, owner, at, (account, own) => account.cancelSignIn!({}, own));
 	assert.equal(await kindOf(), "signedOut", "account must not end signed in with a deleted MCP server");
 	assert.equal(await tokenOf(at), null, "vault must hold no token");
+	assert.equal((await vaultRecordsOf(at)).length, 1, "uncommitted grant was dropped from vault (app secret only)");
 	assert.deepEqual(await serversIn(at.workspace), []);
 	await eventually(() => !slack.signedIn().includes("Dotterel"), "uncommitted grant revoked at Slack");
 });

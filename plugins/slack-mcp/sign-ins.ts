@@ -281,40 +281,40 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 				const hadServer = row.server === server;
 				let done = false;
 				try {
-					// Name the server before the vault write so `serverGone` aborts a deletion during this first sign-in.
-					if (!(await change(account, { server }, ctx, current))) return false;
-					if ((await things.nameOf({ thing: server }, ctx)) === null) return false;
-					const value = new TextEncoder().encode(JSON.stringify(grant));
-					const token = await secrets.put({ thing: account, value }, ctx);
-					if (
-						!current() ||
-						kept(account)?.server !== server ||
-						(await things.nameOf({ thing: server }, ctx)) === null
-					)
-						return false;
-					const to = {
-						server,
-						grant: token,
-						account: identity,
-						version: (kept(account)?.version ?? row.version) + 1,
-					};
-					done = await change(account, to, ctx, (now) => current() && now.server === server);
-					if (done && (await things.nameOf({ thing: server }, ctx)) === null) {
-						await change(
-							account,
-							{ server: null, grant: "", account: null, version: (kept(account)?.version ?? row.version) + 1 },
-							ctx,
-							(now) => now.server === server,
-						);
-						done = false;
+					// Name the server before the vault write so `serverGone` aborts a deletion during a first sign-in.
+					if (await change(account, { server }, ctx, current)) {
+						const value = new TextEncoder().encode(JSON.stringify(grant));
+						const token = await secrets.put({ thing: account, value }, ctx);
+						const to = {
+							server,
+							grant: token,
+							account: identity,
+							version: (kept(account)?.version ?? row.version) + 1,
+						};
+						done = await change(account, to, ctx, (now) => current() && now.server === server);
+						// Catch a server deletion committed before `serverGone` ran.
+						if (done && (await things.nameOf({ thing: server }, ctx)) === null) {
+							await change(
+								account,
+								{
+									server: null,
+									grant: "",
+									account: null,
+									version: (kept(account)?.version ?? row.version) + 1,
+								},
+								ctx,
+								(now) => now.server === server,
+							);
+							done = false;
+						}
 					}
 				} finally {
 					if (!done && !hadServer) {
 						await change(account, { server: null }, ctx, (now) => now.server === server && now.grant === "");
 						await things.remove({ thing: server }, ctx);
 					}
+					await keepOnly(account, ctx);
 				}
-				await keepOnly(account, ctx);
 				return done;
 			};
 
