@@ -114,15 +114,16 @@ it("refuses an agent-written plan without review at the merge and leaves main un
 	const session = await makeWorkflowSession(server, "No Review Refused", mainModel!, fixture.checkout);
 	await sendToSession(server, session, "Run shortcut plan.", "no-review-1");
 
-	const paused = await waitForRuns(
+	const settled = await waitForRuns(
 		server,
 		session,
-		(list) => list[0]?.status === "paused",
+		(list) => list[0]?.status === "paused" || list[0]?.status === "finished",
 		"merge refused by target policy",
 		30_000,
 	);
-	assert.equal(paused[0]!.paused!.step, "merge");
-	assert.match(paused[0]!.paused!.reason, /code-reviewer has not checked change/);
+	assert.equal(settled[0]!.status, "paused", "unreviewed merge must pause, never finish");
+	assert.equal(settled[0]!.paused!.step, "merge");
+	assert.match(settled[0]!.paused!.reason, /code-reviewer has not checked change/);
 	assert.equal(fixture.tip(), initialTip, "unreviewed commit did NOT land on main");
 });
 
@@ -193,15 +194,16 @@ it("refuses merge when policy is missing (null)", async (t) => {
 	const session = await makeWorkflowSession(server, "Missing Policy", mainModel!, fixture.checkout);
 	await sendToSession(server, session, "Merge without policy.", "no-policy-1");
 
-	const paused = await waitForRuns(
+	const settled = await waitForRuns(
 		server,
 		session,
-		(list) => list[0]?.status === "paused",
+		(list) => list[0]?.status === "paused" || list[0]?.status === "finished",
 		"merge refused when policy is missing",
 		25_000,
 	);
-	assert.equal(paused[0]!.paused!.step, "merge");
-	assert.match(paused[0]!.paused!.reason, /No policy covers this target/);
+	assert.equal(settled[0]!.status, "paused", "merge with missing policy must pause, never finish");
+	assert.equal(settled[0]!.paused!.step, "merge");
+	assert.match(settled[0]!.paused!.reason, /No policy covers this target/);
 	assert.equal(fixture.tip(), initialTip, "nothing merged when policy is missing");
 });
 
