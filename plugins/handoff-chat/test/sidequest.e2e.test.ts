@@ -515,8 +515,19 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		/archived or inaccessible/,
 	);
 	assert.equal((await stateOf(archivedInterruptedId)).state, "archived", "archived interrupted session must NOT be deleted");
-	// Even if the creator has lost visibility (simulated by an outsider retrying with their own matching createdBy),
-	// without authoritative deletion evidence from SessionRemoved the record must STILL be preserved.
+	// Grant OUTSIDER editor access on projectA and raceRoot (so OUTSIDER can reach handoff recovery on raceRoot),
+	// then verify that a private archived sidequest whose ArchivedPlace denies OUTSIDER is STILL preserved!
+	await server.host.root(async (root) => {
+		const projRef = await root.get(Workspace, { workspace: projectA });
+		try {
+			await withTicks(projRef, "share")!.setRole(
+				{ party: { kind: "person", person: OUTSIDER }, role: "editor" },
+				root,
+			);
+		} finally {
+			projRef.release();
+		}
+	}, ctx);
 	const creatorHiddenId = await makeSession("Hidden Archived", projectA, false, rootAt + 3500, "private archived");
 	await server.host.root(async (root) => {
 		const pRef = await root.get(Workspace, { workspace: projectA });
@@ -525,6 +536,14 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		} finally {
 			pRef.release();
 		}
+	}, ctx);
+	// Confirm OUTSIDER genuinely cannot see ArchivedPlace on the private archived session.
+	const outsiderState = await (await viewAs(OUTSIDER)).root(
+		(c) => server.host.root((root) => probeSessionStateForCaller(root, c, creatorHiddenId), ctx),
+		ctx,
+	);
+	assert.equal(outsiderState.state, "deleted", "ArchivedPlace denies outsider (looks indistinguishable from deleted)");
+	await server.host.root(async (root) => {
 		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
@@ -547,7 +566,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 					status: "summarizing",
 					createdAt: Date.now(),
 					clientRequestId: "hidden-archived-1",
-					createdBy: owner,
+					createdBy: OUTSIDER,
 				},
 				root,
 			);
@@ -557,7 +576,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 	await assert.rejects(
-		() => handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "hidden-archived-1" }),
+		() => handOffAs(OUTSIDER, { session: raceRoot, timestamp: rootAt, clientRequestId: "hidden-archived-1" }),
 		/archived or inaccessible/,
 	);
 	await server.host.root(async (root) => {
@@ -573,30 +592,14 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 
-	// Simulate a row whose workspace was ALREADY deleted before lineage removal succeeded:
-	// retry must clear the stale record and create a fresh ready session once SessionRemoved has committed.
-	const alreadyGoneId = await makeSession("Already Gone", projectA, true, rootAt + 4000, "gone");
-	await removeAsOwner(alreadyGoneId, projectA);
-	// Wait for Pi Roam's asynchronous SessionRemoved hook to record authoritative deletion.
-	const delDeadline = Date.now() + 10_000;
-	for (;;) {
-		const recorded = await server.host.root(async (root) => {
-			const { SidequestStore } = await import("../store.ts");
-			const store = await root.get(SidequestStore, {});
-			try {
-				return await store.isDeleted({ session: alreadyGoneId }, root);
-			} finally {
-				store.release();
-			}
-		}, ctx);
-		if (recorded) break;
-		if (Date.now() >= delDeadline) throw new Error("SessionRemoved did not record deleted session in time");
-		await sleep(100);
-	}
+	// Seed an authoritative deletion marker directly on a nonexistent session ID so no background
+	// SessionRemoved hook can race with inserting the stale row; prove recovery itself clears the row.
+	const alreadyGoneId = "00000000-0000-4000-8000-00000000d31e" as SessionId;
 	await server.host.root(async (root) => {
 		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
+			await store.recordDeleted({ session: alreadyGoneId }, root);
 			await store.put(
 				{
 					session: alreadyGoneId,
@@ -620,6 +623,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 				},
 				root,
 			);
+			assert.notEqual(await store.get({ session: alreadyGoneId }, root), null, "stale row present before retry");
 		} finally {
 			store.release();
 		}
