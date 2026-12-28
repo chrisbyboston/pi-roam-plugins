@@ -164,3 +164,132 @@ test("the owner's Learn and Todos stay in Global and list only theirs", async ()
 		await close();
 	}
 });
+
+/** Two projects shared with one editor, so the current project need not be the first by name. */
+async function twoProjectGuest(withAlphaLesson = false) {
+	let alpha!: WorkspaceId;
+	let bravo!: WorkspaceId;
+	const opened = await openPage(
+		{
+			plugins: plugins("answer-actions", "guest-home", "learn", "todos"),
+			leaveOut: ["onboarding"],
+			as: async (server) => {
+				const root = await piOf(server);
+				alpha = await make(server, root, Project, "Alpha", { folder: server.dataDir });
+				bravo = await make(server, root, Project, "Bravo", { folder: server.dataDir });
+				if (withAlphaLesson) {
+					const library = await make(server, alpha, LearnLibrary, "Learn", {});
+					await make(server, library, SessionWorkspace, "Alpha lesson", CHAT);
+				}
+				return person(server, { name: "Robin", in: [alpha, bravo], role: "editor" }, ctx);
+			},
+			viewport: DESKTOP,
+		},
+		ctx,
+	);
+	return { ...opened, alpha, bravo };
+}
+
+test("a quick todo over one project is not made in a different shared project", async () => {
+	const { server, browser, open, close, alpha, bravo } = await twoProjectGuest();
+	const model = await standInProvider("Done.");
+	try {
+		await model.addTo(server);
+		await open("/?app=chrisbyboston.todos.app");
+		await browser.wait(`document.body.textContent.includes("Open a project in Coding first")`);
+		assert.equal(await browser.evaluate(`document.querySelector('[data-todo-box]') === null`), true);
+		await open(`/w/${await piOf(server)}/${bravo}?app=pi.coding.app`);
+		await browser.wait(`document.querySelector('[data-coding-start-composer="${bravo}"]') !== null`);
+		await browser.evaluate(
+			`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", ctrlKey: true, bubbles: true, cancelable: true }))`,
+		);
+		await browser.wait(`document.querySelector('[data-todos-quick]')?.textContent.includes('mock-model')`);
+		await browser.type("[data-todos-quick] [data-message]", "Bravo task");
+		await browser.enter();
+		await browser.wait(`document.querySelector('[data-todos-quick]') === null`);
+
+		assert.deepEqual(
+			{
+				alpha: (await within(server, alpha, TodosPlace))?.length,
+				bravo: (await within(server, bravo, TodosPlace))?.length,
+			},
+			{ alpha: undefined, bravo: 1 },
+			"the quick box must write only to the project it was opened over",
+		);
+	} finally {
+		await close(ctx);
+		model.close();
+	}
+});
+
+test("opening Learn from Coding lists the lesson made about that project's chat", async () => {
+	const { server, browser, open, close, bravo } = await twoProjectGuest(true);
+	const model = await standInProvider("Because of Rayleigh scattering.");
+	try {
+		await model.addTo(server);
+		await open(`/w/${await piOf(server)}/${bravo}?app=pi.coding.app`);
+		await browser.wait(
+			`document.querySelector('[data-coding-start-composer="${bravo}"]')?.textContent.includes('mock-model')`,
+		);
+		await browser.type("[data-coding-start-composer] [data-message]", "Bravo question");
+		await browser.enter();
+		await browser.wait(`document.querySelector('[data-learn-answer]') !== null`);
+		await browser.click("[data-learn-answer]");
+		await browser.wait(`location.pathname.includes('~side/chrisbyboston.learn.lesson/')`);
+		const lesson = (await within(server, bravo, LearnLibrary))?.[0];
+		assert.ok(lesson, "the answer action makes the lesson in Bravo");
+
+		await browser.click('[data-guest-app="chrisbyboston.learn.app"]');
+		await browser.wait(`document.querySelector('[data-learn-sidebar] a') !== null`);
+		const links = await browser.evaluate<string[]>(
+			`Array.from(document.querySelectorAll('[data-learn-sidebar] a'), (link) => link.href)`,
+		);
+		assert.ok(
+			links.some((href) => href.includes(lesson.workspace)),
+			"Learn lists the new Bravo lesson, not only Alpha's",
+		);
+		assert.doesNotMatch(await browser.text("[data-learn-sidebar]"), /Alpha lesson/);
+	} finally {
+		await close(ctx);
+		model.close();
+	}
+});
+
+test("a guest viewer can list shared lessons and todos without permission to create them", async () => {
+	let project!: WorkspaceId;
+
+	const { server, browser, open, close } = await openPage(
+		{
+			plugins: plugins("answer-actions", "guest-home", "learn", "todos"),
+			leaveOut: ["onboarding"],
+			as: async (server) => {
+				const root = await piOf(server);
+				project = await make(server, root, Project, "Robin", { folder: server.dataDir });
+				const library = await make(server, project, LearnLibrary, "Learn", {});
+				const todos = await make(server, project, TodosPlace, "Todos", {});
+				await make(server, library, SessionWorkspace, "Shared lesson", CHAT);
+				await make(server, todos, SessionWorkspace, "Shared todo", CHAT);
+				return person(server, { name: "Robin", in: [project], role: "viewer" }, ctx);
+			},
+			viewport: DESKTOP,
+		},
+		ctx,
+	);
+	try {
+		const path = `/w/${await piOf(server)}/${project}`;
+		for (const [app, list, name] of [
+			["learn", "[data-learn-sidebar] a", "Shared lesson"],
+			["todos", "[data-todos-open] a", "Shared todo"],
+		] as const) {
+			await open(`${path}?app=pi.coding.app`);
+			const tile = `[data-guest-app="chrisbyboston.${app}.app"]`;
+			await browser.wait(`document.querySelector(${JSON.stringify(tile)}) !== null`);
+			await browser.click(tile);
+			await browser.wait(`document.querySelector(${JSON.stringify(list)}) !== null`);
+			assert.match(await browser.text(list), new RegExp(name), app);
+		}
+		assert.deepEqual(browser.errors, []);
+	} finally {
+		await close(ctx);
+	}
+});

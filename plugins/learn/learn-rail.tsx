@@ -32,6 +32,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useSta
 import { LearnApp } from "./contract.ts";
 import styles from "./learn-rail.module.css";
 import { messages } from "./messages.ts";
+import { useStartPath } from "./own-place.ts";
 import { lessonRow, useLessonModel } from "./rail-model.ts";
 
 const INFO = ["info"] as const;
@@ -71,6 +72,7 @@ export function LearnSidebar({
 	...props
 }: RailProps & { readonly collapsed: boolean; readonly setCollapsed: (collapsed: boolean) => void }) {
 	const { t } = useMessages(messages);
+	const startPath = useStartPath();
 	const toggle = (
 		<RailIcon label={t(collapsed ? "expandRail" : "collapseRail")} side={collapsed ? "inline-end" : "top"}>
 			{(label) => (
@@ -96,7 +98,12 @@ export function LearnSidebar({
 		>
 			{collapsed ? (
 				<div className={styles.compactTop}>
-					<IconAction icon={<AddIcon />} label={t("newChat")} onClick={openStart} side="inline-end" />
+					<IconAction
+						icon={<AddIcon />}
+						label={t("newChat")}
+						onClick={() => navigate(startPath)}
+						side="inline-end"
+					/>
 					<CommandMenuButton tipSide="inline-end" />
 				</div>
 			) : null}
@@ -147,17 +154,14 @@ export function LearnDrawer({ within, ...props }: RailProps & { readonly within:
 	);
 }
 
-function openStart(): void {
-	navigate(homePath([], LearnApp));
-}
-
 /** What the sidebar and the drawer list. */
 function LearnRail({ parent, library, lessons, shown, error, sheet }: RailProps) {
+	const startPath = useStartPath();
 	const { t } = useMessages(messages);
 	return (
 		<nav aria-label={t("chats")} className={styles.rail} data-learn-rail="">
 			<div className={styles.actions}>
-				<Button data-learn-new="" hierarchy="tertiary" iconStart={<AddIcon />} onClick={openStart}>
+				<Button data-learn-new="" hierarchy="tertiary" iconStart={<AddIcon />} onClick={() => navigate(startPath)}>
 					<span className={styles.name}>{t("newChat")}</span>
 				</Button>
 				<CommandMenuButton onPress={sheet.isOpen(DRAWER) ? sheet.close : undefined}>

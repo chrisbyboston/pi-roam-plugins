@@ -113,7 +113,7 @@ export function TodoBox({
 			<div className={styles.box} data-todo-box="" ref={box}>
 				{askedModel ? <FirstLogin workspace={at} /> : null}
 				<Composer
-					draft="todos/new"
+					draft={todos.draft}
 					footer={footer}
 					location={location?.kind === "folder" ? location.location : location === undefined ? undefined : null}
 					placeholder={t("placeholder")}

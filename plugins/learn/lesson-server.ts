@@ -19,6 +19,7 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import {
 	Gives,
 	makeThing,
@@ -149,32 +150,29 @@ async function isLive(lesson: SessionId, server: Server): Promise<boolean> {
 	return found.some(({ workspace, archived }) => workspace === lesson && !archived);
 }
 
-/**
- * The Learn library `by` may make a lesson in, of those in the places from Global down to `session`, made in the first of
- * them they may make one in where there is none: Global's; for a guest, theirs.
- */
+/** Match the app: Global for a member, otherwise the project containing the source chat. */
 async function libraryFor(by: Person, session: SessionId, server: Server): Promise<WorkspaceId> {
 	const refused = () => forbidden("learn: no lesson here", { message: messages.message("cantStartHere") });
-	const mayMake = async (workspace: WorkspaceId, kind: string) => {
-		const gives = await server.get(Gives, { workspace, callerKey: callerKeyOf(by) });
-		return gives.answers.value[workspace]?.makes?.some((made) => made === kind) === true;
-	};
-	const places: WorkspaceId[] = [];
-	let at = (await server.get(Workspace, { workspace: session })).info.value.parent;
-	while (at !== null) {
-		places.unshift(at);
-		at = (await server.get(Workspace, { workspace: at })).info.value.parent;
+	const access = async (workspace: WorkspaceId) =>
+		(await server.get(Gives, { workspace, callerKey: callerKeyOf(by) })).answers.value[workspace];
+	let project: WorkspaceId | undefined;
+	let info = (await server.get(Workspace, { workspace: session })).info.value;
+	while (info.parent !== null) {
+		info = (await server.get(Workspace, { workspace: info.parent })).info.value;
+		if (info.kind === Project.name) project ??= info.workspace;
 	}
-	for (const place of places) {
-		const children = await (await server.get(Workspace, { workspace: place })).children.watch(server);
-		await children.stop();
-		for (const row of children.value.rows)
-			if (row.kind === LearnLibrary.name && (await mayMake(row.workspace, SessionWorkspace.name)))
-				return row.workspace;
-	}
-	let within: WorkspaceId | undefined;
-	for (const place of places) if (within === undefined && (await mayMake(place, LearnLibrary.name))) within = place;
+	const within = (await access(info.workspace)) === undefined ? project : info.workspace;
 	if (within === undefined) throw refused();
+	const children = await (await server.get(Workspace, { workspace: within })).children.watch(server);
+	await children.stop();
+	for (const row of children.value.rows) {
+		if (row.kind !== LearnLibrary.name) continue;
+		const library = await access(row.workspace);
+		if (library === undefined) continue;
+		if (!library.makes?.includes(SessionWorkspace.name)) throw refused();
+		return row.workspace;
+	}
+	if (!(await access(within))?.makes?.includes(LearnLibrary.name)) throw refused();
 	const made = { workspace: within, name: "Learn", input: {}, by };
 	return (await makeWorkspace(await server.get(Things, {}), LearnLibrary, made, server)).workspace;
 }

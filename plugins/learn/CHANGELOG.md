@@ -2,6 +2,7 @@
 
 ## [0.11.0]
 
+- Learn follows the active guest project instead of choosing by name. Keep drafts separate and list shared items for viewers.
 - A guest, who has a role in a project and none in Global, has a Learn of their own in that project, also for Learn under an answer. They see no lessons in Global.
 - The first lesson ever starts on the first send, in place of an error.
 

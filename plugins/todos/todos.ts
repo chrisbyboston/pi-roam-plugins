@@ -2,10 +2,11 @@
 
 import { type ChildRow, type EpochMs, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { useWorkspace } from "@earendil-works/pi-roam/v1/web";
+import { useMessages, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { markOf, type RowStatus, reasonOf, type SessionStatus } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useMemo } from "react";
 import { TodosPlace } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { useOwnPlace } from "./own-place.ts";
 
 const PARENT_READ = ["info", "children"] as const;
@@ -28,6 +29,7 @@ export type Todos =
 			readonly kind: "ready";
 			/** Where the Todos place is made (`useOwnPlace`), and what makes it for a reader who may. */
 			readonly parent: WorkspaceId;
+			readonly draft: string;
 			readonly parentMake: HeldPlace["can"]["make"];
 			/** The Todos place: none until the first todo makes it. */
 			readonly at: WorkspaceId | undefined;
@@ -38,23 +40,31 @@ export type Todos =
 	  };
 
 export function useTodos(): Todos {
-	const parent = useWorkspace(useOwnPlace(), PARENT_READ);
+	const { t } = useMessages(messages);
+	const scope = useOwnPlace();
+	const parent = useWorkspace(scope ?? undefined, PARENT_READ);
 	const row =
 		parent.kind === "ready"
 			? parent.held.data.children.rows.find((one) => one.kind === TodosPlace.name && one.presence.kind === "present")
 			: undefined;
 	const place = useWorkspace(row?.workspace, PLACE_READ);
 	return useMemo(() => {
+		if (scope === null) return { kind: "failed", error: t("chooseProject") };
 		if (parent.kind === "failed") return { kind: "failed", error: parent.error };
 		if (parent.kind !== "ready") return { kind: "loading" };
 		const { held: within } = parent;
-		const ready = { kind: "ready", parent: within.data.info.workspace, parentMake: within.can.make } as const;
+		const ready = {
+			kind: "ready",
+			parent: within.data.info.workspace,
+			draft: scope ? `todos/new/${scope}` : "todos/new",
+			parentMake: within.can.make,
+		} as const;
 		if (row === undefined) return { ...ready, at: undefined, place: undefined, todos: [] };
 		if (place.kind === "failed") return { kind: "failed", error: place.error };
 		// Still "ready": the first todo's send makes the place and goes on in the box, which has to stay meanwhile.
 		const held = place.kind === "ready" ? place.held : undefined;
 		return { ...ready, at: row.workspace, place: held, todos: held && todosIn(held.data.children.rows) };
-	}, [parent, row, place]);
+	}, [parent, row, place, scope, t]);
 }
 
 function todosIn(rows: readonly ChildRow[]): readonly Todo[] {

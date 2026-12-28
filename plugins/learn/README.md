@@ -2,6 +2,9 @@
 
 A chat app for Pi Roam that teaches any subject, concept or repository, with interactive visuals in line with the words.
 
+For guests, Learn follows the project open in Coding. Drafts stay with that project. If you have more than one
+project, open the intended one in Coding before opening Learn. Viewers can list shared items without being able to create them.
+
 ## What it adds
 
 - **Learn app** (`chrisbyboston.learn.app`): a tile beside **Coding** on Home. It opens on "What do you want to learn?", beside a sidebar of its lessons, whose rows are Coding's own (`RailRowView`).

@@ -2,6 +2,7 @@
 // studio backed by the reader's own `LearnLibrary` workspace (`Learn → <lessons>`, where `useOwnPlace` says).
 
 import { type ChildRow, type Context, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -9,7 +10,6 @@ import {
 	AppCannotShow,
 	type AppProps,
 	ErrorLine,
-	homePath,
 	MenuIcon,
 	navigate,
 	useLinks,
@@ -37,7 +37,7 @@ import styles from "./learn.module.css";
 import { DRAWER, LearnDrawer, LearnSidebar, useRailCollapsed } from "./learn-rail.tsx";
 import { LessonView } from "./lesson-view.tsx";
 import { messages } from "./messages.ts";
-import { useOwnPlace } from "./own-place.ts";
+import { useOwnPlace, useStartPath } from "./own-place.ts";
 import { shortTitleFromParts } from "./short-title.ts";
 import { useWhenKnown } from "./when-known.ts";
 
@@ -67,7 +67,9 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const narrow = useNarrowViewport();
-	const parent = useWorkspace(useOwnPlace(), PARENT_READ);
+	const scope = useOwnPlace();
+	const startPath = useStartPath();
+	const parent = useWorkspace(scope ?? undefined, PARENT_READ);
 	const [kept, setKept] = useRailCollapsed();
 	// While something is open beside a lesson and both need the room, the sidebar is its icons.
 	const [tucked, setTucked] = useState(false);
@@ -104,7 +106,13 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 
 	const sessionInfo = useWorkspace(activeSessionId, SESSION_INFO);
 
-	if (root === null && focus !== null && activeSessionId === undefined && focusLast?.kind !== LearnLibrary.name) {
+	if (
+		root === null &&
+		focus !== null &&
+		activeSessionId === undefined &&
+		focusLast?.kind !== LearnLibrary.name &&
+		focusLast?.kind !== Project.name
+	) {
 		return <AppCannotShow app={LearnApp} target={focus} />;
 	}
 
@@ -143,7 +151,7 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 							type="button"
 							className={styles.iconBtn}
 							aria-label={t("newChat")}
-							onClick={() => navigate(homePath([], LearnApp))}
+							onClick={() => navigate(startPath)}
 						>
 							<AddIcon />
 						</button>
@@ -168,12 +176,16 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 								// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
 								title={!narrow && collapsed ? lessonTitle : undefined}
 							/>
+						) : scope === null ? (
+							<ErrorLine text={t("chooseProject")} />
 						) : parent.kind === "failed" ? (
 							<div className={styles.startWrap}>
 								<ErrorLine text={parent.error} />
 							</div>
 						) : parent.kind === "ready" && startParentId !== undefined ? (
 							<StartChatView
+								key={scope}
+								scope={scope}
 								defaultsPlace={startParentId}
 								libraryId={libraryId}
 								libraryMake={libraryMake}
@@ -196,12 +208,14 @@ type MakeHandle = Extract<
 >["held"]["can"]["make"];
 
 function StartChatView({
+	scope,
 	defaultsPlace,
 	libraryId,
 	libraryMake,
 	parentMake,
 	onStarted,
 }: {
+	readonly scope: WorkspaceId | null | undefined;
 	readonly defaultsPlace: WorkspaceId;
 	readonly libraryId: WorkspaceId | undefined;
 	readonly libraryMake: MakeHandle;
@@ -283,7 +297,7 @@ function StartChatView({
 							</div>
 						) : null}
 						<Composer
-							draft="learn/start"
+							draft={scope ? `learn/start/${scope}` : "learn/start"}
 							footer={footer}
 							location={shownFolder}
 							placeholder={t("composerPlaceholder")}

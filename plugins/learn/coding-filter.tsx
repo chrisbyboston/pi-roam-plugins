@@ -30,7 +30,7 @@ function applyHidden(hiddenIds: ReadonlySet<string>): void {
 }
 
 export function CodingRailFilter() {
-	const own = useWorkspace(useOwnPlace(), CHILDREN);
+	const own = useWorkspace(useOwnPlace() ?? undefined, CHILDREN);
 
 	const hiddenIds = useMemo<ReadonlySet<string>>(() => {
 		const set = new Set<string>();

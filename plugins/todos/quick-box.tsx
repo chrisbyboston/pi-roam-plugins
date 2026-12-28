@@ -19,7 +19,7 @@ export function QuickBox({ close }: ModalRouteProps<undefined>) {
 				<ErrorLine text={todos.error} />
 			) : (
 				<div className={styles.quick} data-todos-quick="">
-					<TodoBox focused onAdded={close} todos={todos} />
+					<TodoBox key={todos.parent} focused onAdded={close} todos={todos} />
 					<TodoList todos={todos} />
 				</div>
 			)}

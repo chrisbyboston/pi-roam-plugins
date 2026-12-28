@@ -1,27 +1,37 @@
-// Where the reader's Learn library is, or is made: Global; for a guest, who has a role in places below Global and none there,
-// the place that has theirs, else the first, by its path's names, they may make one in.
-
-import { PI_WORKSPACE, type RolePlaceRow, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { useRolePlaces, useWorkspace } from "@earendil-works/pi-roam/v1/web";
-import { LearnLibrary } from "./contract.ts";
+// The two apps are independently installable. Use the workspace on the current page, not the first project by name.
+import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { homePath, useLinks, usePageView, useRolePlaces, useWorkspace } from "@earendil-works/pi-roam/v1/web";
+import { LearnApp } from "./contract.ts";
 
 const INFO = ["info"] as const;
-const MAKES = { makes: LearnLibrary } as const;
+const CONTAINERS = { containers: true } as const;
 
-/** That place: `undefined` while it is looked for, Global also where there is none. */
-export function useOwnPlace(): WorkspaceId | undefined {
+/** Undefined while loading, null when a guest needs to open a project first. Read access suffices to list its items. */
+export function useOwnPlace(): WorkspaceId | null | undefined {
 	const pi = useWorkspace(PI_WORKSPACE, INFO);
-	const places = useRolePlaces(PI_WORKSPACE, MAKES);
+	const page = usePageView();
+	const places = useRolePlaces(PI_WORKSPACE, CONTAINERS);
 	if (pi.kind === "loading") return undefined;
-	if (pi.kind !== "ready" || pi.held.data.info.present) return PI_WORKSPACE;
+	if (pi.kind !== "ready") return null;
+	if (pi.held.data.info.present) return PI_WORKSPACE;
+	if (page.kind === "loading") return undefined;
+	if (page.kind !== "app" && page.kind !== "target") return null;
+	if (page.target !== undefined) {
+		const project = page.path.findLast((row) => row.kind === Project.name);
+		return project?.present ? project.workspace : null;
+	}
+	// A bare app link gives no destination. Never guess between projects, including read-only ones.
 	if (places.kind === "loading") return undefined;
-	return (places.kind === "ready" ? ownOf(places.rows) : undefined) ?? PI_WORKSPACE;
+	const projects = places.kind === "ready" ? places.rows.filter((row) => row.kind === Project.name) : [];
+	return projects.length === 1 ? projects[0]!.workspace : null;
 }
 
-function ownOf(rows: readonly RolePlaceRow[]): WorkspaceId | undefined {
-	const names = (row: RolePlaceRow) => row.path.map((step) => step.name).join(" › ");
-	const sorted = [...rows].sort((a, b) => names(a).localeCompare(names(b)));
-	// Whoever may make sessions in one may make another in it, so it is among them.
-	const kept = sorted.find((row) => row.kind === LearnLibrary.name);
-	return kept === undefined ? sorted[0]?.workspace : kept.path.at(-2)?.workspace;
+/** Keep the guest's project on navigation, including the first visit before a container exists. */
+export function useStartPath() {
+	const links = useLinks();
+	const place = useOwnPlace();
+	return place != null && place !== PI_WORKSPACE
+		? links.href({ kind: "workspace", workspace: place }, { kind: "app", app: LearnApp })
+		: homePath([], LearnApp);
 }
