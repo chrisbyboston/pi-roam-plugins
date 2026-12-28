@@ -1,5 +1,6 @@
 // Sign-ins that meet another change, or stop halfway: on a real Pi Roam server, the vault and the MCP servers follow
-// what the account says. Signed in, its token opens and its MCP server is there; deleted, no MCP server of it stays.
+// what the account says. Signed in, its token opens and its MCP server is there; the vault has no other token of it;
+// deleted, no MCP server of it stays.
 
 import assert from "node:assert/strict";
 import { readdir, rename } from "node:fs/promises";
@@ -15,7 +16,9 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
+import { ThingRecords } from "@earendil-works/pi-roam/v1/server";
+import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
+import { refused, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 import type { AccountId } from "../contract.ts";
 import { githubPlugin } from "../plugin.ts";
@@ -74,6 +77,13 @@ const deleteAccount = async (thing: AccountId) => {
 	}, ctx);
 };
 
+/** The names of the tokens the vault has for `account`. */
+const tokensOf = (account: AccountId) =>
+	server.host.root(async (root) => {
+		const records = (await root.get(ThingRecords, {})).records.ofThing;
+		return (await records.page({ owner: "pi.secrets" as never, thing: account }, 100, root)).items;
+	}, ctx);
+
 /** Whom `account` says it is signed in as (`undefined`: nobody), once its token and MCP server were found to agree. */
 const agreed = (account: AccountId) =>
 	server.host.root(async (root) => {
@@ -82,10 +92,23 @@ const agreed = (account: AccountId) =>
 		const login = kept?.signedIn?.account.login;
 		const token = await signIns.token({ account }, root);
 		assert.equal(token, login === undefined ? null : tokenOf(login), "the vault has the token the account names");
+		assert.equal((await tokensOf(account)).length, login === undefined ? 0 : 1, "the vault has no other token of it");
 		if (login !== undefined)
 			assert.ok((await servers()).includes(kept!.server!), "signed in, its MCP server is there");
 		return login;
 	}, ctx);
+
+/** `agreed`, for a change that ends a moment after its answer. */
+const agreedSoon = async (account: AccountId) => {
+	for (let tries = 0; ; tries += 1) {
+		try {
+			return await agreed(account);
+		} catch (error) {
+			if (tries === 50) throw error;
+			await sleep(10);
+		}
+	}
+};
 
 test("e2e: a sign-in, or a sign-out, while the vault still answers another sign-in leaves its token alone", async () => {
 	const account = await addAccount(server, owner, pi);
@@ -124,45 +147,30 @@ test("e2e: the MCP server deleted during a sign-in, the account is signed out, o
 		await signIn(account, "ada");
 		const [thing] = await servers();
 		const deletion = async () => (await store()).remove({ thing: thing!, workspace: pi }, ctx);
-		await Promise.all([signIn(account, "bob"), later(round, deletion)]);
+		const signingIn = signIn(account, "bob").catch((error) =>
+			refused(Promise.reject(error), "invalid", "serverDeleted"),
+		);
+		await Promise.all([signingIn, later(round, deletion)]);
 		// The account hears of the deletion a moment after it.
-		for (let tries = 0; ; tries += 1) {
-			try {
-				await agreed(account);
-				break;
-			} catch (error) {
-				if (tries === 50) throw error;
-				await sleep(10);
-			}
-		}
+		await agreedSoon(account);
 	}
 	await deleteAccount(account);
 	assert.deepEqual(await servers(), []);
 });
 
-test("e2e: the MCP server deleted during a sign-in whose caller then leaves, the account isn't signed in", async () => {
+test("e2e: the MCP server deleted before the vault answers a sign-in, it is refused, and done again it stands", async () => {
 	const account = await addAccount(server, owner, pi);
 	const before = await servers();
-	const caller = new AbortController();
 	const vault = slowVault();
 	try {
-		const signingIn = signIn(account, "ada", withAbortSignal(caller.signal, ctx)).catch(() => undefined);
+		const signingIn = signIn(account, "ada");
 		await vault.stored;
 		const [made] = (await servers()).filter((thing) => !before.includes(thing));
 		await (await store()).remove({ thing: made!, workspace: pi }, ctx);
 		// The plugin has heard of it.
 		await sleep(200);
-		await server.host.root(async (root) => {
-			const { accounts } = await root.get(SignIns, {});
-			// The caller leaves as soon as the account says it is signed in, if it ever does.
-			const leaving = until(accounts, (now) => now[account]?.signedIn != null, root).then(
-				() => caller.abort(),
-				() => undefined,
-			);
-			vault.answer();
-			await Promise.race([leaving, signingIn]);
-			await signingIn;
-		}, ctx);
+		vault.answer();
+		await refused(signingIn, "invalid", "serverDeleted");
 	} finally {
 		vault.restore();
 	}
@@ -171,6 +179,47 @@ test("e2e: the MCP server deleted during a sign-in whose caller then leaves, the
 	assert.equal(await agreed(account), "bob");
 	await deleteAccount(account);
 	assert.deepEqual(await servers(), before);
+});
+
+test("e2e: a sign-in whose caller leaves at any step keeps no token the account doesn't name", async () => {
+	const account = await addAccount(server, owner, pi);
+	await signIn(account, "ada");
+	for (let round = 0; round < ROUNDS; round += 1) {
+		const caller = new AbortController();
+		const signingIn = signIn(account, "bob", withAbortSignal(caller.signal, ctx)).catch(() => undefined);
+		await Promise.all([signingIn, later(round, async () => caller.abort())]);
+		await agreedSoon(account);
+	}
+	// While the vault answers: the token it stored is dropped, or signed in with.
+	const caller = new AbortController();
+	const vault = slowVault();
+	try {
+		const signingIn = signIn(account, "cleo", withAbortSignal(caller.signal, ctx)).catch(() => undefined);
+		await vault.stored;
+		assert.equal((await tokensOf(account)).length, 2);
+		caller.abort();
+		await signingIn;
+		// The sign-in itself has heard of it.
+		await sleep(50);
+		vault.answer();
+	} finally {
+		vault.restore();
+	}
+	await agreedSoon(account);
+	await deleteAccount(account);
+});
+
+test("e2e: a token the vault took right before a crash is gone after the next start, the account's own stays", async () => {
+	const account = await addAccount(server, owner, pi);
+	await signIn(account, "ada");
+	await server.host.root(async (root) => {
+		const value = new TextEncoder().encode(tokenOf("bob"));
+		await (await root.get(Secrets, {})).put({ thing: account, value }, root);
+	}, ctx);
+	assert.equal((await tokensOf(account)).length, 2);
+	server = await server.restart(ctx);
+	assert.equal(await agreedSoon(account), "ada");
+	await deleteAccount(account);
 });
 
 test("e2e: an account deleted during its first sign-in leaves no MCP server", async () => {

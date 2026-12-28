@@ -10,9 +10,12 @@
 // sign-in's cleanup would drop the token another one just kept. The one that can't wait its turn is the server's
 // deletion (`serverGone`): a sign-in making the server again, and the account's deletion, wait for it. So it drops no
 // token but the one it signs out, and a sign-in names its server first, then signs in only while it is still named:
-// stopped anywhere, it leaves no account signed in without a server.
+// stopped anywhere, it leaves no account signed in without a server. A token the vault took and no account names (a
+// sign-in stopped between the two) goes at the turn's end, or at the start after a crash.
 
 import {
+	BACKGROUND_CONTEXT,
+	type Context,
 	type Ctx,
 	contribute,
 	type FacetHost,
@@ -84,7 +87,7 @@ const sourceOf = (account: AccountId) => `${githubPlugin.id("account")}/${accoun
 const serverKeyOf = (account: AccountId) => `${githubPlugin.id("server")}/${account}`;
 
 /** Runs `change` of `account` once those asked before it ended. */
-const inTurn = <T>(account: AccountId, ctx: Ctx<PiRoamPrincipal>, change: () => Promise<T>): Promise<T> => {
+const inTurn = <T>(account: AccountId, ctx: Context, change: () => Promise<T>): Promise<T> => {
 	const signal = ctx.abortSignal;
 	return navigator.locks.request(sourceOf(account), signal === undefined ? {} : { signal }, change);
 };
@@ -107,6 +110,18 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					const now = (await tx.draft(document)).accounts[account];
 					if (now !== undefined) Object.assign(now, to);
 				}, ctx);
+			/** Drops every token of `account` but the one it is signed in with. In its turn only. */
+			const dropOthers = async (account: AccountId, ctx: Context) => {
+				const secret = kept(account)?.signedIn?.secret;
+				await secrets.keepOnly({ thing: account, tokens: secret === undefined ? [] : [secret] }, ctx);
+			};
+			self.open(
+				async (ctx) => {
+					for (const account of Object.keys(document.value.accounts) as AccountId[])
+						await inTurn(account, ctx, () => dropOthers(account, ctx));
+				},
+				() => {},
+			);
 			/** Signs `account` out if its MCP server is still `server`, now deleted. */
 			const forgetServer = async (account: AccountId, server: McpServerId, ctx: Ctx<PiRoamPrincipal>) => {
 				const secret = await self.tx(async (tx) => {
@@ -154,23 +169,36 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 							ctx,
 						);
 						await change(thing, { server }, ctx);
+						const deleted = () =>
+							invalid("args", `github-mcp: ${thing}'s MCP server was deleted during the sign-in`, {
+								message: messages.message("serverDeleted"),
+							});
 						// Deleted before the account named it: `serverGone` may have come and gone.
-						if ((await things.nameOf({ thing: server }, ctx)) === null) await forgetServer(thing, server, ctx);
-						const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
-						const signedIn = await self.tx(async (tx) => {
-							const now = (await tx.draft(document)).accounts[thing];
-							if (now?.server !== server) return false;
-							now.signedIn = { account, secret };
-							return true;
-						}, ctx);
-						await secrets.keepOnly({ thing, tokens: signedIn ? [secret] : [] }, ctx);
+						if ((await things.nameOf({ thing: server }, ctx)) === null) {
+							await forgetServer(thing, server, ctx);
+							throw deleted();
+						}
+						// The write and the cleanup end whatever becomes of the caller: what is dropped depends on what was written.
+						let signedIn = false;
+						try {
+							const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
+							signedIn = await self.tx(async (tx) => {
+								const now = (await tx.draft(document)).accounts[thing];
+								if (now?.server !== server) return false;
+								now.signedIn = { account, secret };
+								return true;
+							}, BACKGROUND_CONTEXT);
+						} finally {
+							await dropOthers(thing, BACKGROUND_CONTEXT);
+						}
+						if (!signedIn) throw deleted();
 						return null;
 					});
 				},
 				signOut: ({ account }, ctx) =>
 					inTurn(account, ctx, async () => {
 						await change(account, { signedIn: null }, ctx);
-						await secrets.keepOnly({ thing: account }, ctx);
+						await dropOthers(account, ctx);
 						return null;
 					}),
 				serverGone: async ({ account, server }, ctx) => {
