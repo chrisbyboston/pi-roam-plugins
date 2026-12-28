@@ -469,13 +469,12 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	assert.equal(healed.sidequest?.status, "ready");
 	assert.equal((await stateOf(resetOnlyId)).state, "live");
 
-	// Simulate an archived interrupted row whose cleanup fails (invalid parentWorkspace):
-	// retry MUST retain the lineage record and throw instead of silently creating a duplicate session.
-	const stuckArchivedId = await makeSession("Stuck Cleanup", projectA, true, rootAt + 3000, "stuck archived");
+	// Simulate an archived interrupted row: retry MUST preserve the archived session and retain its lineage record.
+	const archivedInterruptedId = await makeSession("Archived Interrupted", projectA, true, rootAt + 3000, "archived work");
 	await server.host.root(async (root) => {
 		const pRef = await root.get(Workspace, { workspace: projectA });
 		try {
-			await withTicks(pRef, "move")!.archiveWorkspace({ workspace: stuckArchivedId, archived: true }, root);
+			await withTicks(pRef, "move")!.archiveWorkspace({ workspace: archivedInterruptedId, archived: true }, root);
 		} finally {
 			pRef.release();
 		}
@@ -486,9 +485,9 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		try {
 			await store.put(
 				{
-					session: stuckArchivedId,
-					name: "Stuck Cleanup",
-					parentWorkspace: "00000000-0000-4000-8000-000000000999" as WorkspaceId,
+					session: archivedInterruptedId,
+					name: "Archived Interrupted",
+					parentWorkspace: projectA,
 					parentSession: raceRoot,
 					parentConversation: sq.sidequest!.parentConversation,
 					parentEntryId: sq.sidequest!.parentEntryId,
@@ -502,7 +501,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 					promotedAt: null,
 					status: "summarizing",
 					createdAt: Date.now(),
-					clientRequestId: "stuck-cleanup-1",
+					clientRequestId: "archived-interrupted-1",
 					createdBy: owner,
 				},
 				root,
@@ -512,18 +511,64 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 	await assert.rejects(
-		() => handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "stuck-cleanup-1" }),
+		() => handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "archived-interrupted-1" }),
+		/archived/,
 	);
+	assert.equal((await stateOf(archivedInterruptedId)).state, "archived", "archived interrupted session must NOT be deleted");
 	await server.host.root(async (root) => {
 		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
-			assert.notEqual(
-				await store.get({ session: stuckArchivedId }, root),
-				null,
-				"failed interrupted-handoff cleanup must retain lineage record",
+			assert.notEqual(await store.get({ session: archivedInterruptedId }, root), null, "lineage record retained");
+			await store.remove({ session: archivedInterruptedId }, root);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+
+	// Simulate a row whose workspace was ALREADY deleted before lineage removal succeeded:
+	// retry must clear the stale record and create a fresh ready session instead of getting permanently stuck.
+	const alreadyGoneId = await makeSession("Already Gone", projectA, true, rootAt + 4000, "gone");
+	await removeAsOwner(alreadyGoneId, projectA);
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			await store.put(
+				{
+					session: alreadyGoneId,
+					name: "Already Gone",
+					parentWorkspace: projectA,
+					parentSession: raceRoot,
+					parentConversation: sq.sidequest!.parentConversation,
+					parentEntryId: sq.sidequest!.parentEntryId,
+					parentTimestamp: rootAt,
+					parentSnippet: "",
+					rootSession: raceRoot,
+					rootConversation: sq.sidequest!.parentConversation,
+					rootEntryId: sq.sidequest!.parentEntryId,
+					depth: 1,
+					promoted: false,
+					promotedAt: null,
+					status: "summarizing",
+					createdAt: Date.now(),
+					clientRequestId: "already-gone-1",
+					createdBy: owner,
+				},
+				root,
 			);
-			await store.remove({ session: stuckArchivedId }, root);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+	const recoveredFromGone = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "already-gone-1" });
+	assert.notEqual(recoveredFromGone.session, alreadyGoneId);
+	assert.equal(recoveredFromGone.sidequest?.status, "ready");
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			assert.equal(await store.get({ session: alreadyGoneId }, root), null, "stale deleted row cleared on retry");
 		} finally {
 			store.release();
 		}

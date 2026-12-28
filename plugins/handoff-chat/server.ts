@@ -312,9 +312,11 @@ export default defineFacet((host, self) => {
 											return { session: existing.session, name: sidequest.name, sidequest };
 										}
 										// Interrupted `summarizing` row with no live in-flight request: inspect the session directly.
-										// Require positive evidence of zero committed work (including `pi.reset` summaries with no
-										// assistant answers yet). On uncertain read failures, preserve the session and reject so
-										// callers never delete completed work or lose retry evidence.
+										// Require positive evidence before removing any session or lineage record:
+										// - live + committed work (`pi.reset`, input, or answer) -> heal to `ready`
+										// - live + confirmed empty -> delete empty workspace, then remove lineage row
+										// - archived or parent unavailable/uncertain -> preserve session & record, reject loudly
+										// - parent live + session neither live nor archived -> already deleted, clear stale row
 										const live = await probeLiveSession(server, existing.session);
 										if (live.live) {
 											let committed = false;
@@ -335,8 +337,6 @@ export default defineFacet((host, self) => {
 													`handoff-chat: cannot remove abandoned sidequest ${existing.session} without parent workspace`,
 												);
 											}
-											// Positive evidence of abandonment: remove the empty partial session BEFORE deleting its
-											// lineage row. If removal fails, retain the record and fail the retry loudly.
 											const parentCleanup = await server.get(Workspace, { workspace: live.parent });
 											try {
 												const move = withTicks(parentCleanup, "move");
@@ -351,19 +351,25 @@ export default defineFacet((host, self) => {
 											}
 											await store.remove({ session: existing.session }, server);
 										} else {
-											// Not live (archived or deleted): only remove the lineage row after confirming deletion.
-											const parentCleanup = await server.get(Workspace, { workspace: existing.parentWorkspace });
-											try {
-												const move = withTicks(parentCleanup, "move");
-												if (move === undefined) {
-													throw new Error(
-														`handoff-chat: missing move tick to clean up archived sidequest ${existing.session}`,
-													);
-												}
-												await move.removeWorkspace({ workspace: existing.session }, server);
-											} finally {
-												parentCleanup.release();
+											const parentLive = await probeLiveSession(server, existing.parentWorkspace);
+											if (!parentLive.live) {
+												throw new Error(
+													`handoff-chat: parent workspace for interrupted sidequest ${existing.session} is unavailable; keeping record for retry`,
+												);
 											}
+											const callerState = await probeSessionStateForCaller(server, ctx, existing.session);
+											if (callerState.state === "archived") {
+												throw new Error(
+													`handoff-chat: interrupted sidequest ${existing.session} is archived; restore it or start a new sidequest`,
+												);
+											}
+											if (callerState.state === "live") {
+												throw new Error(
+													`handoff-chat: interrupted sidequest ${existing.session} state changed during recovery; retry`,
+												);
+											}
+											// Parent is live, server confirms session is not live, and caller's ArchivedPlace confirms it is not archived:
+											// workspace deletion already succeeded earlier, so only the stale lineage record remains.
 											await store.remove({ session: existing.session }, server);
 										}
 									}

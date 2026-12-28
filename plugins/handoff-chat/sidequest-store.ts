@@ -405,9 +405,12 @@ export function useSidequestList(): {
 				}
 				activeDirectoryKey = undefined;
 				activeDirectoryRequestId = undefined;
-				// Invalidate so remounting after permission or archive changes always re-fetches fresh rows.
+				// Clear cached rows and visibility metadata when the last subscriber unmounts so remounting
+				// after permission/archive changes never flashes or retains stale caller-visible results.
 				directorySnapshot = {
 					...directorySnapshot,
+					rows: [],
+					bySession: new Map(),
 					fetchedKey: undefined,
 					loading: true,
 				};
