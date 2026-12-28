@@ -150,8 +150,11 @@ export default defineFacet((host) => {
 					const opened = await open(ctx);
 					const main = await conversationOf(opened, await keyOf(undefined, ctx), ctx);
 					const page = await main.entries({ order: "ascending" }, 10, undefined, ctx);
-					const has = (...kinds: string[]) => page.items.some((entry) => kinds.includes(entry.kind));
-					return { summarized: has("pi.reset"), worked: has("pi.harness.input", "pi.user", "pi.assistant") };
+					// A new conversation has no entry at all: whatever else is in one, of any kind and by anyone, is kept.
+					return {
+						summarized: page.items.some(({ kind }) => kind === "pi.reset"),
+						worked: page.items.some(({ kind }) => kind !== "pi.reset"),
+					};
 				},
 			};
 		},

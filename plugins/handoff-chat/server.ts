@@ -23,7 +23,6 @@ import {
 	method,
 	nul,
 	obj,
-	PI_WORKSPACE,
 	type PersonId,
 	type PiRoamPrincipal,
 	type Reference,
@@ -40,8 +39,10 @@ import { type AgentThingId, SessionControl, SessionWorkspace } from "@earendil-w
 import { setupOf } from "../answer-actions/contract.server.ts";
 import {
 	probeLiveSession,
+	placesOf,
 	probeSessionStateForCaller,
 	registerArchiveCascade,
+	removeSessionFrom,
 	removeUnpromotedDescendants,
 	withLineageLock,
 } from "./cascade.ts";
@@ -113,18 +114,6 @@ async function sendFirstMessage(
 		await control.send({ text, author: { kind: "person", person, name }, requestId: "handoff" }, server);
 	} finally {
 		control.release();
-	}
-}
-
-/** Removes `session` from `workspace`, the workspace it is in. */
-async function removeSessionFrom(server: Ctx<PiRoamPrincipal>, workspace: WorkspaceId, session: SessionId): Promise<void> {
-	const parent = await server.get(Workspace, { workspace });
-	try {
-		const move = withTicks(parent, "move");
-		if (move === undefined) throw new Error(`handoff-chat: missing move tick to clean up abandoned sidequest ${session}`);
-		await move.removeWorkspace({ workspace: session }, server);
-	} finally {
-		parent.release();
 	}
 }
 
@@ -375,27 +364,31 @@ export default defineFacet((host, self) => {
 										// Require positive evidence before removing any session or lineage record:
 										// - live + summarized -> send the first message if it never went, then heal to `ready`
 										// - live + someone wrote in it already -> theirs now: heal to `ready`
+										// - live + promoted -> a chat of its own now: heal to `ready`
 										// - live + confirmed empty -> delete empty workspace, then remove lineage row
 										// - archived or parent unavailable/uncertain -> preserve session & record, reject loudly
 										// - parent live + session neither live nor archived -> already deleted, clear stale row
 										const live = await probeLiveSession(server, existing.session);
 										if (live.live) {
-											const { summarized, worked } = await progressOf(server, existing.session);
-											if (summarized || worked) {
-												if (summarized && firstMessage !== undefined && firstMessage.length > 0)
-													await sendFirstMessage(server, existing.session, firstMessage, person, personName);
-												const healed =
-													(await store.markReady({ session: existing.session, name: live.name }, server)) ?? existing;
+											const session = existing.session;
+											// Decided and done under the lock: someone may be promoting it, which makes it theirs to keep.
+											const kept = await withLineageLock(async () => {
+												if ((await store.get({ session }, server))?.promoted === true) return { summarized: false };
+												const { summarized, worked } = await progressOf(server, session);
+												if (summarized || worked) return { summarized };
+												if (live.parent === null)
+													throw new Error(`handoff-chat: cannot remove abandoned sidequest ${session} without parent workspace`);
+												await removeSessionFrom(server, live.parent, session);
+												await store.remove({ session }, server);
+												return undefined;
+											});
+											if (kept !== undefined) {
+												if (kept.summarized && firstMessage !== undefined && firstMessage.length > 0)
+													await sendFirstMessage(server, session, firstMessage, person, personName);
+												const healed = (await store.markReady({ session, name: live.name }, server)) ?? existing;
 												const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);
-												return { session: healed.session, name: sidequest.name, sidequest };
+												return { session, name: sidequest.name, sidequest };
 											}
-											if (live.parent === null) {
-												throw new Error(
-													`handoff-chat: cannot remove abandoned sidequest ${existing.session} without parent workspace`,
-												);
-											}
-											await removeSessionFrom(server, live.parent, existing.session);
-											await store.remove({ session: existing.session }, server);
 										} else {
 											// Require authoritative deletion evidence from `SessionRemoved`, never caller-scoped
 											// `ArchivedPlace` denial (which also triggers when visibility was revoked or a parent changed).
@@ -691,58 +684,14 @@ export default defineFacet((host, self) => {
 				destinations: (_args, ctx) =>
 					runtime.value.host.root(async (server) => {
 						const results: DestinationRow[] = [];
-						const rootRef = await server.get(Workspace, { workspace: PI_WORKSPACE });
-						let rootId: WorkspaceId;
-						let rootName: string;
-						try {
-							const info = rootRef.info.value;
-							if (!info.present) return results;
-							rootId = info.workspace;
-							rootName = info.name;
-						} finally {
-							rootRef.release();
-						}
-
-						const visited = new Set<WorkspaceId>();
-						const queue: { id: WorkspaceId; name: string; kind: string; depth: number }[] = [
-							{ id: rootId, name: rootName, kind: "pi", depth: 0 },
-						];
-						while (queue.length > 0 && results.length < 200) {
-							const current = queue.shift()!;
-							if (visited.has(current.id)) continue;
-							visited.add(current.id);
-
-							const givesRef = await server.get(Gives, { workspace: current.id, callerKey });
-							let canMakeSession = false;
-							try {
-								const answer = givesRef.answers.value[current.id];
-								canMakeSession = answer?.makes?.includes(SessionWorkspace.name) === true;
-							} finally {
-								givesRef.release();
-							}
-							if (canMakeSession) {
-								results.push({
-									workspace: current.id,
-									name: current.depth === 0 ? "Global" : current.name,
-									kind: current.kind,
-									isRoot: current.depth === 0,
-									depth: current.depth,
-								});
-							}
-
-							const wsRef = await server.get(Workspace, { workspace: current.id });
-							try {
-								if (!wsRef.info.value.present) continue;
-								const childrenWatch = await wsRef.children.watch(server);
-								await childrenWatch.stop();
-								for (const child of childrenWatch.value.rows) {
-									if (child.kind === SessionWorkspace.name || child.kind === "chrisbyboston.learn.library") continue;
-									if (visited.has(child.workspace)) continue;
-									queue.push({ id: child.workspace, name: child.name, kind: child.kind, depth: current.depth + 1 });
-								}
-							} finally {
-								wsRef.release();
-							}
+						for (const { workspace, name, kind, depth } of await placesOf(server)) {
+							if (kind === "chrisbyboston.learn.library") continue;
+							const gives = await server.get(Gives, { workspace, callerKey });
+							const makes = gives.answers.value[workspace]?.makes;
+							gives.release();
+							if (makes?.includes(SessionWorkspace.name) !== true) continue;
+							const isRoot = depth === 0;
+							results.push({ workspace, name: isRoot ? "Global" : name, kind, isRoot, depth });
 						}
 						return results;
 					}, ctx),

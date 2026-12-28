@@ -9,11 +9,12 @@ Sidequests use Pi Roam's own tabs, composer and sidebar rows in place of copies 
 - A draft has Pi's composer and quotes the answer it starts from. Reopened from the same answer, it has what you wrote. The message stays in place as the chat takes over.
 - Sidequests in the sidebar have the ⋯ menu (rename, move, archive, delete, share, pin), status marks and unread state they lacked, fold under their chat, and follow it into Pinned.
 - A sidequest on its own screen says where it came from, in the title bar. Nothing did.
-- The summary goes on when the page is closed or loaded again, and the tab picks it up.
+- The summary goes on when the page is closed, loaded again or loses its connection, and the tab picks it up.
+- **Change model…** in the command menu works in a sidequest not started yet.
 - A sidequest is called by your message until it has a title, not "… (handoff 1)".
 - The list and the count under an answer follow archives, restores, renames and moves. A tab once closed opens again from its row. The button works in a chat shown without tabs.
 - Fixed: a handoff cut off after its summary lost your first message when tried again.
-- Fixed: a failed handoff could delete a sidequest someone had already written in, or leave one behind with no record of it.
+- Fixed: a failed or repeated handoff could delete a sidequest someone had already written in or promoted, or leave one behind with no record of it.
 - Fixed: a sidequest could be promoted while it was still being made, and then deleted.
 - Fixed: Promote moved a chat for people who may not move it (Pi Roam asks Share on the chat too).
 - Fixed: deleting a chat failed for good if one of its sidequests had been moved and archived.

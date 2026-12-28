@@ -74,7 +74,7 @@ export const HandoffWorker = handoffChatPlugin.remote("worker", {
 	methods: {
 		readContextUpTo: method(ReadContextInput, ReadContextResult),
 		runHandoff: method(RunHandoffInput, RunHandoffResult),
-		/** How far the main conversation got: `summarized` (the handoff's reset is in), `worked` (a message or an answer is). */
+		/** How far the main conversation got: `summarized` (the handoff's reset is in), `worked` (anything else is: a message, an answer). */
 		progress: method(obj({}), obj({ summarized: bool(), worked: bool() })),
 	},
 });

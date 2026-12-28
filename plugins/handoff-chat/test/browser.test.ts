@@ -140,6 +140,32 @@ test("a sidequest: started where the caret goes with it, on the model picked, a 
 	}
 });
 
+test("a connection that drops while the chat is summed up costs nothing: the tab becomes the sidequest once it is back", async () => {
+	const page = await chatPage();
+	const { opened, server, browser, open } = page;
+	try {
+		await browser.call("Page.addScriptToEvaluateOnNewDocument", {
+			source: `{ const Socket = WebSocket; window.sockets = []; window.WebSocket = class extends Socket { constructor(...a) { super(...a); sockets.push(this); } }; }`,
+		});
+		await open();
+		const chats = (await chatNames(server)).length;
+		await browser.click("[data-handoff-chat]");
+		await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+		await typeHere(opened, "Reply with one word: back. Use no tools.");
+		await browser.enter();
+		await browser.wait(`document.querySelector("[data-sidequest-node]") !== null`);
+		assert.equal(await browser.evaluate(`document.querySelector("[data-sidequest-sent]") !== null`), true, "still summing up");
+		const before = await browser.evaluate<number>("sockets.length");
+		await browser.evaluate("sockets.forEach((socket) => socket.close())");
+		await browser.wait(`sockets.length > ${before}`);
+		await browser.wait(`document.querySelector("[data-sidequest-draft]") === null && ${SHOWN} !== undefined`);
+		assert.match(await answered(server, await session(opened)), /back/i);
+		assert.equal((await chatNames(server)).length, chats + 1);
+	} finally {
+		await opened.close(ctx);
+	}
+});
+
 test("a sidequest goes on when its page doesn't, and its row has all that a chat's has", async () => {
 	const page = await chatPage();
 	const { opened, server, browser, source, elsewhere, open } = page;

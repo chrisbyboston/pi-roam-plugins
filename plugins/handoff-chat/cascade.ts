@@ -14,6 +14,7 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
@@ -22,7 +23,8 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { unpromotedDescendants } from "./lineage.ts";
 import { handoffChatPlugin } from "./plugin.ts";
 import { onSidequestChange, type SidequestRecord, SidequestStore } from "./store.ts";
@@ -94,6 +96,72 @@ export async function probeSessionStateForCaller(
 		// Not archived or not visible to caller.
 	}
 	return { state: "deleted" };
+}
+
+/** A place sessions may be in: Pi (`depth` 0) or a workspace below it that is no session. */
+export type Place = { readonly workspace: WorkspaceId; readonly name: string; readonly kind: string; readonly depth: number };
+
+/** Pi and the live workspaces below it that are no sessions, nearest first. */
+export async function placesOf(server: Ctx<PiRoamPrincipal>): Promise<Place[]> {
+	const pi = await server.get(Workspace, { workspace: PI_WORKSPACE });
+	const { info } = pi;
+	const root = info.value;
+	pi.release();
+	if (!root.present) return [];
+	const places: Place[] = [{ workspace: root.workspace, name: root.name, kind: "pi", depth: 0 }];
+	const known = new Set<WorkspaceId>([root.workspace]);
+	for (const place of places) {
+		const ref = await server.get(Workspace, { workspace: place.workspace });
+		try {
+			if (!ref.info.value.present) continue;
+			const children = await ref.children.watch(server);
+			await children.stop();
+			for (const child of children.value.rows) {
+				if (child.kind === SessionWorkspace.name || known.has(child.workspace)) continue;
+				known.add(child.workspace);
+				places.push({ workspace: child.workspace, name: child.name, kind: child.kind, depth: place.depth + 1 });
+			}
+		} finally {
+			ref.release();
+		}
+	}
+	return places;
+}
+
+/** Removes `session` from `workspace`, the workspace it is in. */
+export async function removeSessionFrom(server: Ctx<PiRoamPrincipal>, workspace: WorkspaceId, session: SessionId): Promise<void> {
+	const parent = await server.get(Workspace, { workspace });
+	try {
+		const move = withTicks(parent, "move");
+		if (move === undefined) throw new Error(`handoff-chat: missing move tick on ${workspace} to delete ${session}`);
+		await move.removeWorkspace({ workspace: session }, server);
+	} finally {
+		parent.release();
+	}
+}
+
+/**
+ * Removes an archived sidequest. Its row says where it was last seen; moved and archived before anyone looked, it is
+ * elsewhere, and nothing tells the server where an archived session is but trying: so every place is.
+ */
+async function removeArchived(server: Ctx<PiRoamPrincipal>, row: SidequestRecord): Promise<void> {
+	const things = await server.get(Things, {});
+	try {
+		const [line] = await things.archivedOf({ workspaces: [row.session] }, server);
+		if (line === undefined) return; // Gone already.
+	} finally {
+		things.release();
+	}
+	let refused: unknown;
+	const others = (await placesOf(server)).map(({ workspace }) => workspace).filter((each) => each !== row.parentWorkspace);
+	for (const workspace of [row.parentWorkspace, ...others]) {
+		try {
+			return await removeSessionFrom(server, workspace, row.session);
+		} catch (error) {
+			refused ??= error;
+		}
+	}
+	throw refused;
 }
 
 export type ArchiveCascadeResult = {
@@ -168,56 +236,22 @@ export async function removeUnpromotedDescendants(
 			const fresh = await store.get({ session: child.session }, server);
 			if (fresh === null || fresh.promoted) continue;
 
-			let removed = false;
 			const live = await probeLiveSession(server, child.session);
-			if (live.live && live.parent !== null) {
-				const parentRef = await server.get(Workspace, { workspace: live.parent });
-				try {
-					const move = withTicks(parentRef, "move");
-					if (move === undefined) {
-						throw new Error(`handoff-chat: missing move tick on ${live.parent} to delete ${child.session}`);
-					}
-					await move.removeWorkspace({ workspace: child.session }, server);
-					removed = true;
-				} catch (error) {
-					errors.push(error);
-					console.error("[handoff-chat] failed to cascade delete live sidequest:", {
-						parentSession,
-						sidequest: child.session,
-						error,
-					});
-				} finally {
-					parentRef.release();
-				}
-			} else {
-				// Not live (may be archived or already deleted): attempt removal from its recorded parentWorkspace.
-				try {
-					const parentRef = await server.get(Workspace, { workspace: child.parentWorkspace });
-					try {
-						const move = withTicks(parentRef, "move");
-						if (move === undefined) {
-							throw new Error(`handoff-chat: missing move tick on ${child.parentWorkspace} to delete ${child.session}`);
-						}
-						await move.removeWorkspace({ workspace: child.session }, server);
-						removed = true;
-					} finally {
-						parentRef.release();
-					}
-				} catch (error) {
-					// Keep the lineage row whenever removal fails so retries retain evidence.
-					errors.push(error);
-					console.error("[handoff-chat] failed to cascade delete archived sidequest:", {
-						parentSession,
-						sidequest: child.session,
-						error,
-					});
-				}
+			try {
+				if (live.live && live.parent !== null) await removeSessionFrom(server, live.parent, child.session);
+				else await removeArchived(server, child);
+			} catch (error) {
+				// Keep the lineage row whenever removal fails so retries retain evidence.
+				errors.push(error);
+				console.error("[handoff-chat] failed to cascade delete sidequest:", {
+					parentSession,
+					sidequest: child.session,
+					error,
+				});
+				continue;
 			}
-
-			if (removed) {
-				await store.recordDeleted({ session: child.session }, server);
-				await store.remove({ session: child.session }, server);
-			}
+			await store.recordDeleted({ session: child.session }, server);
+			await store.remove({ session: child.session }, server);
 		}
 
 		if (errors.length > 0) {

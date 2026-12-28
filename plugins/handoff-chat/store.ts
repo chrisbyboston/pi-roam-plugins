@@ -294,6 +294,8 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 						parentWorkspace,
 						promoted: true,
 						promotedAt,
+						// Its own chat from here on: a retry of a handoff that was cut off finds it, and changes nothing.
+						status: "ready",
 					};
 					tx.put(sidequests, toTableRow(next));
 					await bump(tx);

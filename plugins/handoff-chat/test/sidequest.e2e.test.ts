@@ -16,7 +16,10 @@ import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT,
+	type Ctx,
 	type PersonId,
+	type PiRoamPrincipal,
+	type Reference,
 	type SessionId,
 	sessionOf,
 	type TypedPath,
@@ -27,12 +30,19 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ChatEntry, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { addTo, answered, ownerOf, piOf, plugins, readChat, wordsOf } from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
 import { HandoffService, SidequestView } from "../contract.ts";
-import { archiveUnpromotedDescendants, probeSessionStateForCaller, withLineageLock } from "../cascade.ts";
+import {
+	archiveUnpromotedDescendants,
+	probeSessionStateForCaller,
+	removeUnpromotedDescendants,
+	withLineageLock,
+} from "../cascade.ts";
+import { ForkWorker } from "../../fork-chat/contract.ts";
+import { SidequestStore } from "../store.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const OUTSIDER = "00000000-0000-4000-8000-000000000002" as PersonId;
@@ -374,7 +384,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await store.put(
@@ -435,7 +444,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await store.put(
@@ -481,7 +489,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await store.put(
@@ -545,7 +552,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	);
 	assert.equal(outsiderState.state, "deleted", "ArchivedPlace denies outsider (looks indistinguishable from deleted)");
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await store.put(
@@ -581,7 +587,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		/archived or inaccessible/,
 	);
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			assert.notEqual(await store.get({ session: creatorHiddenId }, root), null, "private archived row retained");
@@ -597,7 +602,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	// SessionRemoved hook can race with inserting the stale row; prove recovery itself clears the row.
 	const alreadyGoneId = "00000000-0000-4000-8000-00000000d31e" as SessionId;
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await store.recordDeleted({ session: alreadyGoneId }, root);
@@ -633,7 +637,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	assert.notEqual(recoveredFromGone.session, alreadyGoneId);
 	assert.equal(recoveredFromGone.sidequest?.status, "ready");
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			assert.equal(await store.get({ session: alreadyGoneId }, root), null, "stale deleted row cleared on retry");
@@ -648,7 +651,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	const [promoteRes] = await Promise.allSettled([
 		ownerClient.root(async (c) => (await c.get(SidequestView, {})).promote({ session: sq.session, name: "Race Winner" }, c), ctx),
 		server.host.root(async (root) => {
-			const { SidequestStore } = await import("../store.ts");
 			const store = await root.get(SidequestStore, {});
 			try {
 				await archiveUnpromotedDescendants(root, store, raceRoot);
@@ -659,7 +661,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	]);
 	const afterRaceState = (await stateOf(sq.session)).state;
 	const afterRacePromoted = await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			return (await store.get({ session: sq.session }, root))?.promoted ?? false;
@@ -682,7 +683,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		ctx,
 	);
 	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await archiveUnpromotedDescendants(root, store, raceRoot);
@@ -692,43 +692,59 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	}, ctx);
 	assert.equal((await stateOf(explicitSq.session)).state, "live");
 
-	// Verify failed delete cascade preserves retry evidence (lineage row is NOT discarded on failure).
+	// A delete that can't be done keeps its row, for the retry: the sidequest was archived with the project it was moved to.
 	const failSq = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "race-sq-3" });
-	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
-		const store = await root.get(SidequestStore, {});
-		try {
-			const { removeUnpromotedDescendants } = await import("../cascade.ts");
-			// Archived, so that `removeUnpromotedDescendants` has only its recorded parentWorkspace to go by.
-			const pRef = await root.get(Workspace, { workspace: projectA });
-			try {
-				await withTicks(pRef, "move")!.archiveWorkspace({ workspace: failSq.session, archived: true }, root);
-			} finally {
-				pRef.release();
-			}
-			// Point it to an invalid workspace ID so deletion fails.
-			const name = failSq.name;
-			await store.syncPlace({ session: failSq.session, parentWorkspace: "00000000-0000-4000-8000-000000000999" as WorkspaceId, name }, root);
-			await assert.rejects(() => removeUnpromotedDescendants(root, store, raceRoot), /deletion\(s\) failed/);
-			assert.notEqual(
-				await store.get({ session: failSq.session }, root),
-				null,
-				"failed deletion must retain lineage row for retry",
-			);
-			// Restore real parentWorkspace and verify retry cleans it up cleanly.
-			await store.syncPlace({ session: failSq.session, parentWorkspace: projectA, name }, root);
-			await removeUnpromotedDescendants(root, store, raceRoot);
-			assert.equal(await store.get({ session: failSq.session }, root), null);
-		} finally {
-			store.release();
-		}
+	const shelf = await server.host.root(async (root) => {
+		const things = await root.get(Things, {});
+		const by = { kind: "person", person: owner } as const;
+		return (await makeWorkspace(things, Project, { workspace: pi, name: "Shelf", input: { folder: tempDir as TypedPath }, by }, root)).workspace;
 	}, ctx);
+	await moveAsOwner(failSq.session as unknown as WorkspaceId, projectA, shelf);
+	await archiveAsOwner(shelf, pi, true);
+	await withStore(async (store, root) => {
+		await assert.rejects(() => removeUnpromotedDescendants(root, store, raceRoot), /deletion\(s\) failed/);
+		assert.notEqual(await store.get({ session: failSq.session }, root), null, "failed deletion must retain lineage row for retry");
+	});
+	await archiveAsOwner(shelf, pi, false);
+	await withStore(async (store, root) => {
+		await removeUnpromotedDescendants(root, store, raceRoot);
+		assert.equal(await store.get({ session: failSq.session }, root), null);
+	});
+	assert.equal((await stateOf(failSq.session)).state, "deleted");
 
 	await withLineageLock(async () => {});
 	assert.deepEqual(server.errors, []);
 });
 
-/** The directory's row and version of `session`, as the owner sees them. */
+/** Runs `fn` on the lineage store, as server code. */
+async function withStore<T>(fn: (store: Reference<typeof SidequestStore>, root: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
+	return server.host.root(async (root) => {
+		const store = await root.get(SidequestStore, {});
+		try {
+			return await fn(store, root);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+}
+
+/** A sidequest of `made`'s parent whose handoff a restart cut off, found again by `request`; with `steps` in its chat. */
+async function cutOff(made: SessionId, request: string, steps: Parameters<typeof addTo>[2] = []): Promise<SessionId> {
+	const by = { kind: "person", person: owner } as const;
+	const input = { shared: true, model, location: null, nameFromFirstMessage: false };
+	const cut = await server.host.root(async (root) => {
+		const things = await root.get(Things, {});
+		return sessionOf((await makeWorkspace(things, SessionWorkspace, { workspace: projectA, name: request, input, by }, root)).workspace);
+	}, ctx);
+	if (steps.length > 0) await addTo(server, cut, steps);
+	await withStore(async (store, root) => {
+		const row = (await store.get({ session: made }, root))!;
+		await store.put({ ...row, session: cut, name: request, status: "summarizing", clientRequestId: request }, root);
+	});
+	return cut;
+}
+
+/** The directory's version and rows, as the owner sees them. */
 async function directory() {
 	return (await viewAs(owner)).root(async (c) => {
 		const view = await c.get(SidequestView, {});
@@ -751,14 +767,7 @@ test("sidequest e2e: a retry after a restart between the summary and the first m
 	const args = { session: source, timestamp: at, clientRequestId: "cut-off", instructions: "Reply with only the harbour code.", start: true };
 	const made = await handOffAs(owner, args);
 	// As the restart leaves it: the summary is in, the row still says summarizing, and nothing was sent.
-	const cut = await makeSession("Cut Off (half)", projectA, true, at + 1, "never answered");
-	await server.host.root(async (root) => {
-		const { SidequestStore } = await import("../store.ts");
-		const store = await root.get(SidequestStore, {});
-		const row = (await store.get({ session: made.session }, root))!;
-		await store.put({ ...row, session: cut, status: "summarizing", clientRequestId: "cut-off-half" }, root);
-	}, ctx);
-	await addTo(server, cut, [{ summary: "## Critical Context\nThe harbour code is quay-7." }]);
+	const cut = await cutOff(made.session, "cut-off-half", [{ summary: "## Critical Context\nThe harbour code is quay-7." }]);
 
 	const shown = (await directory()).rows.find((row) => row.session === cut);
 	assert.equal(shown?.status, "ready", "a handoff nothing runs any more never shows as summarizing");
@@ -769,6 +778,33 @@ test("sidequest e2e: a retry after a restart between the summary and the first m
 	assert.match(await answered(server, cut), /quay-7/);
 	const sent = wordsOf(await readChat(server, cut)).filter((words) => words.includes("Reply with only the harbour code."));
 	assert.equal(sent.length, 1, "sent once, however often it is asked for");
+});
+
+test("sidequest e2e: a retry never deletes what a person made theirs meanwhile: promoted, or written in to the people there", async () => {
+	const at = 1_700_005_020_000;
+	const source = await makeSession("Theirs", projectA, true, at, "The hull is steel.");
+	const made = await handOffAs(owner, { session: source, timestamp: at, clientRequestId: "theirs" });
+	const args = { session: source, timestamp: at, instructions: "Reply with one word: hull.", start: true };
+
+	const promoted = await cutOff(made.session, "theirs-promoted");
+	await (await viewAs(owner)).root(async (c) => (await c.get(SidequestView, {})).promote({ session: promoted }, c), ctx);
+	assert.equal((await handOffAs(owner, { ...args, clientRequestId: "theirs-promoted" })).session, promoted);
+	assert.equal((await stateOf(promoted)).state, "live");
+
+	// A message to the people in the session is no input of the agent's: an entry of a kind of its own.
+	const chatted = await cutOff(made.session, "theirs-chatted");
+	await server.host.root(async (root) => {
+		const data = { text: "Mind the hull", author: { kind: "person", person: owner, name: "Owner" }, mentions: [] };
+		const entry = { oldId: 1, kind: ChatEntry.kind, model: null, data } as never;
+		await (await root.get(ForkWorker, { session: chatted })).seedPage({ entries: [entry], idMap: [] }, root);
+	}, ctx);
+	assert.equal((await handOffAs(owner, { ...args, clientRequestId: "theirs-chatted" })).session, chatted);
+	assert.equal((await stateOf(chatted)).state, "live");
+
+	// Nobody touched this one: it goes, and a whole one takes its place.
+	const empty = await cutOff(made.session, "theirs-empty");
+	assert.notEqual((await handOffAs(owner, { ...args, clientRequestId: "theirs-empty" })).session, empty);
+	assert.equal((await stateOf(empty)).state, "deleted");
 });
 
 test("sidequest e2e: a page that lets go of its call leaves the sidequest going", async () => {
@@ -834,6 +870,8 @@ test("sidequest e2e: archived, renamed and moved in the sidebar, the directory f
 
 	// Archived where it was moved to, it is deleted with the chat it came from.
 	await archiveAsOwner(moved.session as unknown as WorkspaceId, projectB, true);
+	// Also where nobody saw it move before it was archived: its row still names the old place.
+	await withStore((store, root) => store.syncPlace({ session: moved.session, parentWorkspace: projectA, name: moved.name }, root));
 	await removeAsOwner(source as unknown as WorkspaceId, projectA);
 	await waitForState(moved.session, "deleted");
 	await waitForState(kept.session, "deleted");

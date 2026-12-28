@@ -51,9 +51,27 @@ type Handoff = (request: HandoffRequest) => Promise<HandoffResult>;
 
 /** The handoffs this page waits for, by draft. */
 const waiting = new Map<string, Promise<void>>();
+/** The drafts whose last call ended without an answer, to be asked for again: the server may well have gone on. */
+const unanswered = new Set<string>();
+const listeners = new Set<() => void>();
+
+function changed(): void {
+	for (const listener of [...listeners]) listener();
+}
+
+/** Tells `listener` when a wait begins or ends. */
+export function onWaiting(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
 
 /** Whether this page waits for the handoff of draft `id`. */
 export const isWaiting = (id: string): boolean => waiting.has(id);
+
+/** Whether draft `id` was asked for and got no answer. */
+export const isUnanswered = (id: string): boolean => unanswered.has(id);
 
 /** Why `error` came, for the person: the server's errors start with the plugin's name, for its log. */
 export function wordsOf(error: unknown): string {
@@ -61,12 +79,19 @@ export function wordsOf(error: unknown): string {
 	return `${words.charAt(0).toUpperCase()}${words.slice(1)}${/[.!?…]$/.test(words) ? "" : "."}`;
 }
 
-/** The page let go of the call (it went to another chat, its connection dropped): the server goes on without it. */
-const letGo = (error: unknown): boolean => isChordError(error, "released") || isChordError(error, "aborted");
+/**
+ * Whether `error` may be no answer of the server's: the page let go of the call (it went to another chat), or the
+ * connection dropped. That says `unavailable`, as a fault of the server's own does: asked twice, it is one.
+ */
+function noAnswer(error: unknown, id: string): boolean {
+	if (isChordError(error, "released") || isChordError(error, "aborted")) return true;
+	return isChordError(error, "unavailable") && !unanswered.has(id);
+}
 
 /**
  * Starts draft `id`, already marked `sent`, and notes the session it became. Rejects with why the server refused it, the
- * draft then unsent again; ends quietly where the page only let go, the draft staying sent, to be asked for again.
+ * draft then unsent again; ends quietly where no answer came, the draft staying sent, to be asked for again
+ * (`isUnanswered`).
  */
 export function startDraft(slot: SlotHandle<SidequestDraft | null>, id: string, handoff: Handoff): Promise<void> {
 	const known = waiting.get(id);
@@ -84,16 +109,25 @@ export function startDraft(slot: SlotHandle<SidequestDraft | null>, id: string, 
 	})
 		.then(
 			({ session }) => {
+				unanswered.delete(id);
 				slot.set((now) => (now === null ? now : { ...now, session }));
 			},
 			(error: unknown) => {
-				if (letGo(error)) return;
+				if (noAnswer(error, id)) {
+					unanswered.add(id);
+					return;
+				}
+				unanswered.delete(id);
 				slot.set((now) => (now === null ? now : { ...now, sent: null }));
 				throw new Error(wordsOf(error));
 			},
 		)
-		.finally(() => waiting.delete(id));
+		.finally(() => {
+			waiting.delete(id);
+			changed();
+		});
 	waiting.set(id, run);
+	changed();
 	return run;
 }
 

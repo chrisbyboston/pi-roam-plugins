@@ -14,6 +14,7 @@ import {
 	ErrorLine,
 	NotAvailable,
 	OpenInFullIcon,
+	PageConnection,
 	type RouteShape,
 	slotOf,
 	useHeld,
@@ -22,11 +23,12 @@ import {
 	useMessages,
 	useNarrowViewport,
 	usePreHold,
+	useRegistry,
 	useWorkspace,
 	type ViewRoute,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
-import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
+import { ModelCommands, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import {
 	MainConversationOf,
 	type MainConversationTold,
@@ -55,7 +57,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useS
 import { askFocus, useAskedFocus } from "./ask-focus.ts";
 import { HandoffService, MAX_INSTRUCTIONS_LENGTH } from "./contract.ts";
 import { Drafts, type SidequestDraft, SidequestPane } from "./contract.web.ts";
-import { handoffOf, isDraftId, isWaiting, startDraft, wordsOf } from "./drafts.ts";
+import { handoffOf, isDraftId, isUnanswered, isWaiting, onWaiting, startDraft, wordsOf } from "./drafts.ts";
 import { messages } from "./messages.ts";
 import { PromoteButton } from "./promote-popover.tsx";
 import styles from "./sidequest.module.css";
@@ -216,15 +218,22 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 		},
 		[service, hold, slot, id, t],
 	);
-	// Sent before this page was loaded, or before it went elsewhere: asked for again, by the same name. The composer has
-	// no send of its own to put back then, so a refusal's words go back into it here.
+	// Sent, and nobody waits for it: by a page since loaded again or gone elsewhere, or on a connection that dropped.
+	// Asked for again under the same name once connected, after a moment where the last call just failed. The composer
+	// has no send of its own to put back then, so a refusal's words go back into it here.
+	const waits = useSyncExternalStore(onWaiting, () => isWaiting(id));
+	const connection = useRegistry(PageConnection);
+	const connected = connection === undefined || connection === "connected";
 	useEffect(() => {
-		if (service === undefined || sent === null || draft.session !== null || isWaiting(id)) return;
-		startDraft(slot, id, handoffOf(service)).catch((error: unknown) => {
-			setProblem(wordsOf(error));
-			if (sent.text !== "") composer.current?.fill(sent.text);
-		});
-	}, [service, sent, draft.session, slot, id]);
+		if (service === undefined || !connected || waits || sent === null || draft.session !== null) return;
+		const ask = () =>
+			startDraft(slot, id, handoffOf(service)).catch((error: unknown) => {
+				setProblem(wordsOf(error));
+				if (sent.text !== "") composer.current?.fill(sent.text);
+			});
+		const timer = setTimeout(() => void ask(), isUnanswered(id) ? 1_000 : 0);
+		return () => clearTimeout(timer);
+	}, [service, connected, waits, sent, draft.session, slot, id]);
 
 	const send = useCallback(
 		(parts: readonly (string | { readonly label: string })[]) =>
@@ -246,11 +255,10 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 		() => (problem === undefined ? undefined : { text: problem, onClose: () => setProblem(undefined) }),
 		[problem],
 	);
-	const waits = sent !== null;
 	const root = useRef<HTMLDivElement>(null);
-	useAskedFocus(id, root, !waits);
+	useAskedFocus(id, root, sent === null);
 	return (
-		<div className={styles.pane} data-sidequest-draft={id} data-sidequest-sent={waits || undefined} ref={root}>
+		<div className={styles.pane} data-sidequest-draft={id} data-sidequest-sent={sent !== null || undefined} ref={root}>
 			<PaneHead origin={<span className={styles.origin}>{parentName === undefined ? "" : t("from", parentName)}</span>} />
 			<div className={styles.draft}>
 				<TranscriptColumn>
@@ -287,7 +295,7 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 			</div>
 			<TranscriptDock>
 				{/* Kept while it waits, so a refused message comes back into it, and nothing moves when the chat takes over. */}
-				<div className={waits ? styles.waits : undefined} inert={waits}>
+				<div className={sent === null ? undefined : styles.waits} inert={sent !== null}>
 					<Composer
 						draft={`sidequest/${id}`}
 						footer={footer}
@@ -295,7 +303,7 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 						placeholder={t("placeholder")}
 						ref={composer}
 						send={send}
-						slots={NO_SLOTS}
+						slots={WORDS_ONLY}
 						where={where}
 					/>
 				</div>
@@ -304,8 +312,8 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 	);
 }
 
-/** A first message is words alone: files and mentions work once the sidequest is a session. */
-const NO_SLOTS = [] as const;
+/** The composer's buttons (dictation) but no files or mentions: a first message is words alone. */
+const WORDS_ONLY = ["controls"] as const;
 
 /** The model the sidequest runs on: the picked one, else that of the conversation it starts from. */
 function DraftModel({
@@ -324,10 +332,12 @@ function DraftModel({
 	const runsOn = conversation === null ? main : own.kind === "ready" ? (own.held.data.model ?? main) : undefined;
 	const value = model ?? runsOn;
 	if (offered.kind === "unavailable" || offered.kind === "failed") return null;
+	const models = offered.kind === "ready" && value !== undefined ? offered.rows : undefined;
 	return (
 		<div data-handoff-model="">
+			<ModelCommands models={models} onChange={onPick} value={value ?? null} />
 			<ModelPicker
-				models={offered.kind === "ready" && value !== undefined ? offered.rows : undefined}
+				models={models}
 				onChange={onPick}
 				value={value ?? null}
 				variant="ghost"
