@@ -8,7 +8,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, openPage, owner, person } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
@@ -160,19 +159,9 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 	);
 	const { browser, server } = opened;
 
-	async function waitFor(expr: string, label = expr) {
-		for (let i = 0; i < 120; i += 1) {
-			if (await browser.evaluate(`Boolean(${expr})`)) return;
-			await sleep(75);
-		}
-		assert.fail(
-			`timed out waiting for ${label}; body=${(await browser.text("body")).slice(0, 600)} errors=${browser.errors.join(",")}`,
-		);
-	}
-
 	// An element with a URL can still be a broken image. Ask Chromium to decode both avatars, the cover and both photos.
 	async function checkPictures(selector: string) {
-		await waitFor(`document.querySelectorAll('${selector} img[src]').length === 5`, `pictures in ${selector}`);
+		await browser.wait(`document.querySelectorAll('${selector} img[src]').length === 5`);
 		const decoded =
 			await browser.evaluate(`Promise.all([...document.querySelectorAll('${selector} img')].map(async img => {
 			img.loading = 'eager';
@@ -198,8 +187,8 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		);
 
 		await opened.open(home);
-		await waitFor(`document.querySelector('${otherTile}')?.textContent.includes('Learn')`, "Learn tile");
-		await waitFor(`document.querySelector('${tile}')`, "Bookmarks tile alongside Coding and Learn");
+		await browser.wait(`document.querySelector('${otherTile}')?.textContent.includes('Learn')`);
+		await browser.wait(`document.querySelector('${tile}')`);
 		assert.deepEqual(
 			await browser.evaluate(
 				`Array.from(document.querySelector('[data-app-tile="coding"]').parentElement.children, el => el.textContent)`,
@@ -208,7 +197,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		);
 		assert.equal(x.asked.length, 0, "Home does not ask X for bookmarks");
 		await browser.click(tile);
-		await waitFor(`document.querySelector('[data-bookmarks-connect="needsApp"]')`, "needsApp connect screen");
+		await browser.wait(`document.querySelector('[data-bookmarks-connect="needsApp"]')`);
 
 		// Callback URL is displayed and matches Pi's OAuth callback route.
 		const callbackShown = await browser.evaluate(`document.querySelector('code')?.textContent ?? ''`);
@@ -218,7 +207,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		await browser.type('[data-bookmarks-field="clientId"]', CLIENT.clientId);
 		await browser.type('[data-bookmarks-field="secret"]', CLIENT.secret);
 		await browser.click("[data-bookmarks-save-app]");
-		await waitFor(`document.querySelector('[data-bookmarks-sign-in]')`, "Sign in button after saving app");
+		await browser.wait(`document.querySelector('[data-bookmarks-sign-in]')`);
 
 		// Intercept window.open so the headless test can capture the authorize URL and complete the redirect via fetch.
 		await browser.evaluate(`(() => {
@@ -230,16 +219,13 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			});
 		})()`);
 		await browser.click("[data-bookmarks-sign-in]");
-		await waitFor(
-			`window.__openedSignInUrl && window.__openedSignInUrl.includes('/i/oauth2/authorize')`,
-			"OAuth authorize URL",
-		);
+		await browser.wait(`window.__openedSignInUrl && window.__openedSignInUrl.includes('/i/oauth2/authorize')`);
 		const authUrl = String(await browser.evaluate(`window.__openedSignInUrl`));
 		const callbackRes = await fetch(authUrl);
 		assert.equal(callbackRes.status, 200);
 
 		// Feed loads automatically with both bookmarks, photo, quote, and hydrated article.
-		await waitFor(`document.querySelectorAll('[data-bookmark]').length === 2`, "2 bookmarks in feed");
+		await browser.wait(`document.querySelectorAll('[data-bookmark]').length === 2`);
 		await checkPictures('[data-bookmark="500"]');
 		assert.ok(x.media.includes("/media/cover.png?name=medium"));
 		assert.ok(x.media.includes("/media/img500.png?name=medium"));
@@ -254,7 +240,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		})()`),
 			401,
 		);
-		await waitFor(`document.querySelector('[data-bookmark="498"] video[src][poster]')`, "video and poster");
+		await browser.wait(`document.querySelector('[data-bookmark="498"] video[src][poster]')`);
 		assert.deepEqual(
 			await browser.evaluate(`(async () => {
 			const video = document.querySelector('[data-bookmark="498"] video');
@@ -277,28 +263,25 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 
 		// Returning to Home restores one launcher. Opening it again shows the cached feed.
 		await browser.click('[data-bookmarks-feed] button[aria-label="Home"]');
-		await waitFor(`document.querySelectorAll('${tile}').length === 1`, "one Bookmarks tile after returning Home");
+		await browser.wait(`document.querySelectorAll('${tile}').length === 1`);
 		assert.equal(x.asked.filter((req) => req.includes("/bookmarks")).length, readsAfterSignIn);
 		await browser.click(tile);
-		await waitFor(`document.querySelectorAll('[data-bookmark]').length === 2`, "bookmarks after reopening from Home");
+		await browser.wait(`document.querySelectorAll('[data-bookmark]').length === 2`);
 
 		// Open post 500 in right pane; mention chip is inserted automatically.
 		await browser.click('[data-bookmark="500"] > a');
-		await waitFor(
+		await browser.wait(
 			`document.querySelector('[data-bookmarks-new-chat="500"] [data-message]')?.textContent.includes('Ada Quill')`,
-			"pre-populated post mention chip",
 		);
 		await checkPictures('[data-whole-post="500"]');
-		await waitFor(
+		await browser.wait(
 			`document.querySelector('[data-providers-model-trigger]')?.textContent.includes('mock-bookmarks')`,
-			"model selected",
 		);
 
 		await browser.type("[data-message]", "Please check this claim.");
 		await browser.enter();
 
-		for (let i = 0; i < 120 && requests.length === 0; i += 1) await sleep(75);
-		assert.ok(requests.length > 0, `expected model request; body=${(await browser.text("body")).slice(0, 600)}`);
+		await browser.wait(`document.body.textContent.includes("Verified response")`);
 		const payload = requests.find(
 			(r) => r.includes("Please check this claim.") && r.includes("https://x.com/adaquill/status/500"),
 		);
@@ -310,7 +293,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		assert.ok(payload.includes("data:image/png;base64,"), "includes fetched photo bytes");
 
 		// Chat badge updates on the feed item, and no second bookmarks API call was made.
-		await waitFor(`document.querySelector('[data-bookmark="500"] [data-chats="1"]')`, "chat count badge on feed");
+		await browser.wait(`document.querySelector('[data-bookmark="500"] [data-chats="1"]')`);
 		assert.equal(
 			x.asked.filter((req) => req.includes("/bookmarks")).length,
 			readsAfterSignIn,

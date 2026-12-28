@@ -12,5 +12,6 @@ PATH="$REPO_ROOT/node_modules/.bin:$PATH"
 
 exec_with_pi_roam() {
 	node --disable-warning=ExperimentalWarning \
-		--import "$REPO_ROOT/node_modules/@earendil-works/pi-roam/dist/src/api/v1/testing-register.js" "$@"
+		--import "$REPO_ROOT/node_modules/@earendil-works/pi-roam/dist/src/api/v1/testing-register.js" \
+		--import "$REPO_ROOT/test-support/end-stuck-run.ts" "$@"
 }
