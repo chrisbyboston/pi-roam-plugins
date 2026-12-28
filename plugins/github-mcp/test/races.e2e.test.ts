@@ -115,8 +115,20 @@ const agreedSoon = async (account: AccountId) => {
 	}
 };
 
+/** Waits until a second request is queued on `lockName`, failing immediately if it settled without queueing. */
+async function waitPendingLock(lockName: string, isSettled: () => boolean, label: string) {
+	for (const end = Date.now() + 5_000; Date.now() < end; ) {
+		assert.equal(isSettled(), false, label);
+		const { pending } = await navigator.locks.query();
+		if (pending?.some((req) => req.name === lockName)) return;
+		await sleep(5);
+	}
+	assert.fail(`timed out waiting for ${lockName} to queue (${label})`);
+}
+
 test("e2e: a sign-in, or a sign-out, while the vault still answers another sign-in waits its turn and leaves the vault consistent", async (t) => {
 	const account = await freshAccount(t);
+	const lockName = `${githubPlugin.id("account")}/${account}`;
 	for (const [expected, other] of [
 		["ada", () => signIn(account, "ada")],
 		[undefined, () => signOut(account)],
@@ -126,24 +138,14 @@ test("e2e: a sign-in, or a sign-out, while the vault still answers another sign-
 		try {
 			const slow = signIn(account, "bob");
 			await vault.stored;
-			github.asked.length = 0;
 			const quick = other().finally(() => {
 				quickSettled = true;
 			});
-			if (expected === "ada") {
-				// Observe ada finish /user so it is queued at `inTurn`, behind bob's held vault write.
-				for (
-					let tries = 0;
-					!github.asked.some((r) => r.path === "/user" && r.token === tokenOf("ada"));
-					tries += 1
-				) {
-					assert.ok(tries < 200, "expected ada's /user check to arrive");
-					await sleep(5);
-				}
-			}
-			// Give the event loop a turn to prove `quick` cannot bypass `inTurn` while `bob` holds it.
-			await sleep(25);
-			assert.equal(quickSettled, false, `${expected ?? "signOut"} must wait for bob's inTurn lock`);
+			await waitPendingLock(
+				lockName,
+				() => quickSettled,
+				`${expected ?? "signOut"} must wait for bob's inTurn lock`,
+			);
 			vault.answer();
 			await Promise.all([slow, quick]);
 		} finally {
@@ -259,8 +261,11 @@ test("e2e: an account deleted while its first sign-in is held at GitHub or at th
 		const deleting = deleteAccount(atVault).finally(() => {
 			deleteSettled = true;
 		});
-		await sleep(25);
-		assert.equal(deleteSettled, false, "account removal must wait for in-flight signIn turn");
+		await waitPendingLock(
+			`${githubPlugin.id("account")}/${atVault}`,
+			() => deleteSettled,
+			"account removal must wait for in-flight signIn turn",
+		);
 		vault.answer();
 		await Promise.all([signingIn, deleting]);
 	} finally {
