@@ -18,9 +18,15 @@ export type CapturedRequest = {
 	readonly raw: string;
 };
 
+export type StandInToolCall = {
+	readonly id?: string;
+	readonly name: string;
+	readonly arguments: Record<string, unknown>;
+};
+
 export type StandInReply =
 	| string
-	| { readonly text: string; readonly thinking?: string }
+	| { readonly text?: string; readonly thinking?: string; readonly toolCalls?: readonly StandInToolCall[] }
 	| { readonly status: number; readonly body?: string };
 
 export type StandInModelSpec = {
@@ -75,9 +81,12 @@ export async function standInProvider(answerOrOptions: string | StandInOptions) 
 		}
 		const text = typeof reply === "string" ? reply : reply.text;
 		const thinking = typeof reply === "string" ? undefined : reply.thinking;
+		const toolCalls = typeof reply === "string" ? undefined : reply.toolCalls;
 		response.writeHead(200, { "content-type": "text/event-stream" });
 		const chunks: string[] = [];
+		let roleSent = false;
 		if (thinking !== undefined) {
+			roleSent = true;
 			chunks.push(
 				`data: ${JSON.stringify({
 					id: "1",
@@ -86,19 +95,43 @@ export async function standInProvider(answerOrOptions: string | StandInOptions) 
 				})}\n\n`,
 			);
 		}
-		chunks.push(
-			`data: ${JSON.stringify({
-				id: "1",
-				object: "chat.completion.chunk",
-				choices: [
-					{
-						index: 0,
-						delta: thinking === undefined ? { role: "assistant", content: text } : { content: text },
-						finish_reason: "stop",
-					},
-				],
-			})}\n\n`,
-		);
+		if (toolCalls !== undefined && toolCalls.length > 0) {
+			chunks.push(
+				`data: ${JSON.stringify({
+					id: "1",
+					object: "chat.completion.chunk",
+					choices: [
+						{
+							index: 0,
+							delta: {
+								...(roleSent ? {} : { role: "assistant" }),
+								tool_calls: toolCalls.map((call, index) => ({
+									index,
+									id: call.id ?? `call_${index + 1}`,
+									type: "function",
+									function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+								})),
+							},
+							finish_reason: "tool_calls",
+						},
+					],
+				})}\n\n`,
+			);
+		} else {
+			chunks.push(
+				`data: ${JSON.stringify({
+					id: "1",
+					object: "chat.completion.chunk",
+					choices: [
+						{
+							index: 0,
+							delta: { ...(roleSent ? {} : { role: "assistant" }), content: text ?? "" },
+							finish_reason: "stop",
+						},
+					],
+				})}\n\n`,
+			);
+		}
 		chunks.push("data: [DONE]\n\n");
 		response.end(chunks.join(""));
 	});

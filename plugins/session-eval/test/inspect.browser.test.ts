@@ -1,14 +1,31 @@
+// Headless Chromium with a stand-in provider: Session Inspector pane on desktop and phone opens beside the source
+// session, runs on the picked model, executes real `inspect_session` calls against the source, resumes after reload,
+// sends follow-ups through Pi's composer, links to the trace pane, and leaves the source untouched.
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx, type SessionId } from "@earendil-works/pi-roam/v1";
 import { openPage } from "@earendil-works/pi-roam/v1/testing";
 import { answered, chatNames, makeChat, ownerOf, piOf, plugins, readChat } from "../../../test-support/chats.ts";
-import { MODEL, realModels } from "../../../test-support/real-models.ts";
-
-const OTHER_MODEL = process.env.PLUGINS_SUBAGENT_MODEL?.replace(/:.*/, "") ?? "anthropic/claude-haiku-4-5";
+import { standInProvider } from "../../../test-support/stand-in-provider.ts";
 
 for (const phone of [false, true])
 	test(`Inspector pane, ${phone ? "phone" : "desktop"}: opens beside original, asks, resumes and links to trace`, async () => {
+		const provider = await standInProvider({
+			models: [
+				{ id: "mock-inspector", reasoning: true, thinking: "low" },
+				{ id: "mock-original", reasoning: true, thinking: "low" },
+			],
+			answer: (req) => {
+				const last = req.messages.at(-1);
+				if (last?.role === "tool") {
+					const text = typeof last.content === "string" ? last.content : JSON.stringify(last.content);
+					return text.includes("strawberry-935") ? "strawberry-935" : "missing-marker";
+				}
+				if (req.raw.includes("tangerine")) return "TANGERINE";
+				return { toolCalls: [{ name: "inspect_session", arguments: { view: "trace", limit: 20 } }] };
+			},
+		});
 		const opened = await openPage(
 			{
 				plugins: plugins("answer-actions", "fork-chat", "session-eval"),
@@ -18,11 +35,8 @@ for (const phone of [false, true])
 			ctx,
 		);
 		const { server, browser } = opened;
-		const shot = async (name: string) => {
-			if (process.env.SHOT) await browser.screenshot(`${process.env.SHOT}-${phone ? "phone" : "wide"}-${name}.png`);
-		};
 		try {
-			const [model, original] = await realModels(server, [MODEL, OTHER_MODEL], ctx);
+			const [model, original] = await provider.addTo(server);
 			const source = await makeChat(server, "Check the import", original!, [
 				{ user: "Run the import." },
 				{ tool: "bash", args: { command: "import" }, result: "Missing order identifier: strawberry-935" },
@@ -44,7 +58,6 @@ for (const phone of [false, true])
 			await waitFor(option);
 			await browser.click(option);
 			await browser.wait(`document.querySelector("[data-providers-models]") === null`);
-			await shot("start");
 			assert.deepEqual(await chatNames(server), ["Check the import"]);
 			await browser.type(
 				"[data-inspect-question]",
@@ -58,10 +71,12 @@ for (const phone of [false, true])
 			);
 			assert.notEqual(inspector, source);
 			assert.match(await answered(server, inspector), /strawberry-935/);
+			assert.ok(provider.requests.length >= 2, "inspector called inspect_session and got real trace back");
+			assert.equal(provider.requests[0]!.model, model!.model, "initial request went to picked model");
+			assert.match(provider.requests[1]!.raw, /strawberry-935/, "real inspect_session trace reached the model");
 			const reply = (await readChat(server, inspector)).find((e) => e.kind === "pi.assistant")!;
 			assert.equal((reply.model as { model: string }[])[0]!.model, model!.model, "ran on the picked model");
 			await browser.wait(`document.querySelector('[data-inspector-chat]').innerText.includes('strawberry-935')`);
-			await shot("reply");
 			assert.equal(await browser.evaluate(`location.pathname.includes('${source}')`), true);
 
 			await browser.reload();
@@ -75,6 +90,7 @@ for (const phone of [false, true])
 				);
 				await browser.click("[data-inspector-chat] [data-composer-send]");
 				await browser.wait(`document.querySelector('[data-inspector-chat]').innerText.includes('TANGERINE')`);
+				assert.equal(provider.requests.at(-1)!.model, model!.model);
 			}
 			await browser.click("[data-inspect-trace]");
 
@@ -83,11 +99,8 @@ for (const phone of [false, true])
 			assert.deepEqual(await chatNames(server), ["Check the import", "Inspect: Check the import"]);
 			assert.deepEqual(server.pageErrors, []);
 			assert.deepEqual(server.errors, []);
-		} catch (error) {
-			console.log(await browser.evaluate(`document.body.innerText.slice(-1300)`), server.pageErrors, server.errors);
-			await shot("failed");
-			throw error;
 		} finally {
 			await opened.close(ctx);
+			provider.close();
 		}
 	});

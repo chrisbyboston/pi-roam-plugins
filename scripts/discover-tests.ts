@@ -23,16 +23,6 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/**
- * Temporary classification for live-model files that cannot yet be edited or renamed because another active worktree
- * (`session-inspector`) holds uncommitted work in `plugins/session-eval/`. Remove each entry once that file can be
- * renamed to `*.eval.test.ts` (or covered deterministically).
- */
-const FROZEN_EVAL_FILES = new Set([
-	"plugins/session-eval/test/inspect.e2e.test.ts",
-	"plugins/session-eval/test/inspect.browser.test.ts",
-]);
-
 const RESERVED_LAYER_NAMES = new Set([
 	"property.test.ts",
 	"e2e.test.ts",
@@ -98,7 +88,6 @@ function classify(relPath: string): { readonly layer: Layer } | { readonly error
 	if (parts.length !== 4 || parts[0] !== "plugins" || parts[2] !== "test") {
 		return { error: `${relPath}: test files must live directly in plugins/<plugin>/test/` };
 	}
-	if (FROZEN_EVAL_FILES.has(relPath)) return { layer: "eval" };
 	const fileName = parts[3]!;
 	const matches: Layer[] = [];
 	for (const { layer, pattern } of LAYER_RULES) {
@@ -174,12 +163,6 @@ function discoverTla(files: readonly string[], filterFolders: readonly string[])
 function discoverAll(tlaFilterFolders: readonly string[] = []) {
 	const errors: string[] = [];
 	const byLayer = Object.fromEntries(ALL_LAYERS.map((layer) => [layer, [] as string[]])) as Record<Layer, string[]>;
-
-	for (const frozen of FROZEN_EVAL_FILES) {
-		if (!existsSync(join(REPO_ROOT, frozen))) {
-			errors.push(`FROZEN_EVAL_FILES entry no longer exists (remove it): ${frozen}`);
-		}
-	}
 
 	const files = repoFiles();
 	const evalRuns = files.filter((rel) => /^plugins\/[^/]+\/evals\/run\.ts$/.test(rel));
