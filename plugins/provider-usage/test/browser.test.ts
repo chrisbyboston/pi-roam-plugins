@@ -22,7 +22,7 @@ import { CredentialSignIn, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { builtInKindOf, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { openPage, type TestServer } from "@earendil-works/pi-roam/v1/testing";
+import { openPage, type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -49,7 +49,7 @@ async function addApiKeyProvider(
 					a !== null &&
 					a.attempt === attempt &&
 					(a.status === "done" || (a.status === "working" && a.prompt !== null)),
-				asOwner,
+				within(`${providerType} credential sign-in prompt`, asOwner),
 			);
 			assert.ok(asked !== undefined && asked !== null);
 			if (asked.status === "working" && asked.prompt !== null) {
@@ -58,7 +58,7 @@ async function addApiKeyProvider(
 			const finished = await until(
 				signIn.attempt,
 				(a) => a !== null && a.attempt === attempt && a.status !== "working",
-				asOwner,
+				within(`${providerType} credential sign-in completion`, asOwner),
 			);
 			assert.equal(finished?.status, "done");
 			const ws = await asOwner.get(Workspace, { workspace: pi });
@@ -209,7 +209,7 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 		const workspace = await piOf(server);
 		const { chat, other, gemini } = await server.host.root(async (root) => {
 			const offered = await root.get(SessionModels, { workspace, agents: "new" });
-			await until(offered.complete, (complete) => complete, root);
+			await until(offered.complete, (complete) => complete, within("session model catalog to load", root));
 			const rows = await withTicks(offered, "worker")!.list({}, root);
 			const initial = rows.find((row) => row.provider === router)!;
 			const google = rows.find((row) => row.provider === provider)!;

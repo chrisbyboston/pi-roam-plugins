@@ -131,14 +131,20 @@ export async function readChat(server: TestServer, session: SessionId, conversat
 }
 
 /** The newest answer in `session`, once it has one and works on nothing. */
-export async function answered(server: TestServer, session: SessionId): Promise<string> {
+export async function answered(server: TestServer, session: SessionId, timeoutMs = ANSWER_MS): Promise<string> {
 	return server.host.root(async (root) => {
 		const control = await root.get(SessionControl, { session });
-		for (const end = Date.now() + ANSWER_MS; Date.now() < end; await sleep(200)) {
+		let lastState = "unknown";
+		let lastAnswers = 0;
+		for (const end = Date.now() + timeoutMs; Date.now() < end; await sleep(200)) {
 			const { state, answers } = await control.answer({ entries: 20 }, root);
+			lastState = state;
+			lastAnswers = answers.length;
 			if (state === "idle" && answers.length > 0) return answers.at(-1)!.text;
 		}
-		throw new Error("the chat gave no answer");
+		throw new Error(
+			`timed out after ${timeoutMs}ms waiting for an answer in session ${session} (last state=${lastState}, answers=${lastAnswers})`,
+		);
 	}, ctx);
 }
 
