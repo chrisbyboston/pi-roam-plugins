@@ -72,7 +72,6 @@ import {
 	InboxDoc,
 	SubmissionSettled,
 	section,
-	type TaskId,
 	type ToolExecutionApi,
 	type ToolExecutionResult,
 	type ToolPark,
@@ -725,7 +724,8 @@ export default defineFacet((host) => {
 		let docWatch: Awaited<ReturnType<OpenHarness["durable"]["watchDoc"]>>;
 		let watchedHarness: OpenHarness | undefined;
 		const docListeners = new Set<() => void>();
-		const followedTasks = new Set<TaskId>();
+		/** Stops keeping the runs of the harness under watch alive. */
+		let detachRuns: (() => void) | undefined;
 
 		const publishRuns = (): void => {
 			broadcastRuns(buildRunViews(lastDocState, sessionSettings.value, pauseRequests));
@@ -827,27 +827,6 @@ export default defineFacet((host) => {
 			}
 		};
 
-		/**
-		 * Gives a run a new task when its task ends before the run is over: an abort of the conversation that started it can
-		 * reach the task too, and nothing else would drive the run again.
-		 */
-		const followTasks = (open: OpenHarness, state: Readonly<WorkflowDocState>): void => {
-			for (const { taskId, run, released } of Object.values(state.runs)) {
-				if (followedTasks.has(taskId) || (over(run) && released?.done === true)) continue;
-				followedTasks.add(taskId);
-				open.durable.waitForTask(taskId, BACKGROUND_CONTEXT).then(
-					() => {
-						if (watchedHarness !== open || open.closing) return;
-						bundle.recover(open.durable, BACKGROUND_CONTEXT).catch((error: unknown) => {
-							if (!open.closing) reportError("workflows: recover a run", error, BACKGROUND_CONTEXT);
-						});
-					},
-					// The harness closed first: the next one recovers its runs as it opens.
-					() => {},
-				);
-			}
-		};
-
 		const detachDocWatch = (): void => {
 			const current = docWatch;
 			docWatch = undefined;
@@ -857,7 +836,8 @@ export default defineFacet((host) => {
 			asked.clear();
 			questions.clear();
 			pauseRequests.clear();
-			followedTasks.clear();
+			detachRuns?.();
+			detachRuns = undefined;
 		};
 
 		const attachDocWatch = (open: OpenHarness | undefined): void => {
@@ -869,12 +849,12 @@ export default defineFacet((host) => {
 				return;
 			}
 			watchedHarness = open;
-			// Recover any runs whose task Pi Durable ended while unfinished, once per harness open, then materialize
-			// the session workflow document (so `watchDoc` always attaches even before the first run starts).
+			// Keep this harness's runs alive while it is open, then materialize the session workflow document (so `watchDoc` always attaches even before the first run starts).
 			void (async () => {
 				try {
-					await bundle.recover(open.durable, BACKGROUND_CONTEXT);
-					if (watchedHarness !== open || open.closing) return;
+					const detach = await bundle.attach(open.durable, BACKGROUND_CONTEXT);
+					if (watchedHarness !== open || open.closing) return detach();
+					detachRuns = detach;
 					await open.durable.commit(async (tx) => {
 						await tx.doc(bundle.doc);
 					}, BACKGROUND_CONTEXT);
@@ -891,7 +871,6 @@ export default defineFacet((host) => {
 					docWatch = obs;
 					lastDocState = obs.value;
 					syncPauses(open, obs.value);
-					followTasks(open, obs.value);
 					publishRuns();
 					obs.start(async (call) => {
 						if (watchedHarness !== open || open.closing) return;
@@ -899,7 +878,6 @@ export default defineFacet((host) => {
 							lastDocState = call.value;
 							for (const look of [...docListeners]) look();
 							syncPauses(open, call.value);
-							followTasks(open, call.value);
 							publishRuns();
 						}
 					});
@@ -909,13 +887,14 @@ export default defineFacet((host) => {
 			})();
 		};
 
-		/** `runId` as saved, once it is over and its cleanup has ended, or failed: that is tried again until it works. */
+		/** `runId` as saved, once it is over and its cleanup has ended or failed, or once nothing drives it any more. */
 		const settledRun = async (runId: string, ctx: Context) => {
 			const settled = Promise.withResolvers<SavedRun>();
 			const look = () => {
 				const saved = lastDocState?.runs[runId];
-				if (saved === undefined || !over(saved.run)) return;
-				if (saved.released?.done === true || saved.released?.lastError !== undefined) settled.resolve(saved);
+				const { released, lastError } = saved ?? {};
+				if (saved === undefined || (!over(saved.run) && lastError === undefined)) return;
+				if (released?.done === true || (released?.lastError ?? lastError) !== undefined) settled.resolve(saved);
 			};
 			docListeners.add(look);
 			look();
@@ -930,7 +909,8 @@ export default defineFacet((host) => {
 		stopRun = async (runId, callKey, ctx, commit) => {
 			const queued = await commit((tx) => bundle.stop(tx, { runId, callKey }));
 			if (queued === undefined) return { known: false, stopped: false, message: `Unknown run: ${runId}` };
-			const { run, released } = await settledRun(runId, ctx);
+			const { run, released, lastError } = await settledRun(runId, ctx);
+			if (!over(run)) return { known: true, stopped: false, message: `Run ${runId} has not stopped. ${lastError}` };
 			if (released?.done !== true)
 				return {
 					known: true,

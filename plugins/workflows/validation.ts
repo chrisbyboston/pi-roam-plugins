@@ -296,7 +296,7 @@ function buildOneRunView(
 		reviews,
 		paused,
 		cleaned: saved.released?.done === true,
-		// A cleanup that fails is tried again until it works, so people must see what it waits for.
+		// A cleanup that fails is tried again for a while, so people must see what it waits for.
 		releaseReport:
 			saved.released?.report ??
 			(saved.released?.lastError === undefined ? null : `Waiting: ${saved.released.lastError}`),
