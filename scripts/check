@@ -29,12 +29,13 @@ discover_nonempty() {
 
 run_layer() {
 	local label="$1" layer="$2" timeout_ms="$3"
+	shift 3
 	local raw
 	raw="$(discover_nonempty "$layer")"
 	local files=()
 	mapfile -t files <<<"$raw"
 	echo "==> Running $label (${#files[@]} files, timeout ${timeout_ms}ms)"
-	exec_with_pi_roam --test --test-timeout="$timeout_ms" "${files[@]}"
+	exec_with_pi_roam --test --test-timeout="$timeout_ms" "$@" "${files[@]}"
 }
 
 py_raw="$(discover_nonempty python)"
@@ -51,4 +52,4 @@ echo "==> Model-checking discovered TLA+ specs and mutants"
 "$REPO_ROOT/scripts/check-tla"
 
 run_layer "server E2E tests" server 45000
-run_layer "Chromium browser tests" browser 60000
+run_layer "Chromium browser tests" browser 60000 --test-concurrency=9
