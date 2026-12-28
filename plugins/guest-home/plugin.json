@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.guest-home",
+	"version": "0.2.0",
+	"title": "Guest Home",
+	"description": "Opens Coding at what is shared with a guest in place of a Home listing apps they can't use. Home stays as it is for everyone with a role in Global.",
+	"requires": ["pi.coding", "pi.home", "pi.sessions"]
+}

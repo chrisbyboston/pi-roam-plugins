@@ -32,6 +32,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useSta
 import { LearnApp } from "./contract.ts";
 import styles from "./learn-rail.module.css";
 import { messages } from "./messages.ts";
+import { useOpenStart } from "./own-place.ts";
 import { lessonRow, useLessonModel } from "./rail-model.ts";
 
 const INFO = ["info"] as const;
@@ -53,7 +54,8 @@ export function useRailCollapsed() {
 export const DRAWER = "lessons";
 
 type RailProps = {
-	readonly pi: WorkspaceId | undefined;
+	/** The place the library is in. */
+	readonly parent: WorkspaceId | undefined;
 	readonly library: WorkspaceId | undefined;
 	/** The present lessons, newest first; `undefined` until read. */
 	readonly lessons: readonly ChildRow[] | undefined;
@@ -70,6 +72,7 @@ export function LearnSidebar({
 	...props
 }: RailProps & { readonly collapsed: boolean; readonly setCollapsed: (collapsed: boolean) => void }) {
 	const { t } = useMessages(messages);
+	const openStart = useOpenStart();
 	const toggle = (
 		<RailIcon label={t(collapsed ? "expandRail" : "collapseRail")} side={collapsed ? "inline-end" : "top"}>
 			{(label) => (
@@ -106,7 +109,7 @@ export function LearnSidebar({
 				</Sidebar.Content>
 			</div>
 			<Sidebar.Footer>
-				<RailFoot collapsed={collapsed} pi={props.pi}>
+				<RailFoot collapsed={collapsed} parent={props.parent}>
 					{toggle}
 				</RailFoot>
 			</Sidebar.Footer>
@@ -138,7 +141,7 @@ export function LearnDrawer({ within, ...props }: RailProps & { readonly within:
 						<div className={styles.drawerScroll}>
 							<LearnRail {...props} />
 						</div>
-						<RailFoot collapsed={false} pi={props.pi} />
+						<RailFoot collapsed={false} parent={props.parent} />
 					</Drawer.Popup>
 				</Drawer.Viewport>
 			</Drawer.Portal>
@@ -146,12 +149,9 @@ export function LearnDrawer({ within, ...props }: RailProps & { readonly within:
 	);
 }
 
-function openStart(): void {
-	navigate(homePath([], LearnApp));
-}
-
 /** What the sidebar and the drawer list. */
-function LearnRail({ pi, library, lessons, shown, error, sheet }: RailProps) {
+function LearnRail({ parent, library, lessons, shown, error, sheet }: RailProps) {
+	const openStart = useOpenStart();
 	const { t } = useMessages(messages);
 	return (
 		<nav aria-label={t("chats")} className={styles.rail} data-learn-rail="">
@@ -165,19 +165,19 @@ function LearnRail({ pi, library, lessons, shown, error, sheet }: RailProps) {
 			</div>
 			<ErrorLine text={error} />
 			{library === undefined || lessons === undefined ? null : (
-				<Lessons library={library} lessons={lessons} pi={pi} sheet={sheet} shown={shown} />
+				<Lessons library={library} lessons={lessons} parent={parent} sheet={sheet} shown={shown} />
 			)}
 		</nav>
 	);
 }
 
 function Lessons({
-	pi,
+	parent,
 	library,
 	lessons,
 	shown,
 	sheet,
-}: Pick<RailProps, "pi" | "shown" | "sheet"> & {
+}: Pick<RailProps, "parent" | "shown" | "sheet"> & {
 	readonly library: WorkspaceId;
 	readonly lessons: readonly ChildRow[];
 }) {
@@ -195,9 +195,9 @@ function Lessons({
 	);
 	const model = useLessonModel(library, shown, links, leave);
 	const rows = useMemo(() => {
-		const path = pi === undefined ? [library] : [pi, library];
+		const path = parent === undefined ? [library] : [parent, library];
 		return lessons.map((lesson) => lessonRow(lesson, path));
-	}, [pi, library, lessons]);
+	}, [parent, library, lessons]);
 	return (
 		<div>
 			{rows.length === 0 ? <p className={styles.note}>{t("noChatsYet")}</p> : null}
@@ -307,13 +307,13 @@ function ArchivedLesson({ row, library }: { readonly row: ArchivedRow; readonly 
 	);
 }
 
-/** Home and `children` (Collapse) at the start, Pi's Settings at the end; a column of icons while collapsed. */
+/** Home and `children` (Collapse) at the start, its place's Settings at the end; a column of icons while collapsed. */
 function RailFoot({
-	pi,
+	parent,
 	collapsed,
 	children,
 }: {
-	readonly pi: WorkspaceId | undefined;
+	readonly parent: WorkspaceId | undefined;
 	readonly collapsed: boolean;
 	readonly children?: ReactNode;
 }) {
@@ -324,12 +324,12 @@ function RailFoot({
 		<div className={styles.foot} data-collapsed={collapsed ? "" : undefined}>
 			<IconAction icon={<HomeIcon />} label={t("backHome")} onClick={() => navigate(homePath([]))} side={side} />
 			{children}
-			{pi === undefined ? null : (
+			{parent === undefined ? null : (
 				<span className={styles.footEnd}>
 					<IconAction
 						icon={<SettingsIcon />}
 						label={t("settings")}
-						onClick={() => links.open({ kind: "workspace", workspace: pi }, { kind: "settings" })}
+						onClick={() => links.open({ kind: "workspace", workspace: parent }, { kind: "settings" })}
 						side={side}
 					/>
 				</span>

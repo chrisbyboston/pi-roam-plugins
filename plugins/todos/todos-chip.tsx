@@ -19,7 +19,7 @@ function Chip() {
 	const { t } = useMessages(messages);
 	const todos = useTodos();
 	if (todos.kind !== "ready" || todos.todos === undefined) return null;
-	const mayAdd = todos.place === undefined ? todos.piMake : todos.place.can.make;
+	const mayAdd = todos.place === undefined ? todos.parentMake : todos.place.can.make;
 	if (mayAdd === undefined) return null;
 	const count = todos.todos.length;
 	const unread = todos.todos.some((todo) => todo.status === "unread");

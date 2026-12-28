@@ -33,8 +33,8 @@ export function TodoBox({
 	readonly onAdded?: () => void;
 }) {
 	const { t } = useMessages(messages);
-	const { place, piMake } = todos;
-	const at = todos.at ?? todos.pi;
+	const { place, parentMake } = todos;
+	const at = todos.at ?? todos.parent;
 	const composer = useRef<ComposerHandle>(null);
 	const box = useRef<HTMLDivElement>(null);
 	// The composer leaves the focus where the opening press put it.
@@ -75,7 +75,7 @@ export function TodoBox({
 			? undefined
 			: { model, shared: defaults?.shared, location },
 	);
-	const mayAdd = place === undefined ? todos.at !== undefined || piMake !== undefined : placeMake !== undefined;
+	const mayAdd = place === undefined ? todos.at !== undefined || parentMake !== undefined : placeMake !== undefined;
 
 	const send = async (_parts: readonly SendPart[], _how: SendHow, context: Context, handOver?: HandOver) => {
 		if (!mayAdd) throw new Error(t("cantStart"));
@@ -85,7 +85,7 @@ export function TodoBox({
 			throw new Error(t("chooseModelFirst"));
 		}
 		if (todos.at === undefined)
-			await piMake?.makeWorkspace({ kind: TodosPlace.name, name: t("app"), input: {} }, context);
+			await parentMake?.makeWorkspace({ kind: TodosPlace.name, name: t("app"), input: {} }, context);
 		const { workspace } = await (await make(context)).makeWorkspace(
 			{
 				kind: SessionWorkspace.name,
@@ -113,7 +113,7 @@ export function TodoBox({
 			<div className={styles.box} data-todo-box="" ref={box}>
 				{askedModel ? <FirstLogin workspace={at} /> : null}
 				<Composer
-					draft="todos/new"
+					draft={todos.draft}
 					footer={footer}
 					location={location?.kind === "folder" ? location.location : location === undefined ? undefined : null}
 					placeholder={t("placeholder")}

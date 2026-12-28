@@ -1,0 +1,13 @@
+{
+	"name": "@chrisbyboston/pi-roam-guest-home",
+	"version": "0.2.0",
+	"type": "module",
+	"description": "Opens Coding at what is shared with a guest in place of a Home listing apps they can't use. Home stays as it is for everyone with a role in Global.",
+	"license": "MIT",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"scripts": {
+		"check": "pi-roam plugin check ."
+	}
+}

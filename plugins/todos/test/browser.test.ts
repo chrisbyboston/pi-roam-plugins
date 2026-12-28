@@ -2,14 +2,12 @@
 // list, opens as a chat, and is done and reopened by its checkbox; on a phone the app shows the list or the chat.
 
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, openPage, PHONE, SHOTS, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { standInProvider } from "../../../test-support/stand-in-provider.ts";
 import { TodosPlace } from "../contract.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -24,49 +22,12 @@ const childrenOf = (server: TestServer, workspace: WorkspaceId) =>
 const placesIn = async (server: TestServer) =>
 	(await childrenOf(server, await piOf(server))).filter((row) => row.kind === TodosPlace.name);
 
-/** A model that answers everything with `answer`, and what it was asked. */
-async function standInModel(answer: string) {
-	const asked: string[] = [];
-	const service = createServer(async (request, response) => {
-		let body = "";
-		for await (const part of request) body += part;
-		asked.push(body);
-		const chunk = {
-			id: "1",
-			object: "chat.completion.chunk",
-			choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
-		};
-		response.writeHead(200, { "content-type": "text/event-stream" });
-		response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
-	});
-	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
-	const baseUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`;
-	return {
-		asked,
-		addTo: (server: TestServer) =>
-			writeFile(
-				join(server.dataDir, "models.json"),
-				JSON.stringify({
-					providers: {
-						mock: {
-							baseUrl,
-							api: "openai-completions",
-							apiKey: "none",
-							models: [{ id: "mock-todos", input: ["text"] }],
-						},
-					},
-				}),
-			),
-		close: () => service.close(),
-	};
-}
-
 const QUICK = "[data-todos-quick]";
 const FIELD = (within: string) => `${within} [data-message]`;
 
 for (const phone of [false, true])
 	test(`Chromium: a todo typed over Home is a chat in the list, done and reopened${phone ? ", on a phone" : ""}`, async () => {
-		const model = await standInModel("Oat milk is on offer this week.");
+		const model = await standInProvider("Oat milk is on offer this week.");
 		const opened = await openPage(
 			{
 				plugins: plugins("todos"),
@@ -99,7 +60,7 @@ for (const phone of [false, true])
 			await browser.click("[data-todos-chip]");
 			await browser.wait(`document.querySelector('${FIELD(QUICK)}') !== null`);
 			await browser.wait(`document.activeElement?.closest('${QUICK}') !== null`);
-			await browser.wait(`document.querySelector('${QUICK}').textContent.includes("mock-todos")`);
+			await browser.wait(`document.querySelector('${QUICK}').textContent.includes("mock-model")`);
 			assert.deepEqual(await placesIn(server), [], "nothing is made before the first todo");
 
 			// Enter makes the place and the todo, and gives the page back.

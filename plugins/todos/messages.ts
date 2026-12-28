@@ -4,6 +4,7 @@ import { todosPlugin } from "./plugin.ts";
 
 export const messages = todosPlugin.messages({
 	en: {
+		chooseProject: "Open a project in Coding first, then open Todos from its sidebar.",
 		app: "Todos",
 		command: "New todo…",
 		searchTask: "task",

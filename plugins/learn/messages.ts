@@ -4,6 +4,7 @@ import { learnPlugin } from "./plugin.ts";
 
 export const messages = learnPlugin.messages({
 	en: {
+		chooseProject: "Open a project in Coding first, then open Learn from its sidebar.",
 		app: "Learn",
 		backHome: "Home",
 		whatToLearn: "What do you want to learn?",

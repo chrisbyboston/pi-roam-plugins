@@ -2,6 +2,7 @@
 
 import { IconButton } from "@earendil-works/elanor-react";
 import { type SessionId, sessionOf } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	AppCannotShow,
@@ -9,29 +10,33 @@ import {
 	ArrowBackIcon,
 	CloseIcon,
 	ErrorLine,
-	homePath,
-	navigate,
 	useMessages,
 	useNarrowViewport,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { TodosApp, TodosPlace } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { useOpenStart } from "./own-place.ts";
 import { TodoBox } from "./todo-box.tsx";
 import { TodoList } from "./todo-list.tsx";
 import styles from "./todos.module.css";
 import { useTodos } from "./todos.ts";
 
-const goHome = () => navigate(homePath([], TodosApp));
-
 export function TodosAppView({ root, path, focus }: AppProps) {
 	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
 	const todos = useTodos();
+	const goHome = useOpenStart();
 	const last = path.at(-1);
 	const shown =
 		focus?.kind === "workspace" && last?.kind === SessionWorkspace.name ? sessionOf(focus.workspace) : undefined;
-	if (root === null && focus !== null && shown === undefined && last?.kind !== TodosPlace.name)
+	if (
+		root === null &&
+		focus !== null &&
+		shown === undefined &&
+		last?.kind !== TodosPlace.name &&
+		last?.kind !== Project.name
+	)
 		return <AppCannotShow app={TodosApp} target={focus} />;
 	if (todos.kind === "loading") return <p className={styles.note}>{t("loading")}</p>;
 	if (todos.kind === "failed") return <ErrorLine text={todos.error} />;
@@ -47,7 +52,7 @@ export function TodosAppView({ root, path, focus }: AppProps) {
 				hidden={narrow && shown !== undefined}
 			>
 				<div className={styles.column}>
-					<TodoBox todos={todos} />
+					<TodoBox key={todos.parent} todos={todos} />
 					<TodoList onDone={onDone} shown={shown} todos={todos} />
 				</div>
 			</div>

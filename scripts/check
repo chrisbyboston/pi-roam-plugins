@@ -57,6 +57,8 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	fork-chat/test/e2e.test.ts \
 	fork-chat/test/browser.test.ts \
 	fork-chat/test/subagent.browser.test.ts \
+	guest-home/test/browser.test.ts \
+	guest-home/test/apps.browser.test.ts \
 	github-mcp/test/expiry.property.test.ts \
 	github-mcp/test/e2e.test.ts \
 	github-mcp/test/races.test.ts \

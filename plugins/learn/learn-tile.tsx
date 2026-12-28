@@ -1,10 +1,10 @@
 // Home tile for Learn (`HomeParts` `slot: "tile"`): places Learn directly beside Coding on Home.
 
-import { homePath, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { HomeTileProps, PixelGlyph } from "@earendil-works/pi-roam/v1/web/home";
 import { useLayoutEffect } from "react";
-import { LearnApp } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { useStartPath } from "./own-place.ts";
 
 /** Open-book icon on Home's 5-row pixel grid. */
 const BOOK_GLYPH: PixelGlyph = {
@@ -35,8 +35,9 @@ const BOOK_GLYPH: PixelGlyph = {
 export function LearnHomeTile({ onTile }: HomeTileProps) {
 	const { t } = useMessages(messages);
 	const title = t("app");
+	const path = useStartPath();
 	useLayoutEffect(() => {
-		onTile({ title, glyph: BOOK_GLYPH, path: homePath([], LearnApp) });
-	}, [onTile, title]);
+		onTile({ title, glyph: BOOK_GLYPH, path });
+	}, [onTile, title, path]);
 	return null;
 }

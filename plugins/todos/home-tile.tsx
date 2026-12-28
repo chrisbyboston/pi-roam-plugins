@@ -1,10 +1,10 @@
 // The app's tile on Home.
 
-import { homePath, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { HomeTileProps, PixelGlyph } from "@earendil-works/pi-roam/v1/web/home";
 import { useLayoutEffect } from "react";
-import { TodosApp } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { useStartPath } from "./own-place.ts";
 
 /** A check mark on Home's pixel grid. */
 const CHECK: PixelGlyph = {
@@ -28,8 +28,9 @@ const CHECK: PixelGlyph = {
 export function TodosTile({ onTile }: HomeTileProps) {
 	const { t } = useMessages(messages);
 	const title = t("app");
+	const path = useStartPath();
 	useLayoutEffect(() => {
-		onTile({ title, glyph: CHECK, path: homePath([], TodosApp) });
-	}, [onTile, title]);
+		onTile({ title, glyph: CHECK, path });
+	}, [onTile, title, path]);
 	return null;
 }
