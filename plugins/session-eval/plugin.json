@@ -1,0 +1,15 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.session-eval",
+	"version": "0.2.1",
+	"title": "Session Eval",
+	"description": "Session Inspector: chat beside a session about its live diagnostics. Evaluate: review a session from its stored record.",
+	"requires": [
+		"pi.sessions",
+		"pi.providers",
+		"pi.environments",
+		"pi.transcript",
+		"pi.harness",
+		"chrisbyboston.answer-actions"
+	]
+}

@@ -1,0 +1,135 @@
+.pane,
+.body,
+.draft {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-inline-size: 0;
+	min-block-size: 0;
+	overflow: hidden;
+}
+.pane {
+	block-size: 100%;
+	inline-size: 100%;
+	contain: size;
+	container-type: inline-size;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-body);
+}
+.top,
+.actions,
+.caption {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.top {
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+	padding: 10px 14px;
+}
+.source {
+	display: grid;
+	min-width: 0;
+	gap: 3px;
+	flex: 1;
+}
+.source strong {
+	font-size: 14px;
+	font-weight: 550;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.caption,
+.note,
+.intro p {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.caption {
+	font-size: 12px;
+	line-height: 1.5;
+}
+.caption svg {
+	flex: none;
+	inline-size: 14px;
+	block-size: 14px;
+}
+.dot {
+	display: block;
+	inline-size: 7px;
+	block-size: 7px;
+	background: currentColor;
+	border-radius: 50%;
+}
+.dot[data-state="busy"] {
+	background: #31ae84;
+}
+.dot[data-state="failed"] {
+	background: var(--semantic-color-text-negative);
+}
+.intro,
+.bottom,
+.note,
+.error {
+	padding: 16px;
+}
+.draft {
+	overflow: auto;
+	justify-content: space-between;
+}
+.intro {
+	margin-block: auto;
+}
+.intro h3 {
+	font: var(--semantic-typography-heading-app-6);
+	margin: 0;
+}
+.intro p {
+	line-height: 1.5;
+	margin: 7px 0 18px;
+}
+.examples,
+.bottom {
+	display: grid;
+	gap: 8px;
+}
+.examples button {
+	text-align: start;
+	cursor: pointer;
+	padding: 11px 12px;
+	font: inherit;
+	line-height: 1.4;
+	border-radius: 8px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	color: inherit;
+	background: transparent;
+}
+.examples button:is(:hover, :focus-visible) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	border-color: var(--semantic-color-text-secondary);
+}
+.bottom {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 10px;
+}
+.actions {
+	justify-content: space-between;
+	flex-wrap: wrap;
+}
+.actions > div {
+	min-width: 0;
+	max-width: 100%;
+}
+.error {
+	color: var(--semantic-color-text-negative);
+	overflow-wrap: anywhere;
+}
+
+@container (width < 440px) {
+	.actions > button {
+		inline-size: 100%;
+		min-block-size: 34px;
+	}
+}

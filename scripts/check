@@ -38,7 +38,8 @@ node --test \
 	learn/test/short-title.test.ts \
 	learn/test/side-views.test.ts \
 	dictation/test/context-terms.test.ts \
-	bookmarks/test/order.property.test.ts
+	bookmarks/test/order.property.test.ts \
+	session-eval/test/prompt.test.ts
 
 echo "==> Model-checking the TLA+ specs and their mutants"
 "$REPO_ROOT/scripts/check-tla"
@@ -71,4 +72,8 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	provider-usage/test/browser.test.ts \
 	bookmarks/test/x-post.test.ts \
 	bookmarks/test/e2e.test.ts \
-	bookmarks/test/browser.test.ts
+	bookmarks/test/browser.test.ts \
+	session-eval/test/browser.test.ts \
+	session-eval/test/inspect.e2e.test.ts \
+	session-eval/test/inspect.browser.test.ts \
+	session-eval/test/subagent.browser.test.ts

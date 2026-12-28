@@ -1,0 +1,20 @@
+{
+	"name": "@chrisbyboston/pi-roam-session-eval",
+	"version": "0.2.1",
+	"type": "module",
+	"description": "Session Inspector: chat beside a session about its live diagnostics. Evaluate: review a session from its stored record.",
+	"license": "MIT",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"devDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"scripts": {
+		"test": "node --test \"test/*.test.ts\"",
+		"check": "pi-roam plugin check ."
+	}
+}
