@@ -573,6 +573,7 @@ test("e2e: serverGone during a concurrent token renewal revokes the renewed gran
 	assert.equal(await tokenOf(dotterel), null, "account signed out by serverGone");
 	assert.ok(renewed !== null && renewed !== initialToken, "freshToken committed a renewed grant before serverGone");
 	assert.equal(slack.access.has(renewed), false, "renewed grant must be revoked at Slack, not left live");
+	assert.equal(slack.access.has(initialToken), false, "the token it replaced, which Slack lets work on, too");
 });
 
 test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async (t) => {

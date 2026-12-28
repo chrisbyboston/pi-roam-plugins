@@ -481,16 +481,18 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				serverGone: async ({ account, server }, ctx) => {
 					// Repeat until the grant read before `keepOnly` is the exact grant cleared: a concurrent `freshToken`
-					// inside `inLine` may rotate `grant` while `heldBy` reads the vault.
+					// inside `inLine` may rotate `grant` while `heldBy` reads the vault. Slack lets the one it replaced work
+					// until it expires, so every one read ends there.
+					const read: (Held | undefined)[] = [];
 					for (;;) {
 						const row = kept(account);
 						if (row?.server !== server) return null;
 						abortAttempt(account);
-						const held = await heldBy(account, ctx);
+						read.push(await heldBy(account, ctx));
 						const to = { server: null, grant: "", account: null, version: row.version + 1 };
 						if (await change(account, to, ctx, (now) => now.server === server && now.grant === row.grant)) {
 							await keepOnly(account, ctx);
-							await endAtSlack(account, held);
+							for (const held of read) await endAtSlack(account, held);
 							return null;
 						}
 					}

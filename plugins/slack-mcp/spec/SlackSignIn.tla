@@ -7,6 +7,8 @@
 \* - Splits `publish` at `await makeThing` (`SignInReadRow` -> `SignInMakeServer`) so server deletion and
 \*   `serverGone` can interleave while `makeThing` is in flight.
 \* - `serverGone` runs outside `inLine`, reads `heldBy`, and retries if `grant` rotated before `change` commits.
+\* - Leaves out that a replaced access token works at Slack until it expires (at most `EARLY_MS`): `serverGone` ending it
+\*   too is held in test/e2e.test.ts.
 \* - Models external Slack state: live grants (`slackGrants`) and single-use refresh tokens (`slackRefresh`).
 
 EXTENDS Naturals, FiniteSets
@@ -17,6 +19,7 @@ CONSTANTS
     MaxServerGen,            \* Max MCP server generations (e.g. 2)
     MaxSignIns,              \* Max sign-in attempts per run (e.g. 2)
     UsePublishServerCheck,   \* TRUE in real spec; FALSE in MutantNoPublishServerCheck (e2e.test.ts Bug 1)
+    UsePostCommitCheck,      \* TRUE in real spec; FALSE in MutantNoPostCommitCheck
     UseCurrentServerCheck,   \* TRUE in real spec; FALSE in MutantStaleServerRead
     UseServerGoneGrantGuard, \* TRUE in real spec; FALSE in MutantNoServerGoneGrantGuard (e2e.test.ts Bug 2)
     UsePublishServerCleanup, \* TRUE in real spec; FALSE in MutantNoPublishServerCleanup (e2e.test.ts S1c)
@@ -85,7 +88,7 @@ TypeOK ==
     /\ attemptAborted \in BOOLEAN
     /\ siCount \in 0..MaxSignIns
     /\ siQueued \in BOOLEAN
-    /\ siPhase \in {"idle", "exchanged", "whoami", "read_row", "made_server", "put_vault", "published"}
+    /\ siPhase \in {"idle", "exchanged", "whoami", "read_row", "made", "made_server", "put_vault", "committed", "published"}
     /\ siGrant \in {"none"} \cup Grants
     /\ siRowServer \in ServerGens
     /\ siSrv \in ServerGens
@@ -167,7 +170,7 @@ SignInExchange(g) ==
 
 \* A second sign-in arrives while an earlier attempt is mid-flight: aborts the first and queues the second on `inLine`.
 SignInSupersede ==
-    /\ siPhase \in {"exchanged", "whoami", "read_row", "made_server", "put_vault"}
+    /\ siPhase \in {"exchanged", "whoami", "read_row", "made", "made_server", "put_vault", "committed"}
     /\ accountLive
     /\ ~siQueued
     /\ siCount < MaxSignIns
@@ -227,20 +230,27 @@ SignInMakeServer ==
     /\ siPhase = "read_row"
     /\ gonePending = {} /\ goneActive = 0
     /\ (liveServer = 0 => serverGen < MaxServerGen)
-    /\ LET nextGen      == IF liveServer = 0 THEN serverGen + 1 ELSE serverGen
-           srv          == IF liveServer = 0 THEN nextGen ELSE liveServer
-           alreadyNamed == keptServer = srv
-           canName      == accountLive /\ ~attemptAborted
-           willName     == UsePublishServerCheck /\ ~alreadyNamed /\ canName
+    /\ LET nextGen == IF liveServer = 0 THEN serverGen + 1 ELSE serverGen
+           srv     == IF liveServer = 0 THEN nextGen ELSE liveServer
        IN /\ serverGen' = nextGen
           /\ liveServer' = srv
-          /\ keptServer' = IF willName THEN srv ELSE keptServer
           /\ siSrv' = srv
-          /\ siNewlyNamed' = willName
-          /\ siPhase' = "made_server"
-    /\ UNCHANGED <<accountLive, keptGrant, vault, gonePending, goneActive, goneHeld,
+          /\ siNewlyNamed' = (UsePublishServerCheck /\ keptServer /= srv)
+          /\ siPhase' = "made"
+    /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
                    lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siDone,
+                   cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
+
+\* `change(account, { server }, ctx, current)`: a transaction of its own. The server may have been deleted since it was
+\* made, and `serverGone` have come and gone for an account that did not name it yet.
+SignInNameServer ==
+    /\ siPhase = "made"
+    /\ keptServer' = IF UsePublishServerCheck /\ accountLive /\ ~attemptAborted THEN siSrv ELSE keptServer
+    /\ siPhase' = "made_server"
+    /\ UNCHANGED <<accountLive, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
+                   slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 \* If `publish` did not have a named server after `makeThing` (e.g. aborted before `change({ server })`), skip `secrets.put`.
@@ -270,25 +280,40 @@ SignInPutVault ==
                    lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
+\* The transaction that signs in, if the attempt still stands and the account still names the server.
 SignInCommitPublish ==
     /\ siPhase = "put_vault"
-    /\ LET serverOk     == ~UsePublishServerCheck \/ (keptServer = siSrv /\ liveServer = siSrv)
-           ok           == accountLive /\ ~attemptAborted /\ serverOk
-           rolledServer == IF ~ok /\ siNewlyNamed /\ keptServer = siSrv /\ keptGrant = "none"
-                           THEN 0
-                           ELSE keptServer
-           nextServer   == IF ok THEN siSrv ELSE rolledServer
-           nextGrant    == IF ok THEN siGrant ELSE keptGrant
-           shouldRemove ==
-               UsePublishServerCleanup /\ ~ok /\ liveServer = siSrv /\
-               (IF UseCurrentServerCheck THEN nextServer /= siSrv ELSE siRowServer = 0)
-       IN /\ keptServer' = nextServer
-          /\ keptGrant' = nextGrant
+    /\ LET ok == accountLive /\ ~attemptAborted /\ (UsePublishServerCheck => keptServer = siSrv)
+       IN /\ keptServer' = IF ok THEN siSrv ELSE keptServer
+          /\ keptGrant' = IF ok THEN siGrant ELSE keptGrant
           /\ siDone' = ok
-          /\ liveServer' = IF shouldRemove THEN 0 ELSE liveServer
-          /\ vault' = IF accountLive /\ (ok \/ UsePublishVaultCleanup) THEN KeepOnlyVault(nextGrant) ELSE vault
           /\ grantExpired' = IF ok THEN FALSE ELSE grantExpired
           /\ renewalsThisExpiry' = IF ok THEN 0 ELSE renewalsThisExpiry
+          /\ siPhase' = "committed"
+    /\ UNCHANGED <<accountLive, vault, liveServer, serverGen, gonePending, goneActive, goneHeld, slackGrants, slackRefresh,
+                   usedGrants, lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed,
+                   cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
+
+\* After it: `nameOf` asks whether the server still exists, and a sign-in whose server is gone is taken back. Then the
+\* `finally`: a server the account doesn't name goes, and `keepOnly` drops what the account doesn't name.
+SignInCheckServer ==
+    /\ siPhase = "committed"
+    /\ LET back       == UsePublishServerCheck /\ UsePostCommitCheck /\ siDone /\ liveServer /= siSrv
+           done       == siDone /\ ~back
+           clear      == back /\ keptServer = siSrv
+           grantNow   == IF clear THEN "none" ELSE keptGrant
+           unname     == ~done /\ siNewlyNamed /\ keptServer = siSrv /\ grantNow = "none"
+           serverNow  == IF clear \/ unname THEN 0 ELSE keptServer
+           shouldRemove ==
+               UsePublishServerCleanup /\ ~done /\ liveServer = siSrv /\
+               (IF UseCurrentServerCheck THEN serverNow /= siSrv ELSE siRowServer = 0)
+       IN /\ siDone' = done
+          /\ keptServer' = serverNow
+          /\ keptGrant' = grantNow
+          /\ grantExpired' = IF clear THEN FALSE ELSE grantExpired
+          /\ renewalsThisExpiry' = IF clear THEN 0 ELSE renewalsThisExpiry
+          /\ liveServer' = IF shouldRemove THEN 0 ELSE liveServer
+          /\ vault' = IF accountLive /\ (done \/ UsePublishVaultCleanup) THEN KeepOnlyVault(grantNow) ELSE vault
           /\ siPhase' = "published"
     /\ UNCHANGED <<accountLive, serverGen, gonePending, goneActive, goneHeld, slackGrants, slackRefresh, usedGrants,
                    lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed,
@@ -313,7 +338,7 @@ SignInFinish ==
 
 CancelStart ==
     /\ cancelPhase = "idle"
-    /\ siPhase \in {"exchanged", "whoami", "read_row", "made_server", "put_vault"}
+    /\ siPhase \in {"exchanged", "whoami", "read_row", "made", "made_server", "put_vault", "committed"}
     /\ attemptAborted' = TRUE
     /\ siQueued' = FALSE
     /\ cancelPhase' = IF UseCancelDrain THEN "draining" ELSE "returned"
@@ -529,9 +554,11 @@ Next ==
     \/ SignInPublishAbortedEarly
     \/ SignInReadRow
     \/ SignInMakeServer
+    \/ SignInNameServer
     \/ SignInSkipVault
     \/ SignInPutVault
     \/ SignInCommitPublish
+    \/ SignInCheckServer
     \/ SignInFinish
     \/ CancelStart
     \/ CancelDrain
@@ -586,8 +613,9 @@ DeletedClean ==
         /\ liveServer = 0
 
 \* Once `cancelSignIn` returns, the cancelled sign-in has already settled: no live Slack grant, and no orphan server.
+\* A renewal under way is not its business: a cancel that came too late left the account signed in, and that goes on.
 CancelReturnedClean ==
-    (cancelPhase = "returned" /\ keptGrant = "none") =>
+    (cancelPhase = "returned" /\ keptGrant = "none" /\ \A r \in RefreshCallers : rPhase[r] \in {"idle", "done"}) =>
         /\ siPhase = "idle"
         /\ slackGrants = {}
         /\ (keptServer = 0 => liveServer = 0)
