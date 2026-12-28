@@ -285,6 +285,23 @@ test("e2e: an MCP server deleted while the plugin was off signs its account out 
 	await deleteAccount(account);
 });
 
+test("e2e: the MCP server's deletion told again, after the vault failed the first time, drops the token", async () => {
+	const account = await addAccount(server, owner, pi);
+	const before = await servers();
+	await signIn(account, "ada");
+	const [made] = (await servers()).filter((thing) => !before.includes(thing));
+	await (await store()).remove({ thing: made!, workspace: pi }, ctx);
+	assert.equal(await agreedSoon(account), undefined);
+	await server.host.root(async (root) => {
+		// As the failure leaves it: the account signed out, its token still there.
+		const value = new TextEncoder().encode(tokenOf("ada"));
+		await (await root.get(Secrets, {})).put({ thing: account, value }, root);
+		await (await root.get(SignIns, {})).serverGone({ account, server: made as never }, root);
+	}, ctx);
+	assert.equal(await agreed(account), undefined);
+	await deleteAccount(account);
+});
+
 test("e2e: an account in an archived project stays signed in over a restart", async () => {
 	const workspace = await server.host.root(async (root) => {
 		const by = { kind: "person", person: owner } as const;

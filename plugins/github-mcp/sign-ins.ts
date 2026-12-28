@@ -8,10 +8,11 @@
 //
 // An account's changes run one at a time (`inTurn`), as each writes the store, the vault and the MCP server in steps: a
 // sign-in's cleanup would drop the token another one just kept. The one that can't wait its turn is the server's
-// deletion (`serverGone`): a sign-in making the server again, and the account's deletion, wait for it. So it drops no
-// token but the one it signs out, and a sign-in names its server first, then signs in only while it is still named:
-// stopped anywhere, it leaves no account signed in without a server. A token the vault took and no account names (a
-// sign-in stopped between the two) goes at the turn's end, or after a crash at the next start (`settle`).
+// deletion (`serverGone`): a sign-in making the server again, and the account's deletion, wait for it. So until it ends
+// no token of the account is of use, and it drops them all. A sign-in names its server first, then signs in only while
+// it is still named: stopped anywhere, it leaves no account signed in without a server. A token the vault took and no
+// account names (a sign-in stopped between the two) goes at the turn's end, or after a crash at the next start
+// (`settle`).
 
 import {
 	BACKGROUND_CONTEXT,
@@ -118,16 +119,16 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 				const tokens = secret === undefined ? [] : [secret];
 				await secrets.keepOnly({ thing: account, tokens }, BACKGROUND_CONTEXT);
 			};
-			/** Signs `account` out if its MCP server is still `server`, now deleted; to the end, also once the caller left. */
+			/**
+			 * Signs `account` out, its MCP server `server` deleted: to the end, also once the caller left. Safe to repeat: Pi
+			 * asks again after a failure, the account signed out already or not.
+			 */
 			const forgetServer = async (account: AccountId, server: McpServerId) => {
-				const secret = await self.tx(async (tx) => {
+				await self.tx(async (tx) => {
 					const now = (await tx.draft(document)).accounts[account];
-					if (now?.server !== server) return undefined;
-					const last = now.signedIn?.secret;
-					Object.assign(now, { server: null, signedIn: null });
-					return last;
+					if (now?.server === server) Object.assign(now, { server: null, signedIn: null });
 				}, BACKGROUND_CONTEXT);
-				if (secret !== undefined) await secrets.remove({ thing: account, token: secret }, BACKGROUND_CONTEXT);
+				await secrets.keepOnly({ thing: account }, BACKGROUND_CONTEXT);
 			};
 			return {
 				accounts: self.derive([document], ([{ accounts }]) => accounts),
