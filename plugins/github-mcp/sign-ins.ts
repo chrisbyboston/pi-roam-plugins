@@ -5,6 +5,11 @@
 //
 // Signing in makes the account's MCP server, if it has none, where the account was made. An admin may move or share that
 // server; it stays so. Signing out leaves it, signed out; deleting it signs out; deleting the account deletes it.
+//
+// An account's changes run one at a time (`inTurn`), as each writes the store, the vault and the MCP server in steps: a
+// sign-in's cleanup would drop the token another one just kept. The one that can't wait its turn is the server's
+// deletion (`serverGone`): a sign-in making the server again, and the account's deletion, wait for it. So it drops no
+// token but the one it signs out, and a sign-in checks last that its server is still there.
 
 import {
 	type Ctx,
@@ -23,7 +28,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { McpServerId, McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeThing, Things, thingIdFor } from "@earendil-works/pi-roam/v1/server";
 import { type McpSignInSource, McpSignInSources } from "@earendil-works/pi-roam/v1/server/mcp";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { Account, AccountId } from "./contract.ts";
@@ -77,6 +82,12 @@ export const SignIns = githubPlugin.local("sign-ins", {
 const sourceOf = (account: AccountId) => `${githubPlugin.id("account")}/${account}`;
 const serverKeyOf = (account: AccountId) => `${githubPlugin.id("server")}/${account}`;
 
+/** Runs `change` of `account` once those asked before it ended. */
+const inTurn = <T>(account: AccountId, ctx: Ctx<PiRoamPrincipal>, change: () => Promise<T>): Promise<T> => {
+	const signal = ctx.abortSignal;
+	return navigator.locks.request(sourceOf(account), signal === undefined ? {} : { signal }, change);
+};
+
 /** What each MCP server is named: its tools' names start `mcp__github__` wherever it is the nearest. */
 const SERVER_NAME = "github";
 
@@ -95,6 +106,17 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					const now = (await tx.draft(document)).accounts[account];
 					if (now !== undefined) Object.assign(now, to);
 				}, ctx);
+			/** Signs `account` out if its MCP server is still `server`, now deleted. */
+			const forgetServer = async (account: AccountId, server: McpServerId, ctx: Ctx<PiRoamPrincipal>) => {
+				const secret = await self.tx(async (tx) => {
+					const now = (await tx.draft(document)).accounts[account];
+					if (now?.server !== server) return undefined;
+					const last = now.signedIn?.secret;
+					Object.assign(now, { server: null, signedIn: null });
+					return last;
+				}, ctx);
+				if (secret !== undefined) await secrets.remove({ thing: account, token: secret }, ctx);
+			};
 			return {
 				accounts: self.derive([document], ([{ accounts }]) => accounts),
 				add: async ({ account, home }, ctx) => {
@@ -103,43 +125,49 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					}, ctx);
 					return null;
 				},
-				remove: async ({ account }, ctx) => {
-					const server = kept(account)?.server ?? null;
-					if (server !== null && (await things.nameOf({ thing: server }, ctx)) !== null)
-						await things.remove({ thing: server }, ctx);
-					await self.tx(async (tx) => {
-						delete (await tx.draft(document)).accounts[account];
-					}, ctx);
-					return null;
-				},
+				remove: ({ account }, ctx) =>
+					inTurn(account, ctx, async () => {
+						// By its key: a first sign-in that stopped halfway made it, and never said so.
+						const server = thingIdFor(await things.pi({}, ctx), McpServerKind, serverKeyOf(account));
+						if ((await things.nameOf({ thing: server }, ctx)) !== null)
+							await things.remove({ thing: server }, ctx);
+						await self.tx(async (tx) => {
+							delete (await tx.draft(document)).accounts[account];
+						}, ctx);
+						return null;
+					}),
 				signIn: async ({ account: thing, token }, ctx) => {
-					const home = kept(thing)?.home;
-					if (home === undefined) throw invalid("args", `github-mcp: no account ${thing}`);
+					// Before its turn: GitHub slow to answer keeps no other change waiting.
 					const account = await accountOf(token, ctx);
-					// Before the token is kept: a make that fails leaves the sign-in as it was.
-					const input = { transport: { kind: "http" as const, url: mcpUrl() }, source: sourceOf(thing) };
-					const by = { kind: "plugin", plugin: githubPlugin.name } as const;
-					const key = serverKeyOf(thing);
-					const made = await makeThing(
-						things,
-						McpServerKind,
-						{ workspace: home, name: SERVER_NAME, input, by, key },
-						ctx,
-					);
-					const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
-					await change(thing, { server: made.thing, signedIn: { account, secret } }, ctx);
-					await secrets.keepOnly({ thing, tokens: [secret] }, ctx);
-					return null;
+					return inTurn(thing, ctx, async () => {
+						const home = kept(thing)?.home;
+						if (home === undefined) throw invalid("args", `github-mcp: no account ${thing}`);
+						// Before the token is kept: a make that fails leaves the sign-in as it was.
+						const input = { transport: { kind: "http" as const, url: mcpUrl() }, source: sourceOf(thing) };
+						const by = { kind: "plugin", plugin: githubPlugin.name } as const;
+						const key = serverKeyOf(thing);
+						const { thing: server } = await makeThing(
+							things,
+							McpServerKind,
+							{ workspace: home, name: SERVER_NAME, input, by, key },
+							ctx,
+						);
+						const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
+						await change(thing, { server, signedIn: { account, secret } }, ctx);
+						await secrets.keepOnly({ thing, tokens: [secret] }, ctx);
+						// Deleted since its make: `serverGone` may have come before the account named it.
+						if ((await things.nameOf({ thing: server }, ctx)) === null) await forgetServer(thing, server, ctx);
+						return null;
+					});
 				},
-				signOut: async ({ account }, ctx) => {
-					await change(account, { signedIn: null }, ctx);
-					await secrets.keepOnly({ thing: account }, ctx);
-					return null;
-				},
+				signOut: ({ account }, ctx) =>
+					inTurn(account, ctx, async () => {
+						await change(account, { signedIn: null }, ctx);
+						await secrets.keepOnly({ thing: account }, ctx);
+						return null;
+					}),
 				serverGone: async ({ account, server }, ctx) => {
-					if (kept(account)?.server !== server) return null;
-					await change(account, { server: null, signedIn: null }, ctx);
-					await secrets.keepOnly({ thing: account }, ctx);
+					await forgetServer(account, server, ctx);
 					return null;
 				},
 				token: async ({ account }, ctx) => {
