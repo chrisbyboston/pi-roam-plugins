@@ -30,9 +30,6 @@ import { useChrome } from "@earendil-works/pi-roam/v1/web/chrome";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import {
 	FirstLogin,
-	MainConversationOf,
-	type MainConversationTold,
-	NOT_TOLD,
 	useNearestDefaults,
 } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
@@ -40,23 +37,15 @@ import {
 	Composer,
 	type ComposerHandle,
 	type HandOver,
-	type Quote,
 	type SendHow,
-	SessionComposer,
-	type SessionComposerHandle,
-	Transcript,
 	TranscriptColumn,
-	TranscriptDock,
-	useMarkRead,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useAboveKeyboard } from "./above-keyboard.ts";
 import { LearnApp, LearnLibrary, TutorKind } from "./contract.ts";
 import styles from "./learn.module.css";
-import { LearnInlineContext } from "./learn-context.ts";
 import { DRAWER, LearnDrawer, LearnSidebar, useRailCollapsed } from "./learn-rail.tsx";
-import { LessonSide } from "./learn-side.tsx";
-import { LessonFailure } from "./lesson-failure.tsx";
+import { LessonView } from "./lesson-view.tsx";
 import { messages } from "./messages.ts";
 import { shortTitleFromParts } from "./short-title.ts";
 
@@ -178,15 +167,13 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 				<div className={styles.page}>
 				<main className={styles.main} ref={main}>
 					{activeSessionId !== undefined ? (
-						<LearnInlineContext.Provider value={true}>
-							<LearnStreamView
-								key={activeSessionId}
-								onSide={onSide}
-								session={activeSessionId}
-								// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
-								title={!narrow && collapsed ? lessonTitle : undefined}
-							/>
-						</LearnInlineContext.Provider>
+						<LessonView
+							key={activeSessionId}
+							onSide={onSide}
+							session={activeSessionId}
+							// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
+							title={!narrow && collapsed ? lessonTitle : undefined}
+						/>
 					) : pi.kind === "failed" ? (
 						<div className={styles.startWrap}>
 							<ErrorLine text={pi.error} />
@@ -312,57 +299,6 @@ function StartChatView({
 					</div>
 				</TranscriptColumn>
 			</AttachDrop>
-		</div>
-	);
-}
-
-function LearnStreamView({
-	session,
-	title,
-	onSide,
-}: {
-	readonly session: SessionId;
-	readonly title: string | undefined;
-	readonly onSide: (open: boolean) => void;
-}) {
-	const [told, setTold] = useState<MainConversationTold>(NOT_TOLD);
-	const main = told.main;
-	const composer = useRef<SessionComposerHandle>(null);
-	const { onShown } = useMarkRead(session);
-	const quote = useCallback((quoted: Quote) => composer.current?.quote(quoted), []);
-	const pickModel = useCallback(() => composer.current?.pickModel(), []);
-	const [failuresKnown, setFailuresKnown] = useState(false);
-
-	return (
-		<div className={styles.streamPane} data-learn-failures={failuresKnown ? "card" : undefined}>
-			<MainConversationOf onTold={setTold} session={session} />
-			<LessonSide conversation={main} onOpen={onSide} session={session}>
-				{title === undefined ? null : <header className={styles.titleBar}>{title}</header>}
-				<AttachDrop to={composer}>
-					<div className={styles.streamScroll}>
-						<Transcript
-							conversation={main}
-							onPickModel={pickModel}
-							onQuote={quote}
-							onShown={onShown}
-							session={session}
-						/>
-						<TranscriptDock>
-							{main !== undefined ? (
-								<>
-									<LessonFailure
-										conversation={main}
-										onKnown={setFailuresKnown}
-										onPickModel={pickModel}
-										session={session}
-									/>
-									<SessionComposer conversation={main} ref={composer} session={session} />
-								</>
-							) : null}
-						</TranscriptDock>
-					</div>
-				</AttachDrop>
-			</LessonSide>
 		</div>
 	);
 }

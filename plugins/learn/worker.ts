@@ -1,9 +1,11 @@
 // The Learn plugin's worker facet: activates visual-first tutor prompting in any session
-// that holds a `TutorKind` thing (leaving ordinary Coding sessions untouched).
+// that holds a `TutorKind` thing (leaving ordinary Coding sessions untouched), and reads and seeds the chat a lesson
+// about an answer starts from (`lesson-worker.ts`).
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { TutorKind } from "./contract.ts";
+import { serveLessonWorker } from "./lesson-worker.ts";
 
 const TUTOR_PROMPT = [
 	"You are in **Learn** — an interactive, explorable-explanation teaching chat (think Distill.pub / Brilliant.org / Bret Victor). The learner wants to understand concepts, systems, and real repositories by seeing and playing with live visuals right inline with your words.",
@@ -36,7 +38,8 @@ const TUTOR_PROMPT = [
 	"- End with one brief question or a concrete next visual step.",
 ].join("\n");
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	serveLessonWorker(host);
 	thingHarness(self, TutorKind, (things) =>
 		things.length === 0
 			? {}

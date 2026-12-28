@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.10.0]
+
+- **Learn** under every finished answer, in any chat: opens a lesson about that answer in a pane at the chat's right, on a phone as a tab. Pressed again it opens the same lesson.
+- The lesson starts at once, on the chat's model and in its folder, knowing the chat up to that answer. It is a lesson like any other in the Learn app, and private.
+
 ## [0.9.0]
 
 - A press on a file a lesson names opens it: in a pane at the right on a wide screen, as a page over the lesson on a phone. An answer's steps and other things open there too.

@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.learn",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"title": "Learn",
 	"description": "A visual-first chat app for learning any subject, repo, or concept, with tutor mode prompting and a live Visual Stage for interactive widgets and diagrams.",
 	"requires": [
@@ -14,6 +14,7 @@
 		"pi.home",
 		"pi.transcript",
 		"pi.providers",
-		"pi.harness"
+		"pi.harness",
+		"chrisbyboston.answer-actions"
 	]
 }

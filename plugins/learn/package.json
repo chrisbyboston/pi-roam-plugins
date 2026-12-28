@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-learn",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"type": "module",
 	"description": "A visual-first chat app for learning any subject, repo, or concept, with tutor mode prompting and a live Visual Stage for interactive widgets and diagrams.",
 	"license": "MIT",

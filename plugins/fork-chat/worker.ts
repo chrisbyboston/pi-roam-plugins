@@ -6,7 +6,6 @@ import {
 	type Admission,
 	type Admit,
 	allow,
-	AssistantEntry,
 	type Context,
 	constant,
 	defineFacet,
@@ -18,12 +17,12 @@ import {
 import { type ConversationKey, conversationId } from "@earendil-works/pi-roam/v1/harness";
 import type { Conversation } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import { answerAt } from "../answer-actions/contract.worker.ts";
 import { ForkWorker, type IdPair } from "./contract.ts";
 import { takeBoundedPage, toEntryDraft } from "./entries.ts";
 
 const DEFAULT_PAGE = 25;
 const MAX_PAGE_BYTES = 512 * 1024;
-const FIND_SCAN_PAGE = 64;
 
 const SERVER: Admission<Record<string, never>> = allow({});
 const NOT_SERVER: Admission<never> = deny("fork-chat: worker endpoint takes server only");
@@ -69,7 +68,7 @@ export default defineFacet((host) => {
 						resolvedCutoff =
 							timestamp === undefined
 								? await latestEntryId(target, ctx)
-								: await findAnswerByTimestamp(target, timestamp, ctx);
+								: await answerAt(target, timestamp, ctx);
 						if (resolvedCutoff === undefined) {
 							throw invalid("args", "fork-chat: could not find that answer in this conversation");
 						}
@@ -127,24 +126,4 @@ export default defineFacet((host) => {
 async function latestEntryId(conversation: Conversation, ctx: Context): Promise<EntryId | undefined> {
 	const page = await conversation.entries({ order: "descending" }, 1, undefined, ctx);
 	return page.items[0]?.id;
-}
-
-async function findAnswerByTimestamp(
-	conversation: Conversation,
-	timestamp: number,
-	ctx: Context,
-): Promise<EntryId | undefined> {
-	let cursor: Parameters<Conversation["entries"]>[2];
-	while (true) {
-		const page = await conversation.entries({ order: "descending" }, FIND_SCAN_PAGE, cursor, ctx);
-		for (const entry of page.items) {
-			if (!AssistantEntry.is(entry)) continue;
-			const message = entry.model?.[0];
-			if (message?.role === "assistant" && message.timestamp === timestamp) {
-				return entry.id;
-			}
-		}
-		if (page.next === undefined) return undefined;
-		cursor = page.next;
-	}
 }

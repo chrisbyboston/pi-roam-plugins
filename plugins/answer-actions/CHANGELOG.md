@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.1]
+
+- Buttons in a pane that shows another session (a Learn lesson beside a chat) act on that session, not on the chat around it.
+- `contract.worker.ts`: `answerAt` finds the answer a button names, `chatText` writes a chat as text in the room given. Fork and Handoff had their own.
+
 ## [0.3.0]
 
 - `setupOf` (`contract.server.ts`): the model and folder of the conversation an answer is in, for actions that start a chat from it.

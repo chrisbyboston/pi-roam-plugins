@@ -1,12 +1,13 @@
 {
 	"name": "@chrisbyboston/pi-roam-answer-actions",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"type": "module",
 	"description": "Shared AnswerFoot extension point letting multiple Pi Roam plugins register buttons beside Copy under finished answers.",
 	"license": "MIT",
 	"exports": {
 		"./contract.web": "./contract.web.ts",
-		"./contract.server": "./contract.server.ts"
+		"./contract.server": "./contract.server.ts",
+		"./contract.worker": "./contract.worker.ts"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.11.0"

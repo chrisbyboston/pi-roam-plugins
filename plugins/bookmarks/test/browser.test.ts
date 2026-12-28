@@ -41,7 +41,7 @@ test("Chromium: a viewer sees Coding and Learn on Home but not the private Bookm
 	const ctx = BACKGROUND_CONTEXT;
 	const opened = await openPage(
 		{
-			plugins: plugins("learn", "bookmarks"),
+			plugins: plugins("answer-actions", "learn", "bookmarks"),
 			leaveOut: ["onboarding"],
 			as: async (server) => person(server, { name: "Reader", in: [await piOf(server)], role: "viewer" }, ctx),
 			viewport: DESKTOP,

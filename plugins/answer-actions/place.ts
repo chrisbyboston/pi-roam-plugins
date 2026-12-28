@@ -13,10 +13,15 @@ export type AnswerPlace = {
 
 /** The place of `element`, inside an answer's foot. */
 export function placeOf(element: Element): AnswerPlace {
-	const marked = (name: string) => element.closest(`[${name}]`)?.getAttribute(name) ?? undefined;
+	// The coding app's frame (also one another app places), or a session's own view. The nearest: a pane of the frame may
+	// show another session (a lesson beside the chat it is about).
+	const shown = element.closest("[data-coding-session], [data-transcript-session]");
+	const session = shown?.getAttribute("data-transcript-session") ?? shown?.getAttribute("data-coding-session");
+	const pane = element.closest("[data-subagents-pane]");
+	// A pane around the session itself is another session's subagent.
+	const own = pane !== null && (shown === null || shown.contains(pane));
 	return {
-		// The coding app's frame (also one another app places), else the session's own view.
-		session: (marked("data-coding-session") ?? marked("data-transcript-session")) as SessionId | undefined,
-		conversation: marked("data-subagents-pane") as ConversationKey | undefined,
+		session: (session ?? undefined) as SessionId | undefined,
+		conversation: ((own ? pane.getAttribute("data-subagents-pane") : null) ?? undefined) as ConversationKey | undefined,
 	};
 }

@@ -32,7 +32,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 - **[`model-shortlist`](plugins/model-shortlist/)** (`chrisbyboston.model-shortlist`) — Choose which models the model pickers list, instead of every model your providers offer.
 - **[`provider-usage`](plugins/provider-usage/)** (`chrisbyboston.provider-usage`) — Shows remaining quotas, Google AI Studio prepaid balances and monthly project caps, reset countdowns, extra usage/credits and available reset grants for your signed-in inference providers in a title bar chip, modal, `⌘K` command and read-only session agent tool.
 - **[`model-relay`](plugins/model-relay/)** (`chrisbyboston.model-relay`) — For developing plugins: lets a test Pi on the same machine use the model providers signed in to this one, which sends the requests itself, so no key or token leaves it.
-- **[`learn`](plugins/learn/)** (`chrisbyboston.learn`) — A chat app that teaches any subject, concept or repository, with interactive widgets in line with the words.
+- **[`learn`](plugins/learn/)** (`chrisbyboston.learn`) — A chat app that teaches any subject, concept or repository, with interactive widgets in line with the words. **Learn** under any answer opens a lesson about it in a pane beside the chat (needs `answer-actions`).
 - **[`dictation`](plugins/dictation/)** (`chrisbyboston.dictation`) — A microphone button beside **+** in the composer that dictates prompts through a speech-to-text service of your own.
 - **[`bookmarks`](plugins/bookmarks/)** (`chrisbyboston.bookmarks`) — Your X bookmarks via the official X API v2 (OAuth 2.0 PKCE) as an X-style feed; press any post to start a private chat with its full text, links, article, quote, and media already attached.
 

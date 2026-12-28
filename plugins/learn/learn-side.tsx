@@ -1,7 +1,7 @@
 // What opens beside a lesson: a file its words name, the steps of an answer, a thing. The lesson provides the area every
 // part of the transcript opens in (`SessionSideProvider`); without one a press on a file's chip does nothing. On a wide
-// screen a pane at the right, on a phone a page over the lesson that Back closes. Nothing opens unasked: a visual stays
-// among the words.
+// screen a pane at the right, on a phone a page over the lesson that Back closes; a lesson that is in a pane itself has
+// no room for another, so there it covers the lesson. Nothing opens unasked: a visual stays among the words.
 
 import { IconButton, Skeleton } from "@earendil-works/elanor-react";
 import type { SessionId, ThingId } from "@earendil-works/pi-roam/v1";
@@ -39,16 +39,18 @@ type Entry = Extract<SessionPart, { readonly slot: "side" }>;
 const PAGE = "side";
 const NONE: SideViews = [];
 
-/** `children` (the lesson) with what it opens beside it; `onOpen` hears whether anything is. */
+/** `children` (the lesson) with what it opens beside it (`covers`: over it); `onOpen` hears whether anything is. */
 export function LessonSide({
 	session,
 	conversation,
+	covers,
 	onOpen,
 	children,
 }: {
 	readonly session: SessionId;
 	readonly conversation: ConversationKey | undefined;
-	readonly onOpen: (open: boolean) => void;
+	readonly covers: boolean;
+	readonly onOpen: ((open: boolean) => void) | undefined;
 	readonly children: ReactNode;
 }) {
 	const narrow = useNarrowViewport();
@@ -81,8 +83,8 @@ export function LessonSide({
 	);
 
 	const open = views.length > 0;
-	useLayoutEffect(() => onOpen(open), [open, onOpen]);
-	useEffect(() => () => onOpen(false), [onOpen]);
+	useLayoutEffect(() => onOpen?.(open), [open, onOpen]);
+	useEffect(() => () => onOpen?.(false), [onOpen]);
 
 	// A phone's page is a sheet, so Back closes it. Unfolding ends the sheet and keeps what it showed.
 	const sheet = useSheet();
@@ -104,10 +106,11 @@ export function LessonSide({
 	const close = useCallback(() => (page ? sheet.close() : setViews(NONE)), [page, sheet]);
 
 	const shown = views.at(-1);
+	const over = narrow || covers;
 	return (
 		<SessionSideProvider value={side}>
 			<div className={styles.lessonArea}>
-				<div className={styles.lesson} inert={narrow && open}>
+				<div className={styles.lesson} inert={over && open}>
 					{children}
 				</div>
 				{shown === undefined ? null : (
@@ -116,7 +119,7 @@ export function LessonSide({
 						close={close}
 						conversation={conversation}
 						entry={shown.kind === "part" ? entries.find((each) => each.part === shown.part) : undefined}
-						narrow={narrow}
+						over={over}
 						onPiece={(piece, how) => {
 							if (shown.kind !== "part") return;
 							const each = entries.find((entry) => entry.part === shown.part)?.tabs === "each";
@@ -131,13 +134,13 @@ export function LessonSide({
 	);
 }
 
-/** The view shown, under a bar with its name: Back to the one before it, Close (a phone's one arrow does both). */
+/** The view shown, under a bar with its name: Back to the one before it, Close (over the lesson, one arrow does both). */
 function SidePane({
 	view,
 	entry,
 	session,
 	conversation,
-	narrow,
+	over,
 	back,
 	close,
 	onPiece,
@@ -146,7 +149,7 @@ function SidePane({
 	readonly entry: Entry | undefined;
 	readonly session: SessionId;
 	readonly conversation: ConversationKey | undefined;
-	readonly narrow: boolean;
+	readonly over: boolean;
 	readonly back: (() => void) | undefined;
 	readonly close: () => void;
 	readonly onPiece: OnPiece;
@@ -156,9 +159,9 @@ function SidePane({
 	const [thingName, setThingName] = useState<string>();
 	const title =
 		view.kind === "thing" ? thingName : entry === undefined ? undefined : (entry.tabTitle(view.piece) ?? text(entry.title));
-	const leave = narrow ? (back ?? close) : back;
+	const leave = over ? (back ?? close) : back;
 	return (
-		<section aria-label={title} className={styles.side} data-learn-side="">
+		<section aria-label={title} className={styles.side} data-learn-side="" data-over={over ? "" : undefined}>
 			<header className={styles.sideBar}>
 				{leave === undefined ? null : (
 					<IconButton aria-label={t("back")} className={styles.sideBtn} hierarchy="tertiary" onClick={leave}>
@@ -166,7 +169,7 @@ function SidePane({
 					</IconButton>
 				)}
 				<span className={styles.sideTitle}>{title}</span>
-				{narrow ? null : (
+				{over ? null : (
 					<IconButton aria-label={t("close")} className={styles.sideBtn} hierarchy="tertiary" onClick={close}>
 						<CloseIcon />
 					</IconButton>

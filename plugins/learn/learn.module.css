@@ -158,8 +158,14 @@
 	background: var(--semantic-color-background-canvas);
 }
 
+/* A pane beside a chat grows with what is in it: the lesson has the pane's height instead, and scrolls inside. */
+.streamPane[data-in-pane] {
+	contain: size;
+}
+
 /* The lesson and what is open beside it (learn-side.tsx). */
 .lessonArea {
+	position: relative;
 	display: flex;
 	flex: 1;
 	min-inline-size: 0;
@@ -223,13 +229,18 @@
 	container-type: inline-size;
 }
 
+/* Over the lesson, where that is in a pane itself. */
+.side[data-over] {
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	border: none;
+}
+
 /* On a phone, a page over the lesson and its bar, clear of a camera as that bar is. */
 @media (width < 48rem) {
-	.side {
+	.side[data-over] {
 		position: fixed;
-		inset: 0;
-		z-index: 20;
-		border: none;
 	}
 
 	.sideBar {
@@ -440,4 +451,10 @@
 /* Hide Learn chats (`TutorKind`) from the Coding app's sidebar rail (CSP-safe: no inline `<style>`). */
 :global([data-coding-rail]) :global([data-learn-hidden="true"]) {
 	display: none;
+}
+
+/* Why the Learn button under an answer opened nothing, beside it. */
+.answerError {
+	color: var(--semantic-color-text-negative);
+	font-size: 12px;
 }

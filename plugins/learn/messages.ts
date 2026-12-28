@@ -9,6 +9,8 @@ export const messages = learnPlugin.messages({
 		whatToLearn: "What do you want to learn?",
 		composerPlaceholder: "Ask about any concept, subject, or repo…",
 		newChat: "New",
+		learnAnswer: "Learn",
+		learnAnswerStarting: "Starting a lesson…",
 		sessionName: "New lesson",
 		tutorTitle: "Visual tutor",
 		tickRead: "Use tutor mode",
