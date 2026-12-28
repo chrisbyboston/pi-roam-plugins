@@ -19,7 +19,6 @@ node --test \
 	fork-chat/test/naming.test.ts \
 	fork-chat/test/entries.property.test.ts \
 	fork-chat/test/orchestrator.test.ts \
-	github-mcp/test/expiry.property.test.ts \
 	slack-mcp/test/oauth.property.test.ts \
 	slack-mcp/test/unreads.test.ts \
 	handoff-chat/test/prompt.property.test.ts \
@@ -58,7 +57,9 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	fork-chat/test/e2e.test.ts \
 	fork-chat/test/browser.test.ts \
 	fork-chat/test/subagent.browser.test.ts \
+	github-mcp/test/expiry.property.test.ts \
 	github-mcp/test/e2e.test.ts \
+	github-mcp/test/races.test.ts \
 	github-mcp/test/browser.test.ts \
 	slack-mcp/test/e2e.test.ts \
 	slack-mcp/test/browser.test.ts \

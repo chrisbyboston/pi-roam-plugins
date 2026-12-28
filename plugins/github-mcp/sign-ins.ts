@@ -5,9 +5,18 @@
 //
 // Signing in makes the account's MCP server, if it has none, where the account was made. An admin may move or share that
 // server; it stays so. Signing out leaves it, signed out; deleting it signs out; deleting the account deletes it.
+//
+// An account's changes run one at a time (`inTurn`), as each writes the store, the vault and the MCP server in steps: a
+// sign-in's cleanup would drop the token another one just kept. The one that can't wait its turn is the server's
+// deletion (`serverGone`): a sign-in making the server again, and the account's deletion, wait for it. So until it ends
+// no token of the account is of use, and it drops them all. A sign-in names its server first, then signs in only while
+// it is still named: stopped anywhere, it leaves no account signed in without a server. A token the vault took and no
+// account names (a sign-in stopped between the two) goes at the turn's end, or after a crash at the next start
+// (`settle`).
 
 import {
-	type Ctx,
+	BACKGROUND_CONTEXT,
+	type Context,
 	contribute,
 	type FacetHost,
 	invalid,
@@ -17,13 +26,14 @@ import {
 	nul,
 	obj,
 	type PiRoamPrincipal,
+	reportError,
 	type Static,
 	str,
 	union,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { McpServerId, McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeThing, Things, thingIdFor } from "@earendil-works/pi-roam/v1/server";
 import { type McpSignInSource, McpSignInSources } from "@earendil-works/pi-roam/v1/server/mcp";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { Account, AccountId } from "./contract.ts";
@@ -68,6 +78,8 @@ export const SignIns = githubPlugin.local("sign-ins", {
 		signOut: method(obj({ account: AccountId })),
 		/** MCP server `server` of `account` was deleted: the account signs out. */
 		serverGone: method(obj({ account: AccountId, server: McpServerId })),
+		/** Puts right what a stop left of `account`: its MCP server deleted with nobody told, a token it doesn't name. */
+		settle: method(obj({ account: AccountId })),
 		/** The token in plain text; `null` while signed out, or where this Pi can't open it (a restore without its key). */
 		token: method(obj({ account: AccountId }), union([str(), nul()])),
 	},
@@ -76,6 +88,12 @@ export const SignIns = githubPlugin.local("sign-ins", {
 /** The name of `account`'s sign-in source, and the key its MCP server is made under: made again, it is the same thing. */
 const sourceOf = (account: AccountId) => `${githubPlugin.id("account")}/${account}`;
 const serverKeyOf = (account: AccountId) => `${githubPlugin.id("server")}/${account}`;
+
+/** Runs `change` of `account` once those asked before it ended. */
+const inTurn = <T>(account: AccountId, ctx: Context, change: () => Promise<T>): Promise<T> => {
+	const signal = ctx.abortSignal;
+	return navigator.locks.request(sourceOf(account), signal === undefined ? {} : { signal }, change);
+};
 
 /** What each MCP server is named: its tools' names start `mcp__github__` wherever it is the nearest. */
 const SERVER_NAME = "github";
@@ -90,11 +108,28 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 			const things = self.get(Things, {});
 			const kept = (account: AccountId) => document.value.accounts[account];
 			/** Changes `account` as kept; nothing once it is gone. */
-			const change = (account: AccountId, to: Partial<Kept>, ctx: Ctx<PiRoamPrincipal>) =>
+			const change = (account: AccountId, to: Partial<Kept>, ctx: Context) =>
 				self.tx(async (tx) => {
 					const now = (await tx.draft(document)).accounts[account];
 					if (now !== undefined) Object.assign(now, to);
 				}, ctx);
+			/** Drops every token of `account` but the one it is signed in with, also once the caller left. In its turn only. */
+			const dropOthers = async (account: AccountId) => {
+				const secret = kept(account)?.signedIn?.secret;
+				const tokens = secret === undefined ? [] : [secret];
+				await secrets.keepOnly({ thing: account, tokens }, BACKGROUND_CONTEXT);
+			};
+			/**
+			 * Signs `account` out, its MCP server `server` deleted: to the end, also once the caller left. Safe to repeat: Pi
+			 * asks again after a failure, the account signed out already or not.
+			 */
+			const forgetServer = async (account: AccountId, server: McpServerId) => {
+				await self.tx(async (tx) => {
+					const now = (await tx.draft(document)).accounts[account];
+					if (now?.server === server) Object.assign(now, { server: null, signedIn: null });
+				}, BACKGROUND_CONTEXT);
+				await secrets.keepOnly({ thing: account }, BACKGROUND_CONTEXT);
+			};
 			return {
 				accounts: self.derive([document], ([{ accounts }]) => accounts),
 				add: async ({ account, home }, ctx) => {
@@ -103,45 +138,76 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					}, ctx);
 					return null;
 				},
-				remove: async ({ account }, ctx) => {
-					const server = kept(account)?.server ?? null;
-					if (server !== null && (await things.nameOf({ thing: server }, ctx)) !== null)
-						await things.remove({ thing: server }, ctx);
-					await self.tx(async (tx) => {
-						delete (await tx.draft(document)).accounts[account];
-					}, ctx);
-					return null;
-				},
+				remove: ({ account }, ctx) =>
+					inTurn(account, ctx, async () => {
+						// By its key: a first sign-in that stopped halfway made it, and never said so.
+						const server = thingIdFor(await things.pi({}, ctx), McpServerKind, serverKeyOf(account));
+						if ((await things.nameOf({ thing: server }, ctx)) !== null)
+							await things.remove({ thing: server }, ctx);
+						await self.tx(async (tx) => {
+							delete (await tx.draft(document)).accounts[account];
+						}, ctx);
+						return null;
+					}),
 				signIn: async ({ account: thing, token }, ctx) => {
-					const home = kept(thing)?.home;
-					if (home === undefined) throw invalid("args", `github-mcp: no account ${thing}`);
+					// Before its turn: GitHub slow to answer keeps no other change waiting.
 					const account = await accountOf(token, ctx);
-					// Before the token is kept: a make that fails leaves the sign-in as it was.
-					const input = { transport: { kind: "http" as const, url: mcpUrl() }, source: sourceOf(thing) };
-					const by = { kind: "plugin", plugin: githubPlugin.name } as const;
-					const key = serverKeyOf(thing);
-					const made = await makeThing(
-						things,
-						McpServerKind,
-						{ workspace: home, name: SERVER_NAME, input, by, key },
-						ctx,
-					);
-					const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
-					await change(thing, { server: made.thing, signedIn: { account, secret } }, ctx);
-					await secrets.keepOnly({ thing, tokens: [secret] }, ctx);
+					return inTurn(thing, ctx, async () => {
+						const home = kept(thing)?.home;
+						if (home === undefined) throw invalid("args", `github-mcp: no account ${thing}`);
+						// Before the token is kept: a make that fails leaves the sign-in as it was.
+						const input = { transport: { kind: "http" as const, url: mcpUrl() }, source: sourceOf(thing) };
+						const by = { kind: "plugin", plugin: githubPlugin.name } as const;
+						const key = serverKeyOf(thing);
+						const { thing: server } = await makeThing(
+							things,
+							McpServerKind,
+							{ workspace: home, name: SERVER_NAME, input, by, key },
+							ctx,
+						);
+						await change(thing, { server }, ctx);
+						/** Refuses once the server is deleted: `serverGone` may have come before the account named it, or still come. */
+						const checkServer = async () => {
+							if (kept(thing)?.server === server && (await things.nameOf({ thing: server }, ctx)) !== null)
+								return;
+							await forgetServer(thing, server);
+							throw invalid("args", `github-mcp: ${thing}'s MCP server was deleted during the sign-in`, {
+								message: messages.message("serverDeleted"),
+							});
+						};
+						await checkServer();
+						// The write and the cleanup end whatever becomes of the caller: what is dropped depends on what was written.
+						try {
+							const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
+							await self.tx(async (tx) => {
+								const now = (await tx.draft(document)).accounts[thing];
+								if (now?.server === server) now.signedIn = { account, secret };
+							}, BACKGROUND_CONTEXT);
+						} finally {
+							await dropOthers(thing);
+						}
+						await checkServer();
+						return null;
+					});
+				},
+				signOut: ({ account }, ctx) =>
+					inTurn(account, ctx, async () => {
+						await change(account, { signedIn: null }, BACKGROUND_CONTEXT);
+						await dropOthers(account);
+						return null;
+					}),
+				serverGone: async ({ account, server }) => {
+					await forgetServer(account, server);
 					return null;
 				},
-				signOut: async ({ account }, ctx) => {
-					await change(account, { signedIn: null }, ctx);
-					await secrets.keepOnly({ thing: account }, ctx);
-					return null;
-				},
-				serverGone: async ({ account, server }, ctx) => {
-					if (kept(account)?.server !== server) return null;
-					await change(account, { server: null, signedIn: null }, ctx);
-					await secrets.keepOnly({ thing: account }, ctx);
-					return null;
-				},
+				settle: ({ account }, ctx) =>
+					inTurn(account, ctx, async () => {
+						const server = kept(account)?.server ?? null;
+						if (server !== null && (await things.nameOf({ thing: server }, ctx)) === null)
+							await forgetServer(account, server);
+						await dropOthers(account);
+						return null;
+					}),
 				token: async ({ account }, ctx) => {
 					const secret = kept(account)?.signedIn?.secret;
 					if (secret === undefined) return null;
@@ -178,13 +244,21 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 				await signIns.serverGone({ account, server }, ctx);
 			},
 		});
-		object.on(signIns.accounts, ({ value }) => {
+		let settled = false;
+		object.on(signIns.accounts, ({ value }, ctx) => {
 			const before = accounts.value;
 			accounts.set(value);
 			// Only when an account comes or goes: Pi reconnects every server with a source when the list changes.
 			const ids = Object.keys(value) as AccountId[];
 			if (ids.length !== Object.keys(before).length || ids.some((account) => before[account] === undefined))
 				sources.set(ids.map(sourceFor));
+			// Once, now that a server's deletion finds its source: one before that told nobody.
+			if (settled) return;
+			settled = true;
+			for (const account of ids)
+				signIns
+					.settle({ account }, ctx)
+					.catch((error: unknown) => reportError(`github-mcp: ${account} was not settled`, error, ctx));
 		});
 		object.contribute(McpSignInSources, sources);
 	});

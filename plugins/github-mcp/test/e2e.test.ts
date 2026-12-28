@@ -200,7 +200,8 @@ test("e2e: another token takes over a connection in use; a refused one, and othe
 			await until(mcp.status!, ({ kind }) => kind !== "connected", within("the old connection's end", own));
 			await until(mcp.status!, ({ kind }) => kind === "connected", within("the new connection", own));
 			assert.ok(github.asked.some(({ method, token }) => method === "tools/list" && token === THIRD));
-			assert.ok(!github.asked.some(({ token }) => token === OTHER), "the other connection goes on");
+			const again = github.asked.some(({ method, token }) => method === "initialize" && token === OTHER);
+			assert.ok(!again, "the other connection goes on");
 		}),
 	);
 	await withAccount(server, owner, kestrel, (held, own) =>

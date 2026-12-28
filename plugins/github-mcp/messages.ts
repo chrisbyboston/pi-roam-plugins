@@ -30,5 +30,8 @@ export const messages = githubPlugin.messages({
 		refusedToken: "GitHub refused that token. It may be mistyped, expired or revoked.",
 		unreachable: "GitHub couldn't be reached to check the token. Try again.",
 		githubFailed: (status: number) => `GitHub couldn't check the token (HTTP ${status}). Try again.`,
+
+		// What a sign-in can meet here
+		serverDeleted: "The account's MCP server was deleted during the sign-in. Sign in again.",
 	},
 });
