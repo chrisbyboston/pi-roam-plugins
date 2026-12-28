@@ -502,6 +502,35 @@ test("e2e: deleting the MCP server while a rotating token refresh is held signs 
 	await eventually(() => !slack.signedIn().includes("Dotterel"), "renewed token revoked at Slack after serverGone");
 });
 
+test("e2e: deleting the MCP server while the first sign-in is held at publish signs out and revokes the grant", async (t) => {
+	const at = await freshProject(t, "FirstDelete");
+	const kindOf = () => withAccount(server, owner, at, async (account) => account.connection!.value.kind);
+	const holdWhoAmI = slack.hold("whoAmI");
+	let vault: ReturnType<typeof slowVault> | undefined;
+	try {
+		await approve(await start(at, DOTTEREL));
+		await holdWhoAmI.entered;
+		vault = slowVault();
+		holdWhoAmI.release();
+		await vault.stored;
+
+		const store = await thingsStore(server.host, ctx);
+		const { thing, workspace } = await serverIn(at.workspace);
+		await store.remove({ thing, workspace }, ctx);
+		vault.answer();
+	} finally {
+		holdWhoAmI.release();
+		vault?.restore();
+	}
+	// Drain `inLine` via `cancelSignIn` (a no-op on an already-signed-in account) so `publish` has completely settled.
+	await withAccount(server, owner, at, (account, own) => account.cancelSignIn!({}, own));
+	assert.equal(await kindOf(), "signedOut", "account must not end signed in with a deleted MCP server");
+	assert.equal(await tokenOf(at), null, "vault must hold no token");
+	assert.deepEqual(await serversIn(at.workspace), []);
+	await eventually(() => !slack.signedIn().includes("Dotterel"), "uncommitted grant revoked at Slack");
+});
+
+
 test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async (t) => {
 	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
 	const kestrel = await freshProject(t, "Kestrel", KESTREL);
