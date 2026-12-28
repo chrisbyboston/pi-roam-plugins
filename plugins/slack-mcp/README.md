@@ -15,6 +15,10 @@ The project's agents (and projects below it) now have Slack's tools as `mcp__sla
 
 Slack lets only internal and Marketplace apps use its MCP server, and an internal app belongs to one workspace: each organization needs an app of its own, and may need an admin there to approve it. Add each organization's account in its own project, not at Global: an account serves its project and everything below, so one at Global reaches every project.
 
+## Unread messages
+
+Slack's own tools don't tell what you have read, so the plugin adds three of its own: `unreads`, `conversation_info` and `mark_read`. Slack tells the read state of one conversation at a time, about fifty a minute, so `unreads` finds the conversations active in the last 7 days (`days`: up to 90) through Slack's search and checks those. It answers within 90 seconds, and says how far back it looked and which conversations it didn't check. Slack hands out the messages of about five conversations a minute beside searches: of the others with something new it gives the name alone. Replies inside threads aren't counted.
+
 ## Signing out
 
 **Sign out**, deleting the account or its MCP server, or changing the Client ID also cancels the token at Slack (`auth.revoke`); if Slack doesn't confirm, the account's settings say so. Slack gives one person one token per app, so while another account here is signed in as you through the same app, the token stays until the last one signs out. Another program using the same app as you (Codex, Claude Code) is signed out too: give it an app of its own.

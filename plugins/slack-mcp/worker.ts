@@ -4,7 +4,7 @@
 
 import { agentTool, arr, bool, defineFacet, invalid, num, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { defineTool, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
-import { AccountKind, ConversationReadStateSchema, UnreadsResultSchema } from "./contract.ts";
+import { AccountKind, ConversationReadStateSchema, Days, UnreadsResultSchema } from "./contract.ts";
 import { slackPlugin } from "./plugin.ts";
 
 const namespace = {
@@ -29,7 +29,7 @@ export default defineFacet((_host, self) => {
 			name: agentTool(slackPlugin.name, "unreads"),
 			namespace,
 			description:
-				'Scans every Slack conversation the signed-in user belongs to (or the specific `channels` IDs passed) and returns conversations with unread messages after `last_read` (plus DMs reporting `unread_count > 0`). Never-opened channels (`last_read === "0000000000.000000"`) are listed separately.',
+				"Returns the signed-in user's Slack conversations with unread messages after `last_read` (plus DMs reporting `unread_count > 0`). Checks the conversations active in the last `days` (7 unless given, up to 90), found through Slack's search, or only the `channels` IDs passed. Slack allows about 50 checks a minute, so the rest are listed by ID in `notChecked`, and `searchedBackTo` says since when each kind (`im`, `mpim`, `channels`) was searched (`null`: not searched, or not fully): older unread messages may exist, so say so when it matters. `listedAll` false: Slack didn't list every conversation in time, so there are more than those told. `hasMore` with no `unreadMessages`: there is something new, perhaps only replies in threads, but Slack gave no messages in time (it allows about 5 such reads a minute): pass those as `channels` a minute later to read them. To look further, raise `days` or pass some of `notChecked` as `channels`, about 40 at a time. Never-opened channels are listed separately; replies inside threads aren't counted.",
 			parameters: obj({
 				account: opt(str()),
 				channels: opt(arr(str({ min: 1, max: 64 }))),
@@ -37,19 +37,13 @@ export default defineFacet((_host, self) => {
 				excludeArchived: opt(bool()),
 				excludeMuted: opt(bool()),
 				messagesPerChannel: opt(num()),
+				days: opt(Days),
 			}),
 			structuredOutputSchema: UnreadsResultSchema,
 			replay: "safe",
-			execute: async (
-				{ account, channels, types, excludeArchived, excludeMuted, messagesPerChannel },
-				_api,
-				context,
-			) => {
+			execute: async ({ account, ...asked }, _api, context) => {
 				const held = pick(account);
-				const result = await held.ref.unreads!(
-					{ channels, types, excludeArchived, excludeMuted, messagesPerChannel },
-					context as never,
-				);
+				const result = await held.ref.unreads!(asked, context as never);
 				return {
 					output: [{ type: "text", text: JSON.stringify(result) }],
 					structuredOutput: result,

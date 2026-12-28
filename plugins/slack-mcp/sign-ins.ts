@@ -30,7 +30,7 @@ import { makeThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/ser
 import { OAUTH_CALLBACK_PATH, OAuthReturnReceiver } from "@earendil-works/pi-roam/v1/server/auth";
 import { type McpSignInSource, McpSignInSources } from "@earendil-works/pi-roam/v1/server/mcp";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { Account, AccountId, ConversationReadStateSchema, UnreadsResultSchema } from "./contract.ts";
+import { Account, AccountId, ConversationReadStateSchema, Days, UnreadsResultSchema } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { slackPlugin } from "./plugin.ts";
 import {
@@ -102,7 +102,7 @@ export const SignIns = slackPlugin.local("sign-ins", {
 		serverGone: method(obj({ account: AccountId, server: McpServerId })),
 		/** Fresh bearer access token; `null` while signed out or unavailable. Refreshes single-flight when needed. */
 		token: method(obj({ account: AccountId }), union([str(), nul()])),
-		/** Scans every joined conversation (or specific `channels`) for unread messages after `last_read`. */
+		/** Checks the recently active conversations (or the given `channels`) for unread messages after `last_read`. */
 		unreads: method(
 			obj({
 				account: AccountId,
@@ -111,6 +111,7 @@ export const SignIns = slackPlugin.local("sign-ins", {
 				excludeArchived: opt(bool()),
 				excludeMuted: opt(bool()),
 				messagesPerChannel: opt(num()),
+				days: opt(Days),
 			}),
 			UnreadsResultSchema,
 		),
@@ -460,16 +461,9 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				},
 				token: async ({ account }) => freshToken(account),
-				unreads: async ({ account, channels, types, excludeArchived, excludeMuted, messagesPerChannel }, ctx) => {
+				unreads: async ({ account, ...asked }, ctx) => {
 					const token = await requireToken(account);
-					return findUnreads(token, {
-						channels,
-						types,
-						excludeArchived,
-						excludeMuted,
-						messagesPerChannel,
-						signal: ctx.abortSignal,
-					});
+					return findUnreads(token, { ...asked, signal: ctx.abortSignal });
 				},
 				conversationInfo: async ({ account, channel }, ctx) => {
 					const token = await requireToken(account);

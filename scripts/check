@@ -21,6 +21,7 @@ node --test \
 	fork-chat/test/orchestrator.test.ts \
 	github-mcp/test/expiry.property.test.ts \
 	slack-mcp/test/oauth.property.test.ts \
+	slack-mcp/test/unreads.test.ts \
 	handoff-chat/test/prompt.property.test.ts \
 	handoff-chat/test/lineage.property.test.ts \
 	handoff-chat/test/orchestrator.test.ts \

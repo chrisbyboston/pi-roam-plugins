@@ -37,17 +37,27 @@ export const UnreadConversationSchema = obj({
 	unreadCount: union([num(), nul()]),
 	unreadCountDisplay: union([num(), nul()]),
 	unreadMessages: arr(UnreadMessageSchema),
+	/** There are more unread messages than these; with none, Slack gave none in time. */
 	hasMore: bool(),
 });
 
-/** Result of scanning the user's joined conversations for unread messages. */
+/** What a check for unread messages found, and what it left out. */
 export const UnreadsResultSchema = obj({
 	checkedAt: str(),
 	scanned: num(),
 	unread: arr(UnreadConversationSchema),
 	neverOpened: arr(obj({ id: str(), name: str(), type: str() })),
 	errors: arr(obj({ id: str(), name: str(), error: str() })),
+	/** By kind, since when every conversation with a message was looked for (`null`: not searched). */
+	searchedBackTo: obj({ im: union([str(), nul()]), mpim: union([str(), nul()]), channels: union([str(), nul()]) }),
+	/** The conversations not checked, by ID. */
+	notChecked: arr(str()),
+	/** Whether Slack listed every conversation in time; else there are some neither checked nor in `notChecked`. */
+	listedAll: bool(),
 });
+
+/** How many days back `unreads` looks for active conversations. */
+export const Days = num({ min: 1, max: 90 });
 
 /** Read state of a single Slack conversation from `conversations.info`. */
 export const ConversationReadStateSchema = obj({
@@ -108,7 +118,7 @@ export const AccountKind = slackPlugin.thing("account", {
 		cancelSignIn: method(obj({})),
 		/** Forgets the user tokens while keeping the Slack app credentials; leaves the MCP server signed out. */
 		signOut: method(obj({})),
-		/** Lists every joined conversation (or specific `channels`) with unread messages after `last_read`. */
+		/** Lists the recently active conversations (or of the given `channels`) with unread messages after `last_read`. */
 		unreads: method(
 			obj({
 				channels: opt(arr(str({ min: 1, max: 64 }))),
@@ -116,6 +126,7 @@ export const AccountKind = slackPlugin.thing("account", {
 				excludeArchived: opt(bool()),
 				excludeMuted: opt(bool()),
 				messagesPerChannel: opt(num()),
+				days: opt(Days),
 			}),
 			UnreadsResultSchema,
 		),
