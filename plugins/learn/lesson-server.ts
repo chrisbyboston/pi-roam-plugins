@@ -12,7 +12,6 @@ import {
 	forbidden,
 	invalid,
 	type PersonId,
-	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type SessionId,
 	sessionOf,
@@ -78,7 +77,7 @@ export function serveLessons(host: FacetHost<PiRoamPrincipal>): void {
 								return worker.readUpTo({ ...of, timestamp }, server);
 							},
 							make: async () => {
-								const library = await inTurn("library", () => libraryFor(by, server));
+								const library = await inTurn("library", () => libraryFor(by, session, server));
 								const { model: own, location } = await setupOf({ session, agentThing, conversation }, server);
 								const model = own ?? (await nearestDefaults(library, server)).model;
 								if (model === null)
@@ -150,23 +149,32 @@ async function isLive(lesson: SessionId, server: Server): Promise<boolean> {
 	return found.some(({ workspace, archived }) => workspace === lesson && !archived);
 }
 
-/** The Learn library, made where there is none yet, once `by` may make a lesson in it. */
-async function libraryFor(by: Person, server: Server): Promise<WorkspaceId> {
+/**
+ * The Learn library `by` may make a lesson in, of those in the places from Global down to `session`, made in the first of
+ * them they may make one in where there is none: Global's; for a guest, theirs.
+ */
+async function libraryFor(by: Person, session: SessionId, server: Server): Promise<WorkspaceId> {
 	const refused = () => forbidden("learn: no lesson here", { message: messages.message("cantStartHere") });
 	const mayMake = async (workspace: WorkspaceId, kind: string) => {
 		const gives = await server.get(Gives, { workspace, callerKey: callerKeyOf(by) });
 		return gives.answers.value[workspace]?.makes?.some((made) => made === kind) === true;
 	};
-	const root = await server.get(Workspace, { workspace: PI_WORKSPACE });
-	const pi = root.info.value.workspace;
-	const children = await root.children.watch(server);
-	await children.stop();
-	const kept = children.value.rows.find((row) => row.kind === LearnLibrary.name && row.presence.kind === "present");
-	if (kept !== undefined) {
-		if (!(await mayMake(kept.workspace, SessionWorkspace.name))) throw refused();
-		return kept.workspace;
+	const places: WorkspaceId[] = [];
+	let at = (await server.get(Workspace, { workspace: session })).info.value.parent;
+	while (at !== null) {
+		places.unshift(at);
+		at = (await server.get(Workspace, { workspace: at })).info.value.parent;
 	}
-	if (!(await mayMake(pi, LearnLibrary.name))) throw refused();
-	const made = { workspace: pi, name: "Learn", input: {}, by };
+	for (const place of places) {
+		const children = await (await server.get(Workspace, { workspace: place })).children.watch(server);
+		await children.stop();
+		for (const row of children.value.rows)
+			if (row.kind === LearnLibrary.name && (await mayMake(row.workspace, SessionWorkspace.name)))
+				return row.workspace;
+	}
+	let within: WorkspaceId | undefined;
+	for (const place of places) if (within === undefined && (await mayMake(place, LearnLibrary.name))) within = place;
+	if (within === undefined) throw refused();
+	const made = { workspace: within, name: "Learn", input: {}, by };
 	return (await makeWorkspace(await server.get(Things, {}), LearnLibrary, made, server)).workspace;
 }

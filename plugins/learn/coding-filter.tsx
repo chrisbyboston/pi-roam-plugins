@@ -1,13 +1,14 @@
-// Hides the dedicated `LearnLibrary` container workspace row from Coding's sidebar rail so Learn
-// and Coding stay cleanly separated — O(1), watching only Root's children instead of every session.
+// Hides the row of the reader's `LearnLibrary` from Coding's sidebar rail so Learn
+// and Coding stay cleanly separated — O(1), watching only the children of the place it is in instead of every session.
 // Uses a CSP-safe data attribute (`data-learn-hidden="true"`) paired with a rule in `learn.module.css`.
 
-import { type ChildRow, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
+import type { ChildRow } from "@earendil-works/pi-roam/v1";
 import { useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useMemo } from "react";
 import { LearnLibrary } from "./contract.ts";
+import { useOwnPlace } from "./own-place.ts";
 
-const PI_READ = ["children"] as const;
+const CHILDREN = ["children"] as const;
 
 function isLibrary(row: ChildRow): boolean {
 	return row.kind === LearnLibrary.name;
@@ -29,16 +30,16 @@ function applyHidden(hiddenIds: ReadonlySet<string>): void {
 }
 
 export function CodingRailFilter() {
-	const pi = useWorkspace(PI_WORKSPACE, PI_READ);
+	const own = useWorkspace(useOwnPlace(), CHILDREN);
 
 	const hiddenIds = useMemo<ReadonlySet<string>>(() => {
 		const set = new Set<string>();
-		if (pi.kind !== "ready") return set;
-		for (const row of pi.held.data.children.rows) {
+		if (own.kind !== "ready") return set;
+		for (const row of own.held.data.children.rows) {
 			if (isLibrary(row)) set.add(row.workspace);
 		}
 		return set;
-	}, [pi]);
+	}, [own]);
 
 	useEffect(() => {
 		const observer = new MutationObserver(() => {

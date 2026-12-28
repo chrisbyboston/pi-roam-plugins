@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.11.0]
+
+- A guest, who has a role in a project and none in Global, has a Learn of their own in that project, also for Learn under an answer. They see no lessons in Global.
+- The first lesson ever starts on the first send, in place of an error.
+
 ## [0.10.0]
 
 - **Learn** under every finished answer, in any chat: opens a lesson about that answer in a pane at the chat's right, on a phone as a tab. Pressed again it opens the same lesson.

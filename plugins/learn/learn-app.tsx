@@ -1,14 +1,7 @@
 // The Learn app view (`chrisbyboston.learn.app`): a calm, single-column explorable-explanation
-// studio backed by its own dedicated `LearnLibrary` workspace (`Root → Learn → <lessons>`).
+// studio backed by the reader's own `LearnLibrary` workspace (`Learn → <lessons>`, where `useOwnPlace` says).
 
-import {
-	type ChildRow,
-	type Context,
-	PI_WORKSPACE,
-	type SessionId,
-	sessionOf,
-	type WorkspaceId,
-} from "@earendil-works/pi-roam/v1";
+import { type ChildRow, type Context, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -44,10 +37,12 @@ import styles from "./learn.module.css";
 import { DRAWER, LearnDrawer, LearnSidebar, useRailCollapsed } from "./learn-rail.tsx";
 import { LessonView } from "./lesson-view.tsx";
 import { messages } from "./messages.ts";
+import { useOwnPlace } from "./own-place.ts";
 import { shortTitleFromParts } from "./short-title.ts";
+import { useWhenKnown } from "./when-known.ts";
 
-const PI_READ = ["info", "children"] as const;
-const LIBRARY_READ = ["info", "children"] as const;
+const PARENT_READ = ["info", "children"] as const;
+const LIBRARY_READ = ["children"] as const;
 const SESSION_INFO = ["info"] as const;
 /** The width (px) from which the sidebar, a lesson and what is open beside it all fit. */
 const ROOM_FOR_ALL = 1280;
@@ -72,7 +67,7 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const narrow = useNarrowViewport();
-	const pi = useWorkspace(PI_WORKSPACE, PI_READ);
+	const parent = useWorkspace(useOwnPlace(), PARENT_READ);
 	const [kept, setKept] = useRailCollapsed();
 	// While something is open beside a lesson and both need the room, the sidebar is its icons.
 	const [tucked, setTucked] = useState(false);
@@ -89,9 +84,9 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const main = useRef<HTMLElement>(null);
 
 	const libraryRow = useMemo(() => {
-		if (pi.kind !== "ready") return undefined;
-		return pi.held.data.children.rows.find(isPresentLibrary);
-	}, [pi]);
+		if (parent.kind !== "ready") return undefined;
+		return parent.held.data.children.rows.find(isPresentLibrary);
+	}, [parent]);
 
 	const libraryId = libraryRow?.workspace;
 	const library = useWorkspace(libraryId, LIBRARY_READ);
@@ -113,20 +108,20 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 		return <AppCannotShow app={LearnApp} target={focus} />;
 	}
 
-	const piId = pi.kind === "ready" ? pi.held.data.info.workspace : undefined;
+	const parentId = parent.kind === "ready" ? parent.held.data.info.workspace : undefined;
 	const lessonTitle =
 		sessionInfo.kind === "ready" && sessionInfo.held.data.info.present ? sessionInfo.held.data.info.name : "";
 
-	// Make sessions directly inside the dedicated LearnLibrary when it exists (else create it first under Root).
-	const startParentId = libraryId ?? piId;
+	// Make sessions directly inside the dedicated LearnLibrary when it exists (else create it first in `useOwnPlace`'s).
+	const startParentId = libraryId ?? parentId;
 	const libraryMake = library.kind === "ready" ? library.held.can.make : undefined;
-	const piMake = pi.kind === "ready" ? pi.held.can.make : undefined;
+	const parentMake = parent.kind === "ready" ? parent.held.can.make : undefined;
 	const rail = {
-		pi: piId,
+		parent: parentId,
 		library: libraryId,
 		lessons,
 		shown: activeSessionId,
-		error: pi.kind === "unavailable" || library.kind === "unavailable" ? t("piUnavailable") : undefined,
+		error: parent.kind === "unavailable" || library.kind === "unavailable" ? t("piUnavailable") : undefined,
 		sheet,
 	};
 
@@ -173,16 +168,16 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 								// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
 								title={!narrow && collapsed ? lessonTitle : undefined}
 							/>
-						) : pi.kind === "failed" ? (
+						) : parent.kind === "failed" ? (
 							<div className={styles.startWrap}>
-								<ErrorLine text={pi.error} />
+								<ErrorLine text={parent.error} />
 							</div>
-						) : pi.kind === "ready" && startParentId !== undefined ? (
+						) : parent.kind === "ready" && startParentId !== undefined ? (
 							<StartChatView
 								defaultsPlace={startParentId}
 								libraryId={libraryId}
 								libraryMake={libraryMake}
-								piMake={piMake}
+								parentMake={parentMake}
 								onStarted={(session) => {
 									links.open({ kind: "workspace", workspace: session }, { kind: "app", app: LearnApp });
 								}}
@@ -195,19 +190,22 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	);
 }
 
-type MakeHandle = Extract<ReturnType<typeof useWorkspace<typeof PI_READ>>, { kind: "ready" }>["held"]["can"]["make"];
+type MakeHandle = Extract<
+	ReturnType<typeof useWorkspace<typeof LIBRARY_READ>>,
+	{ kind: "ready" }
+>["held"]["can"]["make"];
 
 function StartChatView({
 	defaultsPlace,
 	libraryId,
 	libraryMake,
-	piMake,
+	parentMake,
 	onStarted,
 }: {
 	readonly defaultsPlace: WorkspaceId;
 	readonly libraryId: WorkspaceId | undefined;
 	readonly libraryMake: MakeHandle;
-	readonly piMake: MakeHandle;
+	readonly parentMake: MakeHandle;
 	readonly onStarted: (session: SessionId) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -239,7 +237,8 @@ function StartChatView({
 		[defaultsPlace, models, shownModel],
 	);
 
-	const canStart = libraryId !== undefined ? libraryMake !== undefined : piMake !== undefined;
+	const make = useWhenKnown(libraryMake);
+	const canStart = libraryId !== undefined ? libraryMake !== undefined : parentMake !== undefined;
 
 	const send = async (parts: readonly SendPart[], _how: SendHow, context: Context, handOver?: HandOver) => {
 		if (shownModel == null) {
@@ -247,14 +246,11 @@ function StartChatView({
 			throw new Error(t("chooseModelFirst"));
 		}
 
-		// Require the dedicated LearnLibrary workspace (auto-created on mount when missing).
-		if (libraryId === undefined || libraryMake === undefined) {
-			if (piMake === undefined) throw new Error(t("cantStartHere"));
-			await piMake.makeWorkspace({ kind: LearnLibrary.name, name: t("app"), input: {} }, context);
-			throw new Error(t("cantStartHere"));
-		}
-
-		const { workspace } = await libraryMake.makeWorkspace(
+		if (!canStart) throw new Error(t("cantStartHere"));
+		if (libraryId === undefined)
+			await parentMake?.makeWorkspace({ kind: LearnLibrary.name, name: t("app"), input: {} }, context);
+		// A library just made is held a moment later.
+		const { workspace } = await (await make(context)).makeWorkspace(
 			{
 				kind: SessionWorkspace.name,
 				name: shortTitleFromParts(parts, t("sessionName")),

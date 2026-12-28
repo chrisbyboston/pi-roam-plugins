@@ -15,7 +15,8 @@ has. Come back later for the answer, or to keep talking.
 
 ## How agents handle todos
 
-The first todo makes the place **Todos** in Global. Its agents get everything set in Global, and the instructions **How to
+The first todo makes the place **Todos** in Global; a guest's, who has a role in a project and none in Global, in that
+project, shared with whoever else is in it. Its agents get everything set in Global, and the instructions **How to
 handle todos** in its settings, which you can edit. They ask agents to start right away, and to save a skill when you say
 how a kind of todo should be handled from then on.
 

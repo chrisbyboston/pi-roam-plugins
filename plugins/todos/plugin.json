@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.todos",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Todos",
 	"description": "A todo list where every todo is a chat with an agent that starts on it at once. Type one from any page.",
 	"requires": ["pi.chrome", "pi.coding", "pi.prompt", "pi.providers", "pi.sessions", "pi.transcript"]

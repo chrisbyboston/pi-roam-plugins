@@ -39,6 +39,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 - **[`dictation`](plugins/dictation/)** (`chrisbyboston.dictation`) — A microphone button beside **+** in the composer that dictates prompts through a speech-to-text service of your own.
 - **[`bookmarks`](plugins/bookmarks/)** (`chrisbyboston.bookmarks`) — Your X bookmarks via the official X API v2 (OAuth 2.0 PKCE) as an X-style feed; press any post to start a private chat with its full text, links, article, quote, and media already attached.
 - **[`todos`](plugins/todos/)** (`chrisbyboston.todos`) — A todo list where every todo is a chat with an agent that starts on it at once. Type one from any page with `Ctrl+J` / `⌘J`.
+- **[`guest-home`](plugins/guest-home/)** (`chrisbyboston.guest-home`) — Someone with a role in a project or chat, and none in Global, starts in Coding there instead of on a Home listing apps they can't use.
 
 ## Checks
 
