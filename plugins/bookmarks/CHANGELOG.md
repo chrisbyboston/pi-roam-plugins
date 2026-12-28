@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.3] - 2026-12-27
+
+- Show the latest save first even when an earlier bookmark is unavailable. Refresh returns to the top. Label publication dates separately from save order.
+
 ## [0.1.2] - 2026-12-27
 
 - Fix missing avatars, images, video posters and playback. Give each media element a Pi URL for that file and sign-in, and check Bookmarks access on every request.

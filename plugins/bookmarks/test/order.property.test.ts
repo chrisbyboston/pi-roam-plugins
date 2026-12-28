@@ -172,3 +172,17 @@ test("an answer that never reaches the kept order takes nothing away", () => {
 	// Bookmarked again, a deep one at the top must not take the ones between with it.
 	assert.equal(caughtUp([...kept, "e", "f"], ["f", "a"]), false);
 });
+
+test("the newest confirmed save stays above unavailable cached entries without losing them", () => {
+	for (let gap = 1; gap <= 30; gap++) {
+		const hidden = Array.from({ length: gap }, (_, i) => `hidden-${i}`);
+		const shown = Array.from({ length: 25 }, (_, i) => `confirmed-${i}`);
+		const before = [...hidden, ...shown, "older"];
+		const options = { unavailable: new Set(hidden), whole: false };
+		const next = withNewest(before, shown, options);
+		assert.equal(next[0], shown[0]);
+		assert.deepEqual(next.filter((id) => !options.unavailable.has(id)), [...shown, "older"]);
+		assert.deepEqual(next.filter((id) => options.unavailable.has(id)), hidden);
+		assert.deepEqual(withNewest(next, shown, options), next);
+	}
+});

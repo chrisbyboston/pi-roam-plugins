@@ -39,10 +39,15 @@ export function Feed({
 	const { t } = useMessages(messages);
 	const { connection, posts, older, reading, problem, chats } = account.data;
 	const read = account.can.read;
+	const feed = useRef<HTMLElement>(null);
 	const refresh = useAction(account);
 	const signedIn = connection.kind === "signedIn";
 	const { run } = refresh;
-	const look = (now: boolean) => run(async (ctx) => read?.refresh({ now }, ctx));
+	const look = (now: boolean) => {
+		// Refresh takes the reader to the latest save. A background check never interrupts their reading.
+		if (now) feed.current?.scrollTo({ top: 0 });
+		return run(async (ctx) => read?.refresh({ now }, ctx));
+	};
 	// What was bookmarked since: asked for as the feed opens, and as the reader comes back to it.
 	const lookNow = useRef(look);
 	lookNow.current = look;
@@ -56,14 +61,14 @@ export function Feed({
 	const counts = useMemo(() => countsOf(chats.rows, live), [chats, live]);
 	const empty = posts.rows.length === 0;
 	return (
-		<section aria-label={t("app")} className={styles.feed} data-bookmarks-feed="">
+		<section aria-label={t("app")} className={styles.feed} data-bookmarks-feed="" ref={feed}>
 			<header className={styles.feedHead}>
 				<IconButton aria-label={t("home")} hierarchy="tertiary" onClick={() => navigate(homePath([]))}>
 					<HomeIcon />
 				</IconButton>
 				<div className={styles.feedTitle}>
 					<h1>{t("app")}</h1>
-					{signedIn ? <span className={styles.quiet}>@{connection.username}</span> : null}
+					{signedIn ? <span className={styles.quiet}>{t("saveOrder", connection.username)}</span> : null}
 				</div>
 				{signedIn ? (
 					<IconButton

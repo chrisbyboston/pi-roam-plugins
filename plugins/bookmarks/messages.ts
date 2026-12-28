@@ -12,6 +12,8 @@ export const messages = bookmarksPlugin.messages({
 		tickEdit: "Sign in to X",
 		home: "Home",
 		refresh: "Check X for new bookmarks",
+		saveOrder: (username: string) => `Latest saves first · @${username}`,
+		posted: (date: string) => `Posted ${date}`,
 		settings: "Settings",
 		close: "Close",
 		back: "Back",

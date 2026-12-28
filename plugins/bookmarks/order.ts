@@ -83,7 +83,9 @@ export function withNewest(
 		return false;
 	};
 	const after = new Map<string | undefined, string[]>();
-	let anchor: string | undefined;
+	// Keep an unavailable prefix just below X's confirmed head when the answer starts with an existing bookmark.
+	const head = seen[0];
+	let anchor = head !== undefined && met.has(head) ? head : undefined;
 	const below: string[] = [];
 	order.forEach((id, at) => {
 		if (met.has(id)) anchor = id;

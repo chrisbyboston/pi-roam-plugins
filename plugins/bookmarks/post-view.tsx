@@ -262,7 +262,7 @@ function Byline({ post }: { readonly post: InnerPost }) {
 			<Handle author={post.author} />
 			<span className={styles.quiet}>·</span>
 			<a className={styles.time} href={post.url} rel="noreferrer" target="_blank" title={`${t("openOnX")}: ${longTime(post.at, locale)}`}>
-				{shortTime(post.at, Date.now(), locale)}
+				{t("posted", shortTime(post.at, Date.now(), locale))}
 			</a>
 		</div>
 	);

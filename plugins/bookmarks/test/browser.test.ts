@@ -13,6 +13,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, openPage, owner, person } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 import { resetFieldProbe } from "../x-client.ts";
+import { signIn } from "./signed-in.ts";
 import { CLIENT, OTHER, photo, saved, standInX } from "./stand-in-x.ts";
 
 const home = "/?app=pi.home.app";
@@ -276,6 +277,42 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 	} finally {
 		await opened.close(ctx);
 		model.close();
+		await x.close();
+		delete process.env.BOOKMARKS_X_STAND_IN;
+	}
+});
+
+test("Chromium: Refresh returns to the latest saves, even when the latest save is an older post", async () => {
+	const ctx = BACKGROUND_CONTEXT;
+	const x = await standInX();
+	process.env.BOOKMARKS_X_STAND_IN = x.origin;
+	x.saved = Array.from({ length: 50 }, (_, i) => saved(String(900 - i), `Post ${i}`));
+	const opened = await openPage({ plugins: plugins("bookmarks"), leaveOut: ["onboarding"], as: owner, viewport: DESKTOP }, ctx);
+	const { browser, server } = opened;
+	const feed = `document.querySelector('[data-bookmarks-feed]')`;
+	const first = `document.querySelector('[data-bookmark]')`;
+	try {
+		await signIn(server);
+		await opened.open("/?app=chrisbyboston.bookmarks.app");
+		await browser.wait(`${first}?.dataset.bookmark === '900'`);
+		await browser.evaluate(`document.querySelectorAll('[data-bookmark]')[8].scrollIntoView({ block: 'center' })`);
+		await browser.wait(`${feed}.scrollTop > 100`);
+
+		// Simulate saving a years-old post and moving a deep bookmark back to the top on X.
+		const again = x.saved.splice(34, 1)[0]!;
+		x.saved.unshift(saved("10", "Just saved", { created_at: "2018-01-03T12:00:00Z" }), again);
+		await browser.click("[data-bookmarks-refresh]");
+		await browser.wait(`${first}?.dataset.bookmark === '10' && !document.querySelector('[data-bookmarks-refresh]').disabled`);
+		const visible = await browser.evaluate<string[]>(`Array.from(document.querySelectorAll('[data-bookmark]'), row => row.dataset.bookmark)`);
+		assert.ok(visible.length >= 30);
+		assert.deepEqual(visible, x.saved.slice(0, visible.length).map((item) => item.tweet.id));
+		assert.equal(await browser.evaluate(`${feed}.scrollTop`), 0, "the latest bookmark is in view, not above the scroll position");
+		assert.match(await browser.text("[data-bookmarks-feed] header"), /Latest saves first/);
+		assert.match(await browser.text('[data-bookmark="10"]'), /Posted .*2018/);
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(browser.errors, []);
+	} finally {
+		await opened.close(ctx);
 		await x.close();
 		delete process.env.BOOKMARKS_X_STAND_IN;
 	}
