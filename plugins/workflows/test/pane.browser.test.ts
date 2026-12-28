@@ -210,12 +210,16 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 	assert.equal(paneSnapshot.hasAgentBtn, true, "shows step agent button");
 	assert.equal(paneSnapshot.desktopOverflow, false, "no horizontal overflow at desktop width");
 
-	// The chat says the same, and where to answer.
+	// The chat shows the question's own card, and nothing beside it.
 	const news = (what: string) =>
 		`[...document.querySelectorAll('[data-workflows-news="${what}"]')].map((e) => e.textContent)`;
-	const [asks, ...others] = (await opened.browser.evaluate(news("paused"))) as string[];
-	assert.match(asks!, /Confirm whether docs note goes in README\..*Inbox.*Workflows pane/s);
-	assert.deepEqual(others, []);
+	await waitPage(
+		opened.browser,
+		opened.server,
+		`document.querySelectorAll('[data-workflows-pause-form="r1"]').length === 1`,
+		"the question's card in the chat",
+	);
+	assert.deepEqual(await opened.browser.evaluate(news("paused")), []);
 
 	// Declining the Inbox question takes the question away, never the pane's answer field.
 	const [asking] = await waitForRuns(opened.server, session, () => true, "the paused run");

@@ -4,7 +4,7 @@
 //   and waits for the registration to apply in `readyAgent` before its first message goes out.
 // - Exposes start, status, message, change_plan, and stop tools under the plugin's namespace (`scope: "main"`).
 // - Bridges paused runs to Pi Roam Inbox requests so verified people answer directly with no agent in between.
-// - Tells the conversation that started a run when it pauses, finishes or is stopped (`news.ts`).
+// - Tells the conversation that started a run when it finishes or is stopped (`news.ts`).
 // - Serves `WorkflowRuns` to the Workflows side pane with live steps, evidence, reviews, pause info, and Stop.
 
 import { execFile } from "node:child_process";
@@ -477,11 +477,12 @@ export default defineFacet((host) => {
 				},
 			},
 			policy: async (action, input) => (await repositoryFor(input.run)).policy(action, input),
-			// Between steps nothing is said. The rest is only written down here: this runs inside the run's own commit.
+			// Only the end is said: a pause has its Inbox question, whose card the chat shows. It is only written down here,
+			// inside the run's own commit.
 			post: async (run, { kind, text }, { tx, conversationId, key }) => {
 				// What the cleanup left behind comes as a post of its own; it is said with the end instead, in one message.
-				if (kind === "progress" || key === `${run.id}:release`) return;
-				const left = kind === "paused" ? undefined : (await tx.doc(bundle.doc)).runs[run.id]?.released?.report;
+				if (kind === "progress" || kind === "paused" || key === `${run.id}:release`) return;
+				const left = (await tx.doc(bundle.doc)).runs[run.id]?.released?.report;
 				const data = { run: run.id, what: kind, text: [text, left].filter(Boolean).join(" ").slice(0, 20_000) };
 				(await tx.doc(Unsaid)).news.push({ key: `${run.key}:${key}`, conversation: conversationId, data });
 			},
@@ -813,16 +814,10 @@ export default defineFacet((host) => {
 				const unsaid = await tx.doc(Unsaid);
 				const at = unsaid.news.findIndex((one) => one.key === key);
 				if (at < 0) return;
-				const requestId = `workflow-news:${key}`;
-				if (data.what === "paused")
-					// Only shown: a person answers it, and the agent's prompt names the paused run whenever it works next.
-					await to?.admit(tx, { type: "write", requestId, entry: { kind: RunNews.kind, data } });
-				else {
-					const author = { kind: "plugin", plugin: workflowsPlugin.name, name: "Workflows" } as const;
-					const said = `Run ${data.run} ${data.what === "finished" ? "has finished" : "was stopped"}. ${data.text}\n\nTell the person what came of it.`;
-					const draft = inputDraft(author, said, [], { kind: RunNews.kind, data });
-					await to?.admit(tx, { ...draft, requestId, whenBusy: "steer" });
-				}
+				const author = { kind: "plugin", plugin: workflowsPlugin.name, name: "Workflows" } as const;
+				const said = `Run ${data.run} ${data.what === "finished" ? "has finished" : "was stopped"}. ${data.text}\n\nTell the person what came of it.`;
+				const draft = inputDraft(author, said, [], { kind: RunNews.kind, data });
+				await to?.admit(tx, { ...draft, requestId: `workflow-news:${key}`, whenBusy: "steer" });
 				unsaid.news.splice(at, 1);
 			}, BACKGROUND_CONTEXT);
 		};

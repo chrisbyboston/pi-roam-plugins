@@ -284,8 +284,3 @@
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
 }
-
-.newsAnswer {
-	margin: 0;
-	color: var(--semantic-color-text-secondary);
-}

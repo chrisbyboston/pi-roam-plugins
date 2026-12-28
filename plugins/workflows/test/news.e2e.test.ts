@@ -1,5 +1,5 @@
-// What the chat hears of a run it started, on a session's worker in this process: a pause is shown and wakes nobody, an
-// end reaches the agent, and each is said once however often the worker starts again.
+// What the chat hears of a run it started, on a session's worker in this process: nothing of a pause, which the Inbox
+// question's own card shows, and of an end once, however often the worker starts again.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -73,7 +73,7 @@ const heard = async (h: TestHarness, count: number) => {
 	return newsOf(h);
 };
 
-it("shows a pause without waking the agent, tells it of a stop, and says each once across restarts", async (t) => {
+it("leaves a pause to its Inbox question, and tells the agent of a stop once across restarts", async (t) => {
 	const { h, clone } = await setUp(t);
 	const definition = {
 		description: "Change",
@@ -89,33 +89,29 @@ it("shows a pause without waking the agent, tells it of a stop, and says each on
 	]);
 	await h.ask("Go.", ctx);
 
-	const [pause] = await heard(h, 1);
-	assert.match(pause!, /code needs you/);
-	await h.restart(ctx);
-	await (await main(h)).waitForIdle(ctx);
-	assert.equal((await newsOf(h)).length, 1, "a new worker does not repeat it");
-	assert.equal(await answersOf(h), 2, "a pause is for the person, so the agent answers nothing");
-
 	// A stop is told once the run has cleaned up, which needs the checkout.
 	clone();
 	await h.host.root(async (call) => {
 		const { runs, stopRun } = withTicks(await call.get(WorkflowRuns, { session: h.session }), "stop", "read")!;
-		await until(runs, ([run]) => run?.status === "paused", within("the paused run", call));
+		await until(runs, ([run]) => run?.paused?.request != null, within("the question of the paused run", call));
+		assert.deepEqual(await newsOf(h), [], "the question's card says it");
+		assert.equal(await answersOf(h), 2, "a pause is for the person, so the agent answers nothing");
 		await stopRun({ run: "r1" }, call);
 	}, ctx);
-	const [, stopped] = await heard(h, 2);
+	const [stopped] = await heard(h, 1);
 	assert.match(stopped!, /"what":"stopped"/);
 	assert.match(stopped!, /"kind":"plugin"/, "it is the plugin that says so");
 	await (await main(h)).waitForIdle(ctx);
 	assert.equal(await answersOf(h), 3, "the agent hears of the stop and answers");
 	await h.restart(ctx);
 	await (await main(h)).waitForIdle(ctx);
-	assert.equal((await newsOf(h)).length, 2);
+	assert.equal((await newsOf(h)).length, 1);
 });
 
 it("says what a worker left unsaid when it went, once", async (t) => {
 	const { h } = await setUp(t);
-	const data = { run: "r1", what: "paused", text: "code needs you: Shall I?" } as const;
+	const data = { run: "r1", what: "finished", text: "Merged it." } as const;
+	h.respond([fauxAssistantMessage([fauxText("It is merged.")])]);
 	const { durable } = await h.harness(ctx);
 	// Written down as the worker goes: nothing of it is said before the next one starts.
 	const written = durable.commit(
@@ -124,7 +120,8 @@ it("says what a worker left unsaid when it went, once", async (t) => {
 	);
 	await Promise.all([written, h.restart(ctx)]);
 	const [said] = await heard(h, 1);
-	assert.match(said!, /Shall I/);
+	assert.match(said!, /Merged it/);
+	await (await main(h)).waitForIdle(ctx);
 	await h.restart(ctx);
 	assert.equal((await newsOf(h)).length, 1);
 	assert.deepEqual((await (await h.harness(ctx)).durable.snapshot(Unsaid, ctx))?.news, []);

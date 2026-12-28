@@ -1,4 +1,4 @@
-// What the chat has still to hear about its runs. A run writes it down in the commit that pauses or ends it, and it goes
+// What the chat has still to hear about its runs. A run writes it down in the commit that ends it, and it goes
 // when the message is placed, in one commit too: a worker that dies in between leaves it to the next one, never twice.
 
 import { type ConversationId, defineDoc } from "@earendil-works/pi-roam/v1/worker";
