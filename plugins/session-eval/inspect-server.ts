@@ -62,8 +62,8 @@ const isArchived = async (server: Server, source: SessionId) =>
 	(await (await server.get(Things, {})).archivedOf({ workspaces: [source] }, server)).some((row) => row.archived);
 
 /**
- * Who may read an archived session's record: whoever could restore it and read it then. An archived session gives
- * nobody a role, so its parent's says it (Move there, which Restore needs), where an archive list would show it.
+ * Who may read an archived session's record: an Admin of the place it is in. Nobody holds a role in an archived session,
+ * so its own rows can't be asked; an Admin above has everything in it whatever they say, and anyone less might not.
  */
 async function archivedAccess(host: Host<PiRoamPrincipal>, person: PersonId, source: SessionId, server: Server) {
 	const parent = await host
@@ -78,8 +78,10 @@ async function archivedAccess(host: Host<PiRoamPrincipal>, person: PersonId, sou
 		.catch(() => undefined);
 	const callerKey = callerKeyOf({ kind: "person", person });
 	const gives = parent && (await server.get(Gives, { workspace: parent, callerKey })).answers.value[parent];
-	if (!gives || !gives.ticks.includes("move"))
-		throw forbidden("The source session is archived, and you can't restore it here. Ask someone who can.");
+	if (!gives || !gives.ticks.includes("share"))
+		throw forbidden(
+			"The source session is archived. Only an Admin of its place can inspect it until it is restored.",
+		);
 }
 
 async function privateChat(server: Server, person: PersonId, session: SessionId) {

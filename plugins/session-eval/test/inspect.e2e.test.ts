@@ -9,6 +9,7 @@ import {
 	type PersonId,
 	type SessionId,
 	Workspace,
+	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -277,7 +278,7 @@ test("root causes: the call, reasoning and instructions behind a failure, and wh
 	}
 });
 
-test("archived: subagents and the session itself stay readable, unchanged, by who could restore it", async () => {
+test("archived: subagents and the session itself stay readable, unchanged, by an Admin", async () => {
 	const fixture = join(import.meta.dirname, "../../../test-support/subagent-fixture");
 	const names = plugins("answer-actions", "fork-chat", "session-eval");
 	const server = await testServer({ plugins: [...names, fixture] }, ctx);
@@ -321,6 +322,23 @@ test("archived: subagents and the session itself stay readable, unchanged, by wh
 		const read = (q: Query) => readAs(inspector, q);
 		const live = await read({ view: "failures", conversation: subagent });
 		assert.ok("json" in live && live.json.includes("plum-318"), "an archived subagent of a live session");
+		// A fork inherits main's history, whose work is main's: only its own answer counts, two seconds long.
+		await server.host.root(async (root) => {
+			const forkedAt = (await readChat(server, source)).at(-1)!.oldId;
+			const conversation = await (await root.get(FixtureWorker, { session: source })).fork({ at: forkedAt }, root);
+			const access = await root.get(SessionAccess, { session: source, callerKey: callerKeyOf(by) });
+			const thing = access.answer.value!.agentThing as AgentThingId;
+			const agent = await root.get(AgentKind.contract, { workspace: source, thing });
+			const own = { model: model!, location: agent.location.value, forkedAt };
+			await withTicks(agent, "spawn")!.addAgent({ conversation, name: "branch", ...own }, root);
+			const answer = entriesOf([{ assistant: "Looked at it." }]);
+			Object.assign((answer[0]!.model as object[])[0]!, { durationMs: 2000 });
+			const seed = await root.get(ForkWorker, { session: source });
+			await seed.seedPage({ conversation, entries: answer, idMap: [] }, root);
+			const worker = await root.get(InspectWorker, { session: source });
+			const { conversations } = JSON.parse(await worker.read({ view: "summary", conversation }, root)).result;
+			assert.deepEqual([conversations[0].requests, conversations[0].elapsedMs], [1, 2000]);
+		}, ctx);
 		await assert.rejects(
 			() => read({ view: "trace", conversation: "9999" as ConversationKey }),
 			/No conversation|not found/,
@@ -328,13 +346,10 @@ test("archived: subagents and the session itself stay readable, unchanged, by wh
 		const summary = await read({ view: "summary" });
 		assert.ok("json" in summary);
 		const { all, conversations } = JSON.parse(summary.json).result;
-		assert.deepEqual([all.conversations, all.failed, all.calls], [2, 1, 1]);
+		assert.deepEqual([all.conversations, all.failed, all.calls], [3, 1, 1]);
 		assert.deepEqual(
-			conversations.map((c: { name: string; failed: number }) => [c.name, c.failed]),
-			[
-				["main", 0],
-				["helper", 1],
-			],
+			Object.fromEntries(conversations.map((c: { name: string; failed: number }) => [c.name, c.failed])),
+			{ main: 0, helper: 1, branch: 0 },
 		);
 
 		// Someone who made an inspector as an Editor of Pi, and has since kept only the session itself.
@@ -351,6 +366,18 @@ test("archived: subagents and the session itself stay readable, unchanged, by wh
 			await withTicks(await c.get(Workspace, { workspace: pi }), "share")!.unsetRole({ party }, c);
 		}, ctx);
 		assert.ok("json" in (await readAs(others, { view: "trace" })), "an Editor of the live session reads it");
+		// An Editor of Pi, who could restore the source, but only a Viewer in it.
+		const lesser = { kind: "person", person: "00000000-0000-4000-8000-000000000003" as PersonId } as const;
+		const give = (workspace: WorkspaceId, role: "editor" | "viewer") =>
+			server.host.root(async (c) => {
+				const at = withTicks(await c.get(Workspace, { workspace }), "share")!;
+				await at.setRole({ party: lesser, role }, c);
+			}, ctx);
+		await give(pi, "editor");
+		const third = await server.client({ ...lesser, name: "Viewer" }, ctx);
+		const viewers = await third.root(async (c) => (await c.get(Inspector, {})).ask(ask, c), ctx);
+		await give(source, "viewer");
+		await assert.rejects(() => readAs(viewers, { view: "trace" }), /needs Editor/);
 
 		const archive = (archived: boolean) =>
 			client.root(async (c) => {
@@ -360,7 +387,8 @@ test("archived: subagents and the session itself stay readable, unchanged, by wh
 		await archive(true);
 		for (let i = 0; i < 100 && (await server.workers(ctx))[source]; i++) await sleep(100);
 		assert.deepEqual(await read({ view: "failures" }), { archived: source });
-		await assert.rejects(() => readAs(others, { view: "failures" }), /can't restore it/);
+		await assert.rejects(() => readAs(others, { view: "failures" }), /Only an Admin/);
+		await assert.rejects(() => readAs(viewers, { view: "failures" }), /Only an Admin/);
 		const store = join(dir, "store.sqlite");
 		const before = await readFile(store);
 		const folder = await mkdtemp(join(dirname(dir), "inspector-"));

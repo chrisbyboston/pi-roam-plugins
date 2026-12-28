@@ -18,7 +18,7 @@ The inspector has the normal Pi tools for its location **plus** `inspect_session
 
 ### How diagnostics work
 
-The inspector asks for fresh snapshots, not a copy of the whole conversation or a background stream. The server binds one private inspector to each person and source, checks access on every read, and gets the data from the source worker using the public harness API. The tool doesn’t take a session ID. It defaults to the source’s main conversation and can inspect any subagent by conversation key, archived ones too.
+The inspector asks for fresh snapshots, not a copy of the whole conversation or a background stream. The server binds one private inspector to each person and source, checks access on every reading (a large result’s later pages are of the reading they began with), and gets the data from the source worker using the public harness API. The tool doesn’t take a session ID. It defaults to the source’s main conversation and can inspect any subagent by conversation key, archived ones too.
 
 | View | What the agent can check |
 | --- | --- |
@@ -36,7 +36,7 @@ The model can call the tool directly or from Code Mode: `const {result} = await 
 
 `failures`, `search` and `trace` go through up to 1,024 entries a call. Repeat with `before: result.before` until it is null, even if a page has nothing (`after`, oldest first). `after` alone gives what is new since an entry. `failures` checks recorded error flags, not whether a successful command’s output describes a problem; `search` finds those.
 
-**An archived source** stays readable for whoever could restore it. Its work is frozen, so the inspector takes a copy of its store into its own private folder and opens that read-only. The original is never written or resumed. The names of its subagents aren’t in its record.
+**An archived source** stays readable for an Admin of the place it is in: nobody holds a role in an archived session itself. Its work is frozen, so the inspector takes a copy of its store into its own private folder and opens that read-only. The original is never written or resumed. The names of its subagents aren’t in its record.
 
 Results leave out only image data and the opaque data providers use to resume a response, and say so in their place. They include the model’s reasoning, as Session Info does. Prompts, reasoning and tool output can contain sensitive text: requested evidence becomes part of the inspector chat and is sent to its selected model. Context sizes are estimates (four characters per token, excluding images); reported usage comes from the provider.
 

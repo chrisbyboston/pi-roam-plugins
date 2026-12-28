@@ -1,5 +1,6 @@
 // A result as JSON, and the pages the model reads it in. What is left out says so in its place: an image's or a
 // buffer's bytes, and a provider's opaque data for resuming a response (signatures, encrypted reasoning).
+import { invalid } from "@earendil-works/pi-roam/v1";
 import { PAGE } from "./inspect-contract.ts";
 
 /** The content blocks that carry a provider's opaque data. */
@@ -51,14 +52,17 @@ const KEPT = 8;
 
 /**
  * A result for who asked: a script takes it as one value, a model a page of it. All pages of a result are of one
- * reading (`read`), as a running session changes between two; gone with the process, a later page is read anew.
+ * reading (`read`), as a running session changes between two; once it is gone, the model starts over.
  */
 export function pager() {
 	const kept = new Map<string, string>();
 	return async (query: object, offset: number, caller: "model" | "tools", read: () => Promise<string>) => {
 		if (caller === "tools") return { text: "", value: JSON.parse(await read()) };
 		const key = JSON.stringify(query);
-		const json = (offset > 0 ? kept.get(key) : undefined) ?? (await read());
+		const earlier = offset > 0 ? kept.get(key) : undefined;
+		if (offset > 0 && earlier === undefined)
+			throw invalid("args", "That result is no longer kept. Read it again from the start, without offset.");
+		const json = earlier ?? (await read());
 		kept.delete(key);
 		kept.set(key, json);
 		if (kept.size > KEPT) kept.delete(kept.keys().next().value!);

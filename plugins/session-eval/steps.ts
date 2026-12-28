@@ -27,7 +27,11 @@ export function argsOf(args: unknown): string {
 
 /** The calls a script or another tool made inside `m`: Code Mode records them in `details.calls`. */
 export function nestedOf(m: ToolResultMessage): readonly Nested[] {
-	if (m.nestedCalls) return m.nestedCalls.calls as unknown as readonly Nested[];
+	if (m.nestedCalls)
+		return m.nestedCalls.calls.map(({ arguments: args, argumentsBytes, ...c }) => ({
+			...c,
+			args: args === undefined ? `[${argumentsBytes ?? 0} bytes, not recorded]` : argsOf(args),
+		}));
 	const calls = (m.details as { calls?: unknown } | undefined)?.calls;
 	return m.toolName === "codemode" && Array.isArray(calls) ? (calls as Nested[]) : [];
 }

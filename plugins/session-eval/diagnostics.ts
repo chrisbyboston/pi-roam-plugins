@@ -278,10 +278,13 @@ async function measure(thread: Conversation, detail: boolean, ctx: Context) {
 	let [first, last, answeredAt, waited, peak, output]: (number | undefined)[] = [];
 	const args = new Map<string, string>();
 	for await (const e of entriesOf(thread, { order: "oldest" }, ctx)) {
+		// A fork's history begins with its parent's: that work is the parent's.
+		if (e.conversationId !== thread.id) continue;
 		if (e.kind === "pi.compaction" || e.kind === "pi.reset") total.compactions++;
 		for (const m of e.model ?? []) {
 			if (m.role === "system") continue;
-			first ??= m.timestamp - (m.role === "assistant" ? (m.durationMs ?? 0) : 0);
+			// An answer's time is its request's start; a tool result's is its end.
+			first ??= m.timestamp;
 			last = Math.max(last ?? 0, m.timestamp + (m.role === "assistant" ? (m.durationMs ?? 0) : 0));
 			if (m.role === "user" && INPUTS.has(e.kind)) {
 				total.inputs++;
