@@ -8,14 +8,14 @@
 
 import type { AppId, SessionId } from "@earendil-works/pi-roam/v1";
 import {
+	CallSplitIcon,
 	ChevronRightIcon,
 	createPortal,
 	KeyboardArrowDownIcon,
-	SubdirectoryArrowRightIcon,
 	useLinks,
 } from "@earendil-works/pi-roam/v1/web";
 import type { RailRow } from "@earendil-works/pi-roam/v1/web/coding";
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import type { SidequestRow } from "./contract.ts";
 import { SidequestPane } from "./contract.web.ts";
 import { sidebarNesting } from "./lineage.ts";
@@ -220,20 +220,32 @@ export function SidequestRailTree() {
 	);
 }
 
+function formatAge(createdAt: number): string {
+	const minutes = Math.max(0, Math.floor((Date.now() - createdAt) / 60_000));
+	if (minutes < 1) return "now";
+	if (minutes < 60) return `${minutes}m`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return `${hours}h`;
+	return `${Math.floor(hours / 24)}d`;
+}
+
 function SidequestBranch({
 	items,
 	childrenByParent,
 	rowsBySession,
 	folded,
 	onToggle,
+	depth = 1,
 }: {
 	readonly items: readonly SidequestRow[];
 	readonly childrenByParent: ReadonlyMap<SessionId, readonly SidequestRow[]>;
 	readonly rowsBySession: ReadonlyMap<SessionId, SidequestRow>;
 	readonly folded: ReadonlySet<SessionId>;
 	readonly onToggle: (session: SessionId) => void;
+	readonly depth?: number;
 }) {
 	const links = useLinks();
+	const currentPath = typeof window === "undefined" ? "" : window.location.pathname;
 	return (
 		<div className={styles.treeRoot} role="group">
 			{items.map((item) => {
@@ -257,10 +269,14 @@ function SidequestBranch({
 					{ kind: "workspace", workspace: hostTarget },
 					{ kind: "app", app: CODING_APP, ...(piece.length > 0 ? { piece } : {}) },
 				);
+				const isActive = currentPath.includes(item.session);
 
 				return (
 					<div className={styles.treeItem} data-sidequest-node={item.session} key={item.session} role="treeitem">
-						<div className={styles.treeRow}>
+						<div
+							className={`${styles.treeRow} ${isActive ? styles.treeRowActive : ""}`}
+							style={{ "--sq-depth": depth } as CSSProperties}
+						>
 							{hasChildren ? (
 								<button
 									aria-expanded={!isFolded}
@@ -272,11 +288,12 @@ function SidequestBranch({
 									{isFolded ? <ChevronRightIcon /> : <KeyboardArrowDownIcon />}
 								</button>
 							) : (
-								<span aria-hidden className={styles.treeSpacer}>
-									<SubdirectoryArrowRightIcon />
+								<span aria-hidden className={styles.treeLead}>
+									<CallSplitIcon />
 								</span>
 							)}
 							<a
+								aria-current={isActive ? "page" : undefined}
 								className={styles.treeLink}
 								data-sidequest-tree-link={item.session}
 								href={href}
@@ -290,13 +307,20 @@ function SidequestBranch({
 								}}
 								title={item.name}
 							>
-								{item.status === "summarizing" ? <span aria-hidden className={styles.statusDot} /> : null}
 								<span className={styles.treeName}>{item.name}</span>
 							</a>
+							<span className={styles.treeEnd}>
+								{item.status === "summarizing" ? (
+									<span aria-label="Summarizing" className={styles.statusDot} />
+								) : (
+									formatAge(item.createdAt)
+								)}
+							</span>
 						</div>
 						{hasChildren && !isFolded ? (
 							<SidequestBranch
 								childrenByParent={childrenByParent}
+								depth={depth + 1}
 								folded={folded}
 								items={grandChildren}
 								onToggle={onToggle}
