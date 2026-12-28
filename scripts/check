@@ -42,8 +42,7 @@ run_layer() {
 	local files=()
 	mapfile -t files <<<"$raw"
 	echo "==> Running $label (${#files[@]} files, timeout ${timeout_ms}ms)"
-	# A test that timed out may leave its Pi and page open; without force-exit the run would then never end.
-	exec_with_pi_roam --test --test-force-exit --test-timeout="$timeout_ms" "$@" "${files[@]}"
+	exec_with_pi_roam --test --test-timeout="$timeout_ms" "$@" "${files[@]}"
 }
 
 py_raw="$(discover_nonempty python)"

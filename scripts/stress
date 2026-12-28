@@ -19,4 +19,4 @@ fi
 
 mapfile -t stress_files <<<"$stress_raw"
 echo "==> Running stress tests (${#stress_files[@]} files, timeout 120000ms)"
-exec_with_pi_roam --test --test-force-exit --test-timeout=120000 "${stress_files[@]}"
+exec_with_pi_roam --test --test-timeout=120000 "${stress_files[@]}"
