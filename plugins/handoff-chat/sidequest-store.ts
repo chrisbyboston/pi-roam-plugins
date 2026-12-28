@@ -11,7 +11,7 @@ import type { EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type SessionId, withCancel } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { useHeld } from "@earendil-works/pi-roam/v1/web";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import { type SidequestRow, SidequestView } from "./contract.ts";
 import { insertColumnAfter, removeColumn } from "./lineage.ts";
 
@@ -338,14 +338,45 @@ export function useSidequestStrip(): SidequestStripHandle | undefined {
 const EMPTY_PARAMS = {};
 const VERSION_READ = ["version"] as const;
 
-let latestRowsBySession = new Map<SessionId, SidequestRow>();
+type DirectorySnapshot = {
+	readonly rows: readonly SidequestRow[];
+	readonly bySession: ReadonlyMap<SessionId, SidequestRow>;
+	readonly version: number;
+	readonly refreshSeq: number;
+	readonly loading: boolean;
+	readonly fetchedKey: string | undefined;
+};
 
-/** Lookup a sidequest row from the most recently loaded client snapshot (used by `CodingRailActions.appliesTo`). */
+let directorySnapshot: DirectorySnapshot = {
+	rows: [],
+	bySession: new Map(),
+	version: 0,
+	refreshSeq: 0,
+	loading: true,
+	fetchedKey: undefined,
+};
+let activeDirectoryKey: string | undefined;
+let activeDirectoryCancel: (() => void) | undefined;
+let directorySubscribers = 0;
+
+/** Lookup a sidequest row from the shared directory snapshot (used by `CodingRailActions.appliesTo`). */
 export function getCachedSidequest(session: SessionId): SidequestRow | undefined {
-	return latestRowsBySession.get(session);
+	return directorySnapshot.bySession.get(session);
 }
 
-/** Subscribe to all caller-visible sidequests reactively via `SidequestView.version`. */
+function refreshDirectory(): void {
+	directorySnapshot = {
+		...directorySnapshot,
+		refreshSeq: directorySnapshot.refreshSeq + 1,
+		fetchedKey: undefined,
+	};
+	emit();
+}
+
+/**
+ * Subscribe to the single shared sidequest directory snapshot (`SidequestView.list`),
+ * deduplicated across every mounted `HandoffButton`, `SidequestPaneView`, and `SidequestRailTree`.
+ */
 export function useSidequestList(): {
 	readonly rows: readonly SidequestRow[];
 	readonly version: number;
@@ -355,40 +386,67 @@ export function useSidequestList(): {
 	const hold = useHeld(SidequestView, EMPTY_PARAMS, VERSION_READ);
 	const ready = hold.kind === "ready" ? hold.held : undefined;
 	const version = ready?.data.version ?? 0;
-	const [rows, setRows] = useState<readonly SidequestRow[]>([]);
-	const [loading, setLoading] = useState(true);
-	const [manualTick, setManualTick] = useState(0);
+
+	useSyncExternalStore(subscribe, () => snapshotVersion, () => 0);
+	const refreshSeq = directorySnapshot.refreshSeq;
+
+	useEffect(() => {
+		directorySubscribers += 1;
+		return () => {
+			directorySubscribers = Math.max(0, directorySubscribers - 1);
+			if (directorySubscribers === 0 && activeDirectoryCancel !== undefined) {
+				activeDirectoryCancel();
+				activeDirectoryCancel = undefined;
+				activeDirectoryKey = undefined;
+			}
+		};
+	}, []);
 
 	useEffect(() => {
 		if (ready === undefined) return;
-		let cancelled = false;
+		const key = `${version}:${refreshSeq}`;
+		if (directorySnapshot.fetchedKey === key || activeDirectoryKey === key) return;
+		if (activeDirectoryCancel !== undefined) {
+			activeDirectoryCancel();
+			activeDirectoryCancel = undefined;
+		}
+		activeDirectoryKey = key;
 		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
+		activeDirectoryCancel = cancel;
 		ready.plain
 			.list({}, context)
 			.then((next) => {
-				if (!cancelled) {
-					latestRowsBySession = new Map(next.map((row) => [row.session, row]));
-					setRows(next);
-					setLoading(false);
-				}
+				if (activeDirectoryKey !== key) return;
+				activeDirectoryKey = undefined;
+				activeDirectoryCancel = undefined;
+				directorySnapshot = {
+					rows: next,
+					bySession: new Map(next.map((row) => [row.session, row])),
+					version,
+					refreshSeq: directorySnapshot.refreshSeq,
+					loading: false,
+					fetchedKey: key,
+				};
+				emit();
 			})
 			.catch((error) => {
-				if (!cancelled && !context.abortSignal?.aborted) {
+				if (activeDirectoryKey === key) {
+					activeDirectoryKey = undefined;
+					activeDirectoryCancel = undefined;
+				}
+				if (!context.abortSignal?.aborted) {
 					console.error("[handoff-chat] failed to load sidequests:", error);
-					setLoading(false);
+					directorySnapshot = { ...directorySnapshot, loading: false };
+					emit();
 				}
 			});
-		return () => {
-			cancelled = true;
-			cancel();
-		};
-	}, [ready, version, manualTick]);
+	}, [ready, version, refreshSeq]);
 
 	return {
-		rows,
+		rows: directorySnapshot.rows,
 		version,
-		loading,
-		refresh: () => setManualTick((tick) => tick + 1),
+		loading: directorySnapshot.loading,
+		refresh: refreshDirectory,
 	};
 }
 
@@ -396,6 +454,19 @@ export function useSidequestList(): {
 export function resetSidequestClientState(): void {
 	strips.clear();
 	inFlight.clear();
-	latestRowsBySession = new Map();
+	if (activeDirectoryCancel !== undefined) {
+		activeDirectoryCancel();
+		activeDirectoryCancel = undefined;
+	}
+	activeDirectoryKey = undefined;
+	directorySubscribers = 0;
+	directorySnapshot = {
+		rows: [],
+		bySession: new Map(),
+		version: 0,
+		refreshSeq: 0,
+		loading: true,
+		fetchedKey: undefined,
+	};
 	emit();
 }

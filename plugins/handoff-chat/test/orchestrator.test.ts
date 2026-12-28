@@ -215,3 +215,38 @@ test("runHandoff invokes onCreated before summarizing and onReady after starting
 	);
 	assert.deepEqual(failedOrder, ["created", "remove:sq-bad"]);
 });
+
+test("runHandoff preserves the active session when onReady fails after startSession", async () => {
+	const events: string[] = [];
+	const logs: string[] = [];
+	const result = await runHandoff({
+		readContext: async () => ({ cutoff: 9, transcriptText: "[User]: hi" }),
+		createSession: async () => ({ session: "sq-active", name: "Chat (handoff 1)" }),
+		onCreated: async () => {
+			events.push("created");
+		},
+		runHandoff: async () => {
+			events.push("summarize");
+			return "Active sidequest";
+		},
+		nameSession: async (_s, title) => {
+			events.push(`name:${title}`);
+			return title;
+		},
+		startSession: async () => {
+			events.push("start");
+		},
+		onReady: async () => {
+			events.push("ready-attempt");
+			throw new Error("transient store write failure");
+		},
+		removeSession: async () => {
+			events.push("remove");
+		},
+		logError: (msg) => logs.push(msg),
+	});
+	assert.deepEqual(result, { session: "sq-active", name: "Active sidequest" });
+	assert.deepEqual(events, ["created", "summarize", "name:Active sidequest", "start", "ready-attempt"]);
+	assert.equal(logs.length, 1);
+	assert.match(logs[0]!, /preserved/);
+});

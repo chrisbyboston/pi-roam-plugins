@@ -31,7 +31,7 @@ import { type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing"
 import { addTo, ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
 import { HandoffService, SidequestView } from "../contract.ts";
-import { probeSessionStateForCaller } from "../cascade.ts";
+import { archiveUnpromotedDescendants, probeSessionStateForCaller, withLineageLock } from "../cascade.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const OUTSIDER = "00000000-0000-4000-8000-000000000002" as PersonId;
@@ -344,5 +344,191 @@ test("sidequest e2e: deleting parent cascades to unpromoted descendants and keep
 	assert.equal(survivorLineage.self?.parentState, "deleted");
 	assert.equal(survivorLineage.self?.parentSession, dq1.session);
 
+	assert.deepEqual(server.errors, []);
+});
+
+test("sidequest e2e: interrupted summarizing row is never returned as false success, and promotion wins race under lineage lock", async () => {
+	const rootAt = 1_700_004_000_000;
+	const raceRoot = await makeSession("Race Root", projectA, true, rootAt, "Race anchor zeta-808");
+	const sq = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "race-sq-1" });
+
+	// Simulate an interrupted handoff: a session stuck in `summarizing` with NO committed work.
+	const staleId = await server.host.root(async (root) => {
+		const things = await root.get(Things, {});
+		try {
+			const made = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{
+					workspace: projectA,
+					name: "Stale Partial",
+					input: { shared: true, model, location: null, nameFromFirstMessage: false },
+					by: { kind: "person", person: owner },
+				},
+				root,
+			);
+			return sessionOf(made.workspace);
+		} finally {
+			things.release();
+		}
+	}, ctx);
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			await store.put(
+				{
+					session: staleId,
+					name: "Stale Partial",
+					parentWorkspace: projectA,
+					parentSession: raceRoot,
+					parentConversation: sq.sidequest!.parentConversation,
+					parentEntryId: sq.sidequest!.parentEntryId,
+					parentTimestamp: rootAt,
+					parentSnippet: "",
+					rootSession: raceRoot,
+					rootConversation: sq.sidequest!.parentConversation,
+					rootEntryId: sq.sidequest!.parentEntryId,
+					depth: 1,
+					promoted: false,
+					promotedAt: null,
+					status: "summarizing",
+					createdAt: Date.now(),
+					clientRequestId: "stale-req-1",
+					createdBy: owner,
+				},
+				root,
+			);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+
+	// Retrying `stale-req-1` must NOT return the stuck `staleId`; it cleans it up and creates a finished `ready` session.
+	const recovered = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "stale-req-1" });
+	assert.notEqual(recovered.session, staleId, "interrupted summarizing row must not be returned as false success");
+	assert.equal(recovered.sidequest?.status, "ready");
+	assert.equal((await stateOf(staleId)).state, "deleted", "abandoned partial session is cleaned up");
+
+	// Simulate an `onReady` write failure after the session already committed work: retry reconciles to `ready` instead of deleting.
+	const activeId = await makeSession("Active Committed", projectA, true, rootAt + 2000, "committed answer");
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			await store.put(
+				{
+					session: activeId,
+					name: "Active Committed",
+					parentWorkspace: projectA,
+					parentSession: raceRoot,
+					parentConversation: sq.sidequest!.parentConversation,
+					parentEntryId: sq.sidequest!.parentEntryId,
+					parentTimestamp: rootAt,
+					parentSnippet: "",
+					rootSession: raceRoot,
+					rootConversation: sq.sidequest!.parentConversation,
+					rootEntryId: sq.sidequest!.parentEntryId,
+					depth: 1,
+					promoted: false,
+					promotedAt: null,
+					status: "summarizing",
+					createdAt: Date.now(),
+					clientRequestId: "active-req-1",
+					createdBy: owner,
+				},
+				root,
+			);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+	const healed = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "active-req-1" });
+	assert.equal(healed.session, activeId, "session with committed work is preserved and reconciled to ready");
+	assert.equal(healed.sidequest?.status, "ready");
+	assert.equal((await stateOf(activeId)).state, "live");
+
+	// Promote-vs-archive interleaving through the real server: whichever acquires the lineage lock first
+	// must win cleanly — NEVER leaving a promoted session archived or an unpromoted session unarchived.
+	const ownerClient = await viewAs(owner);
+	const [promoteRes] = await Promise.allSettled([
+		ownerClient.root(async (c) => (await c.get(SidequestView, {})).promote({ session: sq.session, name: "Race Winner" }, c), ctx),
+		server.host.root(async (root) => {
+			const { SidequestStore } = await import("../store.ts");
+			const store = await root.get(SidequestStore, {});
+			try {
+				await archiveUnpromotedDescendants(root, store, raceRoot);
+			} finally {
+				store.release();
+			}
+		}, ctx),
+	]);
+	const afterRaceState = (await stateOf(sq.session)).state;
+	const afterRacePromoted = await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			return (await store.get({ session: sq.session }, root))?.promoted ?? false;
+		} finally {
+			store.release();
+		}
+	}, ctx);
+	if (promoteRes.status === "fulfilled") {
+		assert.equal(afterRacePromoted, true);
+		assert.equal(afterRaceState, "live", "promoted sidequest is never archived by concurrent cascade");
+	} else {
+		assert.equal(afterRacePromoted, false, "archived sidequest must not end up marked promoted");
+		assert.equal(afterRaceState, "archived");
+	}
+
+	// Verify explicit promote-before-cascade ordering keeps the promoted session live.
+	const explicitSq = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "race-sq-2" });
+	await ownerClient.root(
+		async (c) => (await c.get(SidequestView, {})).promote({ session: explicitSq.session, name: "Explicit Winner" }, c),
+		ctx,
+	);
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			await archiveUnpromotedDescendants(root, store, raceRoot);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+	assert.equal((await stateOf(explicitSq.session)).state, "live");
+
+	// Verify failed delete cascade preserves retry evidence (lineage row is NOT discarded on failure).
+	const failSq = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "race-sq-3" });
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			// Point parentWorkspace to an invalid workspace ID so deletion fails.
+			await store.updateParentWorkspace({ session: failSq.session, parentWorkspace: "00000000-0000-4000-8000-000000000999" as WorkspaceId }, root);
+			const { removeUnpromotedDescendants } = await import("../cascade.ts");
+			// First archive it so `removeUnpromotedDescendants` tries its recorded (bad) parentWorkspace.
+			const pRef = await root.get(Workspace, { workspace: projectA });
+			try {
+				await withTicks(pRef, "move")!.archiveWorkspace({ workspace: failSq.session, archived: true }, root);
+			} finally {
+				pRef.release();
+			}
+			await assert.rejects(() => removeUnpromotedDescendants(root, store, raceRoot), /deletion\(s\) failed/);
+			assert.notEqual(
+				await store.get({ session: failSq.session }, root),
+				null,
+				"failed deletion must retain lineage row for retry",
+			);
+			// Restore real parentWorkspace and verify retry cleans it up cleanly.
+			await store.updateParentWorkspace({ session: failSq.session, parentWorkspace: projectA }, root);
+			await removeUnpromotedDescendants(root, store, raceRoot);
+			assert.equal(await store.get({ session: failSq.session }, root), null);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+
+	await withLineageLock(async () => {});
 	assert.deepEqual(server.errors, []);
 });

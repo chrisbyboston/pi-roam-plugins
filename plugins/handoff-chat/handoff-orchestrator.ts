@@ -18,7 +18,7 @@ export type HandoffDeps<TSession> = {
 	nameSession(session: TSession, title: string, madeAs: string): Promise<string>;
 	/** Sets the new session to work on what the person asked for; left out: it waits for them. */
 	startSession?(session: TSession): Promise<void>;
-	/** Optional hook called once the session is summarized, named, and started. */
+	/** Optional hook called once the session is summarized, named, and started. Never triggers session deletion on failure. */
 	onReady?(session: TSession, name: string): Promise<void>;
 	removeSession(session: TSession): Promise<void>;
 	logError?(message: string, details: unknown): void;
@@ -32,8 +32,9 @@ export type HandoffDeps<TSession> = {
  * 4. Run handoff summarization + `main.reset(handoffText)` on the new session's worker.
  * 5. Name it by the summary's title (a failure is logged, and the name it was made with stays).
  * 6. Start it on what the person asked for, if they did.
- * 7. Mark lineage `ready` (if `onReady` provided).
- * 8. On any other error after session creation, remove the partial session (and its lineage row)
+ * 7. Mark lineage `ready` (if `onReady` provided). Because the session is already live/started by step 7,
+ *    an `onReady` failure is logged and NEVER deletes the active session; reconciliation heals its status.
+ * 8. On any error before step 7 completes, remove the partial session (and its lineage row)
  *    and log both primary and cleanup errors.
  */
 export async function runHandoff<TSession>(
@@ -42,6 +43,8 @@ export async function runHandoff<TSession>(
 ): Promise<{ readonly session: TSession; readonly name: string }> {
 	const log = deps.logError ?? ((message, details) => console.error(message, details));
 	let createdSession: TSession | undefined;
+	let committed = false;
+	let name = "";
 	try {
 		const context = await deps.readContext();
 		if (context.cutoff === null) {
@@ -53,9 +56,9 @@ export async function runHandoff<TSession>(
 
 		const made = await deps.createSession();
 		createdSession = made.session;
+		name = made.name;
 		await deps.onCreated?.(createdSession, made.name, context);
 		const title = await deps.runHandoff(createdSession, context.transcriptText);
-		let name = made.name;
 		if (title !== null) {
 			try {
 				name = await deps.nameSession(createdSession, title, made.name);
@@ -64,11 +67,11 @@ export async function runHandoff<TSession>(
 			}
 		}
 		await deps.startSession?.(createdSession);
-		await deps.onReady?.(createdSession, name);
-		return { session: made.session, name };
+		// The session now holds the summary and (if requested) the dispatched prompt: never roll it back.
+		committed = true;
 	} catch (error) {
 		log("[handoff-chat] handoff failed:", { ...meta, error });
-		if (createdSession !== undefined) {
+		if (createdSession !== undefined && !committed) {
 			try {
 				await deps.removeSession(createdSession);
 			} catch (cleanupError) {
@@ -81,4 +84,17 @@ export async function runHandoff<TSession>(
 		}
 		throw error;
 	}
+
+	if (deps.onReady !== undefined) {
+		try {
+			await deps.onReady(createdSession, name);
+		} catch (error) {
+			log("[handoff-chat] marking sidequest ready failed (session preserved):", {
+				...meta,
+				session: createdSession,
+				error,
+			});
+		}
+	}
+	return { session: createdSession, name };
 }

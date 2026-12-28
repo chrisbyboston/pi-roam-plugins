@@ -35,7 +35,13 @@ import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@ear
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { setupOf } from "../answer-actions/contract.server.ts";
-import { probeLiveSession, probeSessionStateForCaller, registerArchiveCascade, removeUnpromotedDescendants } from "./cascade.ts";
+import {
+	probeLiveSession,
+	probeSessionStateForCaller,
+	registerArchiveCascade,
+	removeUnpromotedDescendants,
+	withLineageLock,
+} from "./cascade.ts";
 import {
 	type DestinationRow,
 	HandoffService,
@@ -301,8 +307,46 @@ export default defineFacet((host, self) => {
 								if (clientRequestId !== undefined && clientRequestId.length > 0) {
 									const existing = await store.findByRequest({ createdBy: person, clientRequestId }, server);
 									if (existing !== null) {
-										const sidequest = await resolveSidequestRow(server, ctx, existing, callerKey, true);
-										return { session: existing.session, name: sidequest.name, sidequest };
+										if (existing.status === "ready") {
+											const sidequest = await resolveSidequestRow(server, ctx, existing, callerKey);
+											return { session: existing.session, name: sidequest.name, sidequest };
+										}
+										// Interrupted `summarizing` row with no live in-flight request: check if the session
+										// already received its `pi.reset` summary (or was already started). If so, reconcile
+										// to `ready` instead of returning false success or losing active work.
+										const live = await probeLiveSession(server, existing.session);
+										let hasCommittedWork = false;
+										if (live.live) {
+											const control = await server.get(SessionControl, { session: existing.session });
+											try {
+												const snap = await control.answer({ entries: 10 }, server);
+												hasCommittedWork = snap.answers.length > 0 || snap.state !== "idle";
+											} catch {
+												hasCommittedWork = false;
+											} finally {
+												control.release();
+											}
+										}
+										if (live.live && hasCommittedWork) {
+											const healed = (await store.markReady({ session: existing.session, name: live.name }, server)) ?? existing;
+											const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);
+											return { session: healed.session, name: sidequest.name, sidequest };
+										}
+										// Unfinished/abandoned partial session: clean it up so this retry runs cleanly.
+										if (live.live && live.parent !== null) {
+											const parentCleanup = await server.get(Workspace, { workspace: live.parent });
+											try {
+												await withTicks(parentCleanup, "move")?.removeWorkspace({ workspace: existing.session }, server);
+											} catch (error) {
+												console.error("[handoff-chat] could not remove abandoned partial session:", {
+													session: existing.session,
+													error,
+												});
+											} finally {
+												parentCleanup.release();
+											}
+										}
+										await store.remove({ session: existing.session }, server);
 									}
 								}
 
@@ -652,92 +696,95 @@ export default defineFacet((host, self) => {
 					}, ctx),
 
 				promote: ({ session, workspace, name }, ctx) =>
-					withStore(async (server, store) => {
-						const access = await canReadSession(server, session, callerKey);
-						if (!access.readable) {
-							throw forbidden("handoff-chat: you do not have access to this session");
-						}
-						const existing = await store.get({ session }, server);
-						if (existing === null) {
-							throw invalid("args", "handoff-chat: this session is not a sidequest");
-						}
-
-						const sessionRef = await server.get(Workspace, { workspace: session });
-						let currentParent: WorkspaceId;
-						let currentName: string;
-						try {
-							const info = sessionRef.info.value;
-							if (!info.present || info.parent === null) {
-								throw invalid("args", "handoff-chat: sidequest is no longer live");
-							}
-							currentParent = info.parent;
-							currentName = info.name;
-
-							if (!(await canPromoteSession(server, session, currentParent, callerKey))) {
-								throw forbidden("handoff-chat: you do not have permission to promote this sidequest");
-							}
-
-							const nextName = name?.trim();
-							if (nextName !== undefined && nextName.length > 0 && nextName !== currentName) {
-								const rename = withTicks(sessionRef, "rename");
-								if (rename === undefined) {
-									throw forbidden("handoff-chat: you do not have permission to rename this sidequest");
+					withStore(
+						(server, store) =>
+							withLineageLock(async () => {
+								const access = await canReadSession(server, session, callerKey);
+								if (!access.readable) {
+									throw forbidden("handoff-chat: you do not have access to this session");
 								}
-								await rename.setName({ name: nextName }, server);
-								currentName = nextName;
-							}
-						} finally {
-							sessionRef.release();
-						}
+								const existing = await store.get({ session }, server);
+								if (existing === null) {
+									throw invalid("args", "handoff-chat: this session is not a sidequest");
+								}
 
-						let targetWorkspace = workspace ?? currentParent;
-						if (targetWorkspace !== currentParent) {
-							// Verify caller may move out of `currentParent` and create sessions in `targetWorkspace`.
-							const fromGives = await server.get(Gives, { workspace: currentParent, callerKey });
-							try {
-								const fromAnswer = fromGives.answers.value[currentParent];
-								if (fromAnswer === undefined || !fromAnswer.ticks.includes("move")) {
-									throw forbidden("handoff-chat: you do not have permission to move this sidequest out of its workspace");
-								}
-							} finally {
-								fromGives.release();
-							}
-							const toGives = await server.get(Gives, { workspace: targetWorkspace, callerKey });
-							try {
-								const toAnswer = toGives.answers.value[targetWorkspace];
-								if (toAnswer === undefined || !toAnswer.makes?.includes(SessionWorkspace.name)) {
-									throw forbidden("handoff-chat: you do not have permission to place a session in that workspace");
-								}
-							} finally {
-								toGives.release();
-							}
-							const fromRef = await server.get(Workspace, { workspace: currentParent });
-							try {
-								const move = withTicks(fromRef, "move");
-								if (move === undefined) {
-									throw forbidden("handoff-chat: cannot move this sidequest");
-								}
-								await move.moveWorkspace({ workspace: session, to: targetWorkspace }, server);
-							} finally {
-								fromRef.release();
-							}
-						}
+								const sessionRef = await server.get(Workspace, { workspace: session });
+								let currentParent: WorkspaceId;
+								let currentName: string;
+								try {
+									const info = sessionRef.info.value;
+									if (!info.present || info.parent === null) {
+										throw invalid("args", "handoff-chat: sidequest is no longer live");
+									}
+									currentParent = info.parent;
+									currentName = info.name;
 
-						const updated = await store.markPromoted(
-							{
-								session,
-								parentWorkspace: targetWorkspace,
-								name: currentName,
-								promotedAt: Date.now(),
-							},
-							server,
-						);
-						if (updated === null) {
-							throw invalid("args", "handoff-chat: sidequest record disappeared during promotion");
-						}
-						const sidequest = await resolveSidequestRow(server, ctx, updated, callerKey, true);
-						return { session, workspace: targetWorkspace, name: currentName, sidequest };
-					}, ctx),
+									if (!(await canPromoteSession(server, session, currentParent, callerKey))) {
+										throw forbidden("handoff-chat: you do not have permission to promote this sidequest");
+									}
+
+									const nextName = name?.trim();
+									if (nextName !== undefined && nextName.length > 0 && nextName !== currentName) {
+										const rename = withTicks(sessionRef, "rename");
+										if (rename === undefined) {
+											throw forbidden("handoff-chat: you do not have permission to rename this sidequest");
+										}
+										await rename.setName({ name: nextName }, server);
+										currentName = nextName;
+									}
+								} finally {
+									sessionRef.release();
+								}
+
+								let targetWorkspace = workspace ?? currentParent;
+								if (targetWorkspace !== currentParent) {
+									const fromGives = await server.get(Gives, { workspace: currentParent, callerKey });
+									try {
+										const fromAnswer = fromGives.answers.value[currentParent];
+										if (fromAnswer === undefined || !fromAnswer.ticks.includes("move")) {
+											throw forbidden("handoff-chat: you do not have permission to move this sidequest out of its workspace");
+										}
+									} finally {
+										fromGives.release();
+									}
+									const toGives = await server.get(Gives, { workspace: targetWorkspace, callerKey });
+									try {
+										const toAnswer = toGives.answers.value[targetWorkspace];
+										if (toAnswer === undefined || !toAnswer.makes?.includes(SessionWorkspace.name)) {
+											throw forbidden("handoff-chat: you do not have permission to place a session in that workspace");
+										}
+									} finally {
+										toGives.release();
+									}
+									const fromRef = await server.get(Workspace, { workspace: currentParent });
+									try {
+										const move = withTicks(fromRef, "move");
+										if (move === undefined) {
+											throw forbidden("handoff-chat: cannot move this sidequest");
+										}
+										await move.moveWorkspace({ workspace: session, to: targetWorkspace }, server);
+									} finally {
+										fromRef.release();
+									}
+								}
+
+								const updated = await store.markPromoted(
+									{
+										session,
+										parentWorkspace: targetWorkspace,
+										name: currentName,
+										promotedAt: Date.now(),
+									},
+									server,
+								);
+								if (updated === null) {
+									throw invalid("args", "handoff-chat: sidequest record disappeared during promotion");
+								}
+								const sidequest = await resolveSidequestRow(server, ctx, updated, callerKey, true);
+								return { session, workspace: targetWorkspace, name: currentName, sidequest };
+							}),
+						ctx,
+					),
 			};
 		},
 		{ admit: peopleOnly },

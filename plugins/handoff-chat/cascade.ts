@@ -1,10 +1,11 @@
-// Host-lifetime archive & delete cascade watcher for unpromoted sidequests.
-// - Delete cascade runs in `SessionRemoved` (retryable per Pi Roam contract).
-// - Archive cascade watches every `parentWorkspace` containing sessions with unpromoted children,
-//   and reconciles on startup, on every durable store change, and on every `children` list change.
-//   Only transitions from live -> not-live (moving a parent keeps `Workspace.info.present === true`,
-//   so moves never cascade) trigger archiving of `unpromotedDescendants` (stopping at any `promoted: true` node).
-//   Note: `ArchivedPlace` only admits people/agents (not the `server` principal), so `probeSessionStateForCaller`
+// Host-lifetime archive & delete cascade watcher for unpromoted sidequests, plus shared serialization lock.
+// - `withLineageLock` serializes promotion against archive/delete cascades so a sidequest promoted
+//   concurrently with a parent cascade is never archived or deleted out from under the promoter.
+// - Delete cascade runs in `SessionRemoved` (retryable per Pi Roam contract): throws if any removal fails
+//   and retains the lineage row so the next retry finishes the job.
+// - Archive cascade marks a parent `"archived"` ONLY after every unpromoted descendant's archive succeeds;
+//   partial failures stay pending and retry with backoff.
+// - Note: `ArchivedPlace` only admits people/agents (not the `server` principal), so `probeSessionStateForCaller`
 //   accepts the caller's context for accurate `"archived"` vs `"deleted"` reporting in `SidequestView`.
 
 import {
@@ -24,7 +25,25 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { unpromotedDescendants } from "./lineage.ts";
 import { handoffChatPlugin } from "./plugin.ts";
-import { onSidequestChange, type SidequestRecord, SidequestStore } from "./store.ts";
+import { onSidequestChange, SidequestStore } from "./store.ts";
+
+/** Process-wide FIFO mutex serializing promotion decisions against destructive archive/delete cascades. */
+let lineageLockTail: Promise<void> = Promise.resolve();
+
+export async function withLineageLock<T>(fn: () => Promise<T>): Promise<T> {
+	const previous = lineageLockTail;
+	let release!: () => void;
+	const current = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	lineageLockTail = previous.then(() => current);
+	await previous;
+	try {
+		return await fn();
+	} finally {
+		release();
+	}
+}
 
 /** Whether `session` is live right now (works with the `server` principal). */
 export async function probeLiveSession(
@@ -77,80 +96,140 @@ export async function probeSessionStateForCaller(
 	return { state: "deleted" };
 }
 
-/** Archive every currently-live unpromoted descendant of `parentSession`, stopping at promoted nodes. */
+export type ArchiveCascadeResult = {
+	readonly archived: readonly SessionId[];
+	readonly allSucceeded: boolean;
+};
+
+/**
+ * Archive every currently-live unpromoted descendant of `parentSession`, stopping at promoted nodes.
+ * Re-checks each candidate under `withLineageLock` right before archiving so concurrent promotion wins.
+ */
 export async function archiveUnpromotedDescendants(
 	server: Ctx<PiRoamPrincipal>,
-	rows: readonly SidequestRecord[],
+	store: Reference<typeof SidequestStore>,
 	parentSession: SessionId,
-): Promise<readonly SessionId[]> {
-	const targets = unpromotedDescendants(rows, parentSession);
-	const archived: SessionId[] = [];
-	for (const child of targets) {
-		const probe = await probeLiveSession(server, child.session);
-		if (!probe.live || probe.parent === null) continue;
-		const parentRef = await server.get(Workspace, { workspace: probe.parent });
-		try {
-			const move = withTicks(parentRef, "move");
-			if (move !== undefined) {
+): Promise<ArchiveCascadeResult> {
+	return withLineageLock(async () => {
+		const rows = await store.all({}, server);
+		const targets = unpromotedDescendants(rows, parentSession);
+		const archived: SessionId[] = [];
+		let allSucceeded = true;
+
+		for (const child of targets) {
+			// Re-verify fresh promotion state immediately before archiving.
+			const fresh = await store.get({ session: child.session }, server);
+			if (fresh === null || fresh.promoted) continue;
+
+			const probe = await probeLiveSession(server, child.session);
+			if (!probe.live || probe.parent === null) continue;
+			const parentRef = await server.get(Workspace, { workspace: probe.parent });
+			try {
+				const move = withTicks(parentRef, "move");
+				if (move === undefined) {
+					allSucceeded = false;
+					continue;
+				}
 				await move.archiveWorkspace({ workspace: child.session, archived: true }, server);
 				archived.push(child.session);
+			} catch (error) {
+				allSucceeded = false;
+				console.error("[handoff-chat] failed to cascade archive to sidequest:", {
+					parentSession,
+					sidequest: child.session,
+					error,
+				});
+			} finally {
+				parentRef.release();
 			}
-		} catch (error) {
-			console.error("[handoff-chat] failed to cascade archive to sidequest:", {
-				parentSession,
-				sidequest: child.session,
-				error,
-			});
-		} finally {
-			parentRef.release();
 		}
-	}
-	return archived;
+		return { archived, allSucceeded };
+	});
 }
 
-/** Remove every unpromoted descendant workspace of `parentSession` (stopping at promoted nodes) and its lineage row. */
+/**
+ * Remove every unpromoted descendant workspace of `parentSession` (stopping at promoted nodes) and its lineage row.
+ * Runs under `withLineageLock` and re-verifies `promoted` right before each delete.
+ * Throws if any removal fails, preserving that child's lineage row so Pi Roam's retryable `SessionRemoved`
+ * hook finishes cleanup on retry.
+ */
 export async function removeUnpromotedDescendants(
 	server: Ctx<PiRoamPrincipal>,
 	store: Reference<typeof SidequestStore>,
 	parentSession: SessionId,
 ): Promise<void> {
-	const rows = await store.all({}, server);
-	const targets = unpromotedDescendants(rows, parentSession);
-	// Delete deepest children first so parents don't fail or leave stale edges.
-	for (const child of [...targets].reverse()) {
-		const live = await probeLiveSession(server, child.session);
-		if (live.live && live.parent !== null) {
-			const parentRef = await server.get(Workspace, { workspace: live.parent });
-			try {
-				const move = withTicks(parentRef, "move");
-				if (move !== undefined) {
-					await move.removeWorkspace({ workspace: child.session }, server);
-				}
-			} finally {
-				parentRef.release();
-			}
-		} else if (!live.live) {
-			// If it was already archived before delete cascade ran, remove it from its recorded parentWorkspace.
-			try {
-				const parentRef = await server.get(Workspace, { workspace: child.parentWorkspace });
+	await withLineageLock(async () => {
+		const rows = await store.all({}, server);
+		const targets = unpromotedDescendants(rows, parentSession);
+		const errors: unknown[] = [];
+
+		// Delete deepest children first so parents don't fail or leave stale edges.
+		for (const child of [...targets].reverse()) {
+			const fresh = await store.get({ session: child.session }, server);
+			if (fresh === null || fresh.promoted) continue;
+
+			let removed = false;
+			const live = await probeLiveSession(server, child.session);
+			if (live.live && live.parent !== null) {
+				const parentRef = await server.get(Workspace, { workspace: live.parent });
 				try {
 					const move = withTicks(parentRef, "move");
-					if (move !== undefined) {
-						await move.removeWorkspace({ workspace: child.session }, server);
+					if (move === undefined) {
+						throw new Error(`handoff-chat: missing move tick on ${live.parent} to delete ${child.session}`);
 					}
+					await move.removeWorkspace({ workspace: child.session }, server);
+					removed = true;
+				} catch (error) {
+					errors.push(error);
+					console.error("[handoff-chat] failed to cascade delete live sidequest:", {
+						parentSession,
+						sidequest: child.session,
+						error,
+					});
 				} finally {
 					parentRef.release();
 				}
-			} catch {
-				// Already removed or parent gone.
+			} else {
+				// Not live (may be archived or already deleted): attempt removal from its recorded parentWorkspace.
+				try {
+					const parentRef = await server.get(Workspace, { workspace: child.parentWorkspace });
+					try {
+						const move = withTicks(parentRef, "move");
+						if (move === undefined) {
+							throw new Error(`handoff-chat: missing move tick on ${child.parentWorkspace} to delete ${child.session}`);
+						}
+						await move.removeWorkspace({ workspace: child.session }, server);
+						removed = true;
+					} finally {
+						parentRef.release();
+					}
+				} catch (error) {
+					// Keep the lineage row whenever removal fails so retries retain evidence.
+					errors.push(error);
+					console.error("[handoff-chat] failed to cascade delete archived sidequest:", {
+						parentSession,
+						sidequest: child.session,
+						error,
+					});
+				}
+			}
+
+			if (removed) {
+				await store.remove({ session: child.session }, server);
 			}
 		}
-		await store.remove({ session: child.session }, server);
-	}
-	// Remove the deleted parent's own lineage row if it was a sidequest.
-	// Note: any promoted child rows referencing `parentSession` are intentionally kept read-only!
-	await store.remove({ session: parentSession }, server);
+
+		if (errors.length > 0) {
+			throw new Error(`handoff-chat: ${errors.length} sidequest deletion(s) failed while removing ${parentSession}`);
+		}
+
+		// Remove the deleted parent's own lineage row if it was a sidequest.
+		// Promoted child rows referencing `parentSession` are intentionally kept read-only!
+		await store.remove({ session: parentSession }, server);
+	});
 }
+
+const RETRY_DELAY_MS = 2_000;
 
 /** Host-lifetime watcher that cascades archive transitions across all unpromoted sidequests. */
 export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
@@ -163,8 +242,26 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 			const watches = new Map<WorkspaceId, WatchEntry>();
 			let running = false;
 			let pending = false;
+			let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+			const clearRetry = () => {
+				if (retryTimer !== undefined) {
+					clearTimeout(retryTimer);
+					retryTimer = undefined;
+				}
+			};
+
+			const scheduleRetry = () => {
+				if (retryTimer !== undefined || lifeCtx.abortSignal?.aborted) return;
+				retryTimer = setTimeout(() => {
+					retryTimer = undefined;
+					if (!lifeCtx.abortSignal?.aborted) schedule();
+				}, RETRY_DELAY_MS);
+				retryTimer.unref?.();
+			};
 
 			const stopAllWatches = async () => {
+				clearRetry();
 				const entries = [...watches.values()];
 				watches.clear();
 				await Promise.allSettled(entries.map((entry) => entry.release()));
@@ -189,7 +286,6 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 					const done = new Promise<void>((resolve) => {
 						doneResolve = resolve;
 					});
-					// Keep the Workspace reference inside its own host.root scope for the watch's whole lifetime.
 					void runtime.value.host
 						.root(async (server) => {
 							const ref = await server.get(Workspace, { workspace: wsId });
@@ -198,7 +294,6 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 								if (!stopped && !watchCtx.abortSignal?.aborted && !lifeCtx.abortSignal?.aborted) schedule();
 							});
 							readyResolve();
-							// Re-check once after attaching in case a move/archive landed before the watch registered.
 							if (!stopped && !watchCtx.abortSignal?.aborted && !lifeCtx.abortSignal?.aborted) {
 								schedule();
 							}
@@ -235,6 +330,7 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 
 			const reconcile = async () => {
 				if (lifeCtx.abortSignal?.aborted) return;
+				let needsRetry = false;
 				await runtime.value.host.root(async (server) => {
 					const store = await server.get(SidequestStore, {});
 					try {
@@ -242,7 +338,6 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 						const watchedRows = await store.watchedStates({}, server);
 						const watchedMap = new Map(watchedRows.map((row) => [row.session, row.state]));
 
-						// Distinct parents that currently have at least one unpromoted child.
 						const parents = new Set<SessionId>();
 						for (const row of rows) {
 							if (!row.promoted) parents.add(row.parentSession);
@@ -266,15 +361,18 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 								continue;
 							}
 
-							// Not live (archived or deleted): moving keeps `probe.live === true`, so moves never cascade.
-							// If already handled this non-live transition, don't re-archive a child unarchived manually.
+							// Only mark handled AFTER every unpromoted descendant's archive succeeds.
 							if (prev !== "archived") {
-								await store.setWatchedState({ session: parentSession, state: "archived" }, server);
-								const cascaded = await archiveUnpromotedDescendants(server, rows, parentSession);
-								for (const sqId of cascaded) {
-									if (parents.has(sqId)) {
-										await store.setWatchedState({ session: sqId, state: "archived" }, server);
+								const result = await archiveUnpromotedDescendants(server, store, parentSession);
+								if (result.allSucceeded) {
+									await store.setWatchedState({ session: parentSession, state: "archived" }, server);
+									for (const sqId of result.archived) {
+										if (parents.has(sqId)) {
+											await store.setWatchedState({ session: sqId, state: "archived" }, server);
+										}
 									}
+								} else {
+									needsRetry = true;
 								}
 							}
 						}
@@ -285,6 +383,7 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 						store.release();
 					}
 				}, lifeCtx);
+				if (needsRetry) scheduleRetry();
 			};
 
 			const schedule = () => {
@@ -303,6 +402,7 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 					} catch (error) {
 						if (!lifeCtx.abortSignal?.aborted) {
 							console.error("[handoff-chat] archive cascade reconcile failed:", error);
+							scheduleRetry();
 						}
 					} finally {
 						running = false;
