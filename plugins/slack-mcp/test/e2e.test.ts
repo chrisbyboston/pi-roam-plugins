@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { type McpServerId, McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, ThingRecords, Things } from "@earendil-works/pi-roam/v1/server";
 import { OAUTH_CALLBACK_PATH } from "@earendil-works/pi-roam/v1/server/auth";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
@@ -163,6 +163,13 @@ async function whoAmI({ chat, workspace }: Pick<Placed, "chat" | "workspace">) {
 
 const tokenOf = (at: Placed) =>
 	server.host.root(async (root) => (await root.get(SignIns, {})).token({ account: at.thing }, root), ctx);
+
+/** The vault secret records stored under `at.thing` (1 when signed out with an app secret, 2 when signed in). */
+const vaultRecordsOf = (at: Placed) =>
+	server.host.root(async (root) => {
+		const records = (await root.get(ThingRecords, {})).records.ofThing;
+		return (await records.page({ owner: "pi.secrets" as never, thing: at.thing }, 100, root)).items;
+	}, ctx);
 
 test("e2e: an app and a sign-in make a connected MCP server, and the account says whose it is", async (t) => {
 	const dotterel = await freshProject(t, "Dotterel");
@@ -409,6 +416,7 @@ test("e2e: cancelling a sign-in while held at exchange, whoAmI, or publish leave
 		}
 		assert.equal(await kindOf(), "signedOut");
 		assert.deepEqual(await serversIn(at.workspace), [], "uncommitted MCP server was removed");
+		assert.equal((await vaultRecordsOf(at)).length, 1, "uncommitted grant was dropped from vault (app secret only)");
 		assert.deepEqual(slack.signedIn(), [], "cancelled sign-in revoked the grant at Slack");
 	}
 });
@@ -500,6 +508,73 @@ test("e2e: deleting the MCP server while a rotating token refresh is held signs 
 	}
 	assert.equal(await tokenOf(dotterel), null);
 	await eventually(() => !slack.signedIn().includes("Dotterel"), "renewed token revoked at Slack after serverGone");
+});
+
+test("e2e: deleting the MCP server while the first sign-in is held at publish signs out and revokes the grant", async (t) => {
+	const at = await freshProject(t, "FirstDelete");
+	const kindOf = () => withAccount(server, owner, at, async (account) => account.connection!.value.kind);
+	const holdWhoAmI = slack.hold("whoAmI");
+	let vault: ReturnType<typeof slowVault> | undefined;
+	try {
+		await approve(await start(at, DOTTEREL));
+		await holdWhoAmI.entered;
+		vault = slowVault();
+		holdWhoAmI.release();
+		await vault.stored;
+
+		const store = await thingsStore(server.host, ctx);
+		const { thing, workspace } = await serverIn(at.workspace);
+		await store.remove({ thing, workspace }, ctx);
+		vault.answer();
+	} finally {
+		holdWhoAmI.release();
+		vault?.restore();
+	}
+	// Drain `inLine` via `cancelSignIn` (a no-op on an already-signed-in account) so `publish` has completely settled.
+	await withAccount(server, owner, at, (account, own) => account.cancelSignIn!({}, own));
+	assert.equal(await kindOf(), "signedOut", "account must not end signed in with a deleted MCP server");
+	assert.equal(await tokenOf(at), null, "vault must hold no token");
+	assert.equal((await vaultRecordsOf(at)).length, 1, "uncommitted grant was dropped from vault (app secret only)");
+	assert.deepEqual(await serversIn(at.workspace), []);
+	await eventually(() => !slack.signedIn().includes("Dotterel"), "uncommitted grant revoked at Slack");
+});
+
+test("e2e: serverGone during a concurrent token renewal revokes the renewed grant rather than the stale one", async (t) => {
+	const dotterel = await freshProject(t, "GoneRefresh");
+	// Due for renewal, and working for as long as this test may take.
+	slack.now.rotateMs = 240_000;
+	await signIn(dotterel, DOTTEREL);
+	slack.now.rotateMs = 43_200_000;
+	const [initialToken] = [...slack.access.keys()];
+	assert.ok(initialToken !== undefined);
+	const { thing: mcpThing } = await serverIn(dotterel.workspace);
+
+	const vault = slowVault();
+	let renewed: string | null = null;
+	try {
+		const refreshing = tokenOf(dotterel);
+		await vault.stored;
+		// A sign-in opened meanwhile: `serverGone` ends it in the step in which it reads the grant to cancel at Slack.
+		await withAccount(server, owner, dotterel, (account, own) =>
+			account.signIn!({ origin: `http://127.0.0.1:${server.port}` }, own),
+		);
+		const gone = server.host.root(
+			async (root) => (await root.get(SignIns, {})).serverGone({ account: dotterel.thing, server: mcpThing }, root),
+			ctx,
+		);
+		await server.host.root(async (root) => {
+			const { signingIn } = await root.get(SignIns, {});
+			await until(signingIn, (now) => now[dotterel.thing] === undefined, within("the old grant read", root));
+		}, ctx);
+		vault.answer();
+		[renewed] = await Promise.all([refreshing, gone]);
+	} finally {
+		vault.restore();
+	}
+	assert.equal(await tokenOf(dotterel), null, "account signed out by serverGone");
+	assert.ok(renewed !== null && renewed !== initialToken, "freshToken committed a renewed grant before serverGone");
+	assert.equal(slack.access.has(renewed), false, "renewed grant must be revoked at Slack, not left live");
+	assert.equal(slack.access.has(initialToken), false, "the token it replaced, which Slack lets work on, too");
 });
 
 test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async (t) => {

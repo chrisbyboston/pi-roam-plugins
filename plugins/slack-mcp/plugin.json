@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.slack-mcp",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"title": "Slack MCP",
 	"description": "Connects agents to Slack's hosted MCP server as you, using a Slack app's OAuth credentials and tokens kept in Pi's vault, a different Slack account for each project if you like. Nothing runs locally, and sign-ins survive restarts.",
 	"requires": ["pi.auth", "pi.harness", "pi.mcp", "pi.secrets"]
