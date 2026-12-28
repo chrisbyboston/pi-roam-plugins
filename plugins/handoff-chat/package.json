@@ -1,11 +1,12 @@
 {
 	"name": "@chrisbyboston/pi-roam-handoff-chat",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"type": "module",
-	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to start a fresh session with a tailored handoff summary.",
+	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to open an instant sidequest pane to the right, summarize on send, track lineage infinitely, and promote sidequests.",
 	"license": "MIT",
 	"exports": {
-		"./contract": "./contract.ts"
+		"./contract": "./contract.ts",
+		"./contract.web": "./contract.web.ts"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.11.0"

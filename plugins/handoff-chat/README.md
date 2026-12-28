@@ -1,27 +1,30 @@
 # Handoff Chat
 
-Adds a handoff icon (`SubdirectoryArrowRightIcon`) beside **Copy** and **Fork** under every finished answer (registered on `chrisbyboston.answer-actions`, `order: 20`).
+Adds a handoff icon (`SubdirectoryArrowRightIcon`) beside **Copy** and **Fork** under every finished answer (registered on `chrisbyboston.answer-actions`, `order: 20`) to open **sidequests** right beside your chat.
 
-Clicking it opens a compact popover asking what the new chat should do (optional) and which model and thinking level it runs on, those of this conversation to begin with. When submitted, it:
+## How it works
 
-1. Reads Durable's active fork-aware context up to and including that answer (`conversation.context(ctx, { at })`) without disturbing the original session.
-2. Serializes the messages using Pi Roam's compaction style (stripping system messages and thinking blocks) with the structured checkpoint format (`Goal`, `Constraints & Preferences`, `Progress`, `Key Decisions`, `Next Steps`, `Critical Context`).
-3. If you said what the new chat should do, adds an explicit keep-vs-drop directive so the summary prioritizes details needed for that intent and drops unrelated dead ends and verbose tool noise.
-4. Creates a fresh session in the same parent workspace named `<base> (handoff N)` under a per-parent lock, generates the summary in an unregistered helper conversation on the **new** session's worker (using the model picked, its thinking capped at `low`), and writes a native `pi.reset` marker (`"Context handed off"`) to its main conversation.
-5. Renames the session to the short title the summary begins with. Without one, or once someone renamed it, its name stays.
-6. Sends what you typed as your first message there, so the chat is at work when it opens. If you typed nothing, it opens idle, ready for your next message.
+1. **Instant sidequest pane (no blocking popover):** clicking the handoff icon immediately opens a new vertical sidequest column to the right inside the **Sidequests** side pane (`pi.coding` `SessionParts` entry, `keepMounted: true`). On a phone, one column shows at a time with a prev/next switcher.
+2. **Summarize on send:** type your first prompt (and optionally pick another model or thinking level) directly in the new column. When you press Send, Handoff Chat runs the intent-guided summarization right inside that column while your main chat and sibling sidequests remain free.
+3. **Infinite vertical nesting:** every live sidequest column scopes `answer-actions` to its own session (`data-transcript-session`), so clicking Handoff inside Sidequest 1 opens Sidequest 2 immediately to its right in the horizontally scrolling strip — forever.
+4. **Durable parent & root lineage:** every sidequest records its immediate parent (`parentSession`, `parentConversation`, `parentEntryId`, `parentTimestamp`, `parentSnippet`) and original root (`rootSession`, `rootConversation`, `rootEntryId`, `depth`) in a server-side Chord table (`version: 1`). Breadcrumbs jump to the exact parent response (`~c/<conversation>/~entry/<entry>`) or scroll straight to an open column.
+5. **Sidebar directory tree & sharing inheritance:** unpromoted sidequests live in the same parent workspace as their parent (inheriting `shared`/Private and project permissions) and are nested like a collapsible directory tree under their parent row in Coding's sidebar. Closing a column only hides it; the compact `↳ N` chip under the spawning answer reopens it.
+6. **Promote with read-only origin link:** promoting a sidequest (from the column header, placed session header, or sidebar row menu) lets you rename it and move it to any workspace you can create sessions in. Promotion surfaces it as a standalone chat while keeping its origin link read-only.
+7. **Cascading archive & delete:** archiving or deleting a parent session cascades to all unpromoted descendant sidequests, stopping strictly at any promoted node (so promoted chats and their subtrees stay alive, showing `Archived` or `Deleted` on their read-only origin link). Moving a parent workspace never cascades.
 
-Under a subagent's answer it hands off the subagent's conversation, and the new chat starts with the subagent's working folder and, unless you pick another, its model.
+## Details
 
-A chat longer than is sent to the model (500,000 characters) gives up tool output first, never what was said: rules and decisions are often at its start. The model that summarizes has no tools: a chat can hold text that gives orders.
+- Reads Durable's active fork-aware context up to and including that answer (`conversation.context(ctx, { at })`) without disturbing the original session.
+- Serializes messages using Pi Roam's compaction style (stripping system messages and thinking blocks) into the structured checkpoint format (`Goal`, `Constraints & Preferences`, `Progress`, `Key Decisions`, `Next Steps`, `Critical Context`), prioritizing what matters for your first prompt.
+- Runs summarization in an unregistered, tool-less ownerless helper conversation on the **new** session's worker (thinking capped at `low`), writes a native `pi.reset` marker (`"Context handed off"`), renames from the summary's title unless renamed manually, and sends your first prompt.
+- Client retries and double-clicks sharing a `clientRequestId` are deduplicated idempotently per signed-in person.
+- All lineage reads/writes enforce per-caller `SessionAccess` / `Gives` authorization; unauthorized callers never see private sidequest titles, snippets, or existence.
+- Purely a person-facing UI workflow: exposes no tools or prompt context to agents or subagents. (Handing off a subagent's answer when you click the icon inside a subagent pane still inherits that subagent's model and folder.)
 
 ## Verification
 
 ```sh
-./scripts/check         # its tests, on a real model
-./scripts/eval-handoff  # how good its summaries are, on several
+./plugins/handoff-chat/spec/check.sh  # TLA+ model check + 3 refuted mutants
+./scripts/check                       # unit, property-based, server E2E, Chromium E2E
+./scripts/eval-handoff                # summary quality evals on real models
 ```
-
-The tests ask what any summary worth having gets right. The eval (`evals/`) asks how good summaries are: it hands off made-up chats, each built around something that goes wrong in handoffs, then asks the new chat what a person would need it to know, and checks that its name says what it is for. An answer is right, missed, wrong or made up, and costs what that would cost the person. Run it when the prompt changes, or what is sent; it compares with `evals/baseline.json`, and `--save` replaces that. `--control` asks with no handoff at all: every answer should be "unknown".
-
-Both use the providers signed in to this machine's Pi, through the `model-relay` plugin there, and count toward their limits.

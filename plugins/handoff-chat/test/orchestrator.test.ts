@@ -145,3 +145,73 @@ test("a chat that can't start is removed: the person still has their words to tr
 	await assert.rejects(() => stuck.result, /no worker/);
 	assert.deepEqual(stuck.did, ["log", "remove"]);
 });
+
+test("runHandoff invokes onCreated before summarizing and onReady after starting, cleaning up on onCreated/summary failure", async () => {
+	const order: string[] = [];
+	await runHandoff({
+		readContext: async () => {
+			order.push("read");
+			return { cutoff: 7, transcriptText: "[User]: hi", conversation: "1", snippet: "hi" };
+		},
+		createSession: async () => {
+			order.push("create");
+			return { session: "sq-1", name: "Chat (handoff 1)" };
+		},
+		onCreated: async (session, madeAs, ctx) => {
+			order.push(`created:${session}:${madeAs}:${ctx.cutoff}`);
+		},
+		runHandoff: async () => {
+			order.push("summarize");
+			return "Sidequest title";
+		},
+		nameSession: async (_session, title) => {
+			order.push(`name:${title}`);
+			return title;
+		},
+		startSession: async () => {
+			order.push("start");
+		},
+		onReady: async (session, name) => {
+			order.push(`ready:${session}:${name}`);
+		},
+		removeSession: async () => {
+			order.push("remove");
+		},
+	});
+	assert.deepEqual(order, [
+		"read",
+		"create",
+		"created:sq-1:Chat (handoff 1):7",
+		"summarize",
+		"name:Sidequest title",
+		"start",
+		"ready:sq-1:Sidequest title",
+	]);
+
+	const failedOrder: string[] = [];
+	await assert.rejects(
+		() =>
+			runHandoff({
+				readContext: async () => ({ cutoff: 7, transcriptText: "[User]: hi" }),
+				createSession: async () => ({ session: "sq-bad", name: "Chat (handoff 1)" }),
+				onCreated: async () => {
+					failedOrder.push("created");
+					throw new Error("lineage store error");
+				},
+				runHandoff: async () => {
+					failedOrder.push("summarize");
+					return null;
+				},
+				nameSession: async (_s, t) => t,
+				onReady: async () => {
+					failedOrder.push("ready");
+				},
+				removeSession: async (session) => {
+					failedOrder.push(`remove:${session}`);
+				},
+				logError: () => {},
+			}),
+		/lineage store error/,
+	);
+	assert.deepEqual(failedOrder, ["created", "remove:sq-bad"]);
+});

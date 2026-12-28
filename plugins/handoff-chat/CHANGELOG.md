@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0]
+
+- Replaced the blocking handoff popover with an instant vertical **Sidequests** pane to the right of your chat (stacked horizontal columns on desktop; single pane with prev/next switcher on a phone).
+- Type your first prompt and pick a model/thinking level inside the new sidequest pane; summarization runs in that column after you send while your main chat and sibling sidequests remain interactive.
+- Every live sidequest column scopes `answer-actions` to its own session so sidequests can spawn sidequests infinitely to the right.
+- Persisted durable parent and root lineage (`parentSession`, `parentConversation`, `parentEntryId`, `parentTimestamp`, `parentSnippet`, `rootSession`, `rootConversation`, `rootEntryId`, `depth`, `promoted`) in Chord tables (`version: 1`) with per-caller authorization and `clientRequestId` idempotency.
+- Added collapsible directory-tree nesting for unpromoted sidequests in Coding's sidebar (inheriting the parent workspace's sharing and permissions), `↳ N` answer chips to reopen closed panes, and **Promote** (rename + move workspace while keeping the origin link read-only).
+- Added cascading archive and delete for unpromoted descendant sidequests, stopping strictly at promoted nodes; moving a parent workspace never cascades.
+
 ## [0.3.0]
 
 - The new chat starts at once on what you type in the popover, sent as your first message there. Left empty, it waits for you as before.

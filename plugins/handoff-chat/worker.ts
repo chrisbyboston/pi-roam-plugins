@@ -1,6 +1,7 @@
 // Worker facet for Handoff Chat:
 // - `readContextUpTo`: resolves the target answer's EntryId, reads Durable's active fork-aware context
-//   as of that entry (`conversation.context(ctx, { at })`), and serializes it to plain text.
+//   as of that entry (`conversation.context(ctx, { at })`), returns the resolved conversation key,
+//   a short excerpt (`snippet`), and serializes the context to plain text.
 // - `runHandoff`: runs a single-shot summarization turn in an unregistered helper conversation inside the
 //   NEW session (keeping the original session untouched), then writes the resulting summary to the new
 //   session's main conversation via `main.reset(handoffText)` ("Context handed off"), and answers the title it began with.
@@ -21,7 +22,8 @@ import { type ConversationKey, conversationId, conversationKey } from "@earendil
 import type { Conversation } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { answerAt, chatText } from "../answer-actions/contract.worker.ts";
-import { HandoffWorker, MAX_TRANSCRIPT_LENGTH } from "./contract.ts";
+import { HandoffWorker, MAX_SNIPPET_LENGTH, MAX_TRANSCRIPT_LENGTH } from "./contract.ts";
+import { makeSnippet } from "./lineage.ts";
 import { buildHandoffPrompt, extractAssistantText, splitTitle, summaryThinkingLevelOf } from "./prompt.ts";
 
 const SERVER: Admission<Record<string, never>> = allow({});
@@ -69,7 +71,14 @@ export default defineFacet((host) => {
 					}
 
 					const view = await target.context(ctx, { at: cutoff });
-					return { cutoff, transcriptText: chatText(view.entries, MAX_TRANSCRIPT_LENGTH) };
+					const cutoffEntry = await target.commit((tx) => tx.entry(cutoff), ctx);
+					const snippet = makeSnippet(extractAssistantText(cutoffEntry), MAX_SNIPPET_LENGTH);
+					return {
+						cutoff,
+						conversation: key,
+						...(snippet.length === 0 ? {} : { snippet }),
+						transcriptText: chatText(view.entries, MAX_TRANSCRIPT_LENGTH),
+					};
 				},
 
 				runHandoff: async ({ transcriptText, instructions }, ctx) => {
