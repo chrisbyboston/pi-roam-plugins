@@ -339,8 +339,18 @@ test("sidequest e2e: promote moves/renames with read-only origin, move parent do
 	assert.equal(promoted.sidequest.parentSession, rootSession, "origin link preserved read-only");
 	assert.equal(await parentOf(sq3.session), projectB);
 
-	// Moving Root from Project A to Project B must NOT archive or delete SQ1 or SQ2.
+	// Wait until the cascade watcher has registered rootSession as live, then move Root from Project A to Project B.
+	for (const end = Date.now() + 10_000; Date.now() < end; await sleep(20)) {
+		const watched = await withStore((store, root) => store.watchedStates({}, root));
+		if (watched.some((row) => row.session === rootSession && row.state === "live")) break;
+	}
+	const beforeMoveVersion = (await directory()).version;
 	await moveAsOwner(rootSession, projectA, projectB);
+	await untilDirectory(
+		"move processed by cascade watcher",
+		({ version, rows }) =>
+			version > beforeMoveVersion && rows.find((row) => row.session === sq1.session)?.beside === false,
+	);
 	await withLineageLock(async () => {});
 	assert.equal((await stateOf(sq1.session)).state, "live", "moving parent must not cascade");
 	assert.equal((await stateOf(sq2.session)).state, "live", "moving parent must not cascade");
@@ -349,7 +359,13 @@ test("sidequest e2e: promote moves/renames with read-only origin, move parent do
 	await archiveAsOwner(rootSession, projectB, true);
 	await waitForState(sq1.session, "archived");
 	await waitForState(sq2.session, "archived");
-	await withLineageLock(async () => {});
+	// Wait for the cascade watcher to record rootSession as handled (`watchedStates === "archived"`), which only
+	// commits after `archiveUnpromotedDescendants` finishes for every target.
+	for (const end = Date.now() + 10_000; ; await sleep(20)) {
+		const watched = await withStore((store, root) => store.watchedStates({}, root));
+		if (watched.some((row) => row.session === rootSession && row.state === "archived")) break;
+		assert.ok(Date.now() < end, "cascade watcher never marked rootSession archived");
+	}
 	assert.equal((await stateOf(sq3.session)).state, "live", "promoted SQ3 survives parent archive");
 	assert.equal((await stateOf(sq4.session)).state, "live", "child SQ4 under promoted SQ3 survives parent archive");
 

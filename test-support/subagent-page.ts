@@ -33,12 +33,7 @@ export type SubagentPageOptions = {
 };
 
 /** Opens the page on the subagent's pane, with the plugins named, on a stand-in model provider. */
-export async function openSubagentPage(
-	...args: readonly string[] | readonly [readonly string[], SubagentPageOptions?]
-) {
-	const [first, second] = args;
-	const names = Array.isArray(first) ? first : (args as readonly string[]);
-	const options = Array.isArray(first) ? (second as SubagentPageOptions | undefined) : undefined;
+export async function openSubagentPage(names: readonly string[], options?: SubagentPageOptions) {
 	const ctx = BACKGROUND_CONTEXT;
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "subagent-folder-")));
 	const provider = await standInProvider({

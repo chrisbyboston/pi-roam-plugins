@@ -7,7 +7,7 @@ import { entriesOf, readChat, wordsOf } from "../../../test-support/chats.ts";
 import { MAIN, openSubagentPage, SUBAGENT } from "../../../test-support/subagent-page.ts";
 
 test("browser e2e: Evaluate in a subagent's pane evaluates the subagent's conversation", async () => {
-	const page = await openSubagentPage("answer-actions", "fork-chat", "session-eval");
+	const page = await openSubagentPage(["answer-actions", "fork-chat", "session-eval"]);
 	try {
 		const { server, browser, session, subagent, setup, pane, openedChat } = page;
 		await browser.wait(`document.querySelector(${JSON.stringify(`${pane} [data-session-eval]`)}) !== null`);

@@ -194,7 +194,7 @@ for (const phone of [false, true])
 	});
 
 test("browser e2e: Learn in a subagent's pane teaches the subagent's answer, in its folder", async () => {
-	const page = await openSubagentPage("answer-actions", "fork-chat", "learn");
+	const page = await openSubagentPage(["answer-actions", "fork-chat", "learn"]);
 	try {
 		const { server, browser, pane, setup, setupOf: ranOf, provider } = page;
 		await browser.wait(`document.querySelector(${JSON.stringify(`${pane} [data-learn-answer]`)}) !== null`);
