@@ -3,9 +3,8 @@
 // - WorkflowPauseRequest Inbox form.
 // - Workflows side pane in a session (`SessionParts`) + command menu entry (`⌘K`).
 
-import { AccountTreeIcon } from "@earendil-works/elanor-icons-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { type Command, command, requestForm, thingPage, useCommand } from "@earendil-works/pi-roam/v1/web";
+import { BuildIcon, type Command, command, requestForm, thingPage, useCommand } from "@earendil-works/pi-roam/v1/web";
 import { SessionParts, type SideCommandsProps, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { WorkflowPauseRequest, WorkflowsKind } from "./contract.ts";
 import { WorkflowsPane } from "./contract.web.ts";
@@ -18,7 +17,7 @@ import { WORKFLOWS_READ, WorkflowsMake, WorkflowsSettings } from "./settings-pag
 const OpenWorkflows: Command = {
 	id: workflowsPlugin.id("open-pane"),
 	title: messages.message("paneTitle"),
-	icon: AccountTreeIcon,
+	icon: BuildIcon,
 };
 
 function WorkflowsCommands({ open }: SideCommandsProps<undefined>) {
@@ -29,7 +28,7 @@ function WorkflowsCommands({ open }: SideCommandsProps<undefined>) {
 export default defineFacet((_host, self) => {
 	thingPage(self, WorkflowsKind, {
 		title: messages.message("kindTitle"),
-		icon: AccountTreeIcon,
+		icon: BuildIcon,
 		views: [],
 		configuration: true,
 		make: { component: WorkflowsMake },
@@ -37,7 +36,7 @@ export default defineFacet((_host, self) => {
 		hiddenLine: messages.message("hiddenLine"),
 	});
 	requestForm(self, WorkflowPauseRequest, PauseForm, {
-		icon: AccountTreeIcon,
+		icon: BuildIcon,
 		keepDraft: true,
 	});
 	command(self, OpenWorkflows);
@@ -45,7 +44,7 @@ export default defineFacet((_host, self) => {
 		sidePart({
 			token: WorkflowsPane,
 			title: messages.message("paneTitle"),
-			icon: AccountTreeIcon,
+			icon: BuildIcon,
 			component: WorkflowsPaneView,
 			commands: WorkflowsCommands,
 		}),

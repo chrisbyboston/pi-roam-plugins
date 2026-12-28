@@ -148,7 +148,12 @@ function RunCard({
 				<section className={styles.pauseBox} data-workflows-needs-you={run.id}>
 					<h4 className={styles.sectionHeading}>{t("needsYou")}</h4>
 					{run.paused.request !== null ? (
-						<InlinePauseRequest request={run.paused.request} />
+						<InlinePauseRequest
+							cause={run.paused.cause}
+							reason={run.paused.reason}
+							request={run.paused.request}
+							step={run.paused.step}
+						/>
 					) : (
 						<>
 							<div className={styles.meta}>{t("pauseStepLabel", run.paused.step, run.paused.cause)}</div>
@@ -293,7 +298,25 @@ function RunCard({
 	);
 }
 
-function InlinePauseRequest({ request }: { readonly request: RequestId }) {
+function InlinePauseRequest({
+	request,
+	step,
+	cause,
+	reason,
+}: {
+	readonly request: RequestId;
+	readonly step: string;
+	readonly cause: string;
+	readonly reason: string;
+}) {
+	const { t } = useMessages(messages);
 	const state = useRequest(request);
-	return <>{state.renderForm()}</>;
+	const form = state.renderForm();
+	if (form !== null) return <>{form}</>;
+	return (
+		<>
+			<div className={styles.meta}>{t("pauseStepLabel", step, cause)}</div>
+			<p className={styles.requestText}>{reason}</p>
+		</>
+	);
 }
