@@ -18,6 +18,8 @@ import { CLIENT, OTHER, photo, saved, standInX } from "./stand-in-x.ts";
 
 const home = "/?app=pi.home.app";
 const tile = "[data-bookmarks-tile]";
+/** Another plugin's own tile after Coding: 1.11 keys it "tile", 1.12 by its part's name. */
+const otherTile = '[data-app-tile]:not([data-app-tile="coding"])';
 
 test("Chromium: on first run Bookmarks stays clear of the Coding-to-provider connector", async () => {
 	const ctx = BACKGROUND_CONTEXT;
@@ -25,7 +27,7 @@ test("Chromium: on first run Bookmarks stays clear of the Coding-to-provider con
 	try {
 		const { browser } = opened;
 		await opened.open(home);
-		await browser.wait(`document.querySelector('[data-app-tile="tile"]') && document.querySelector('[data-slot]') && document.querySelector('${tile}')`);
+		await browser.wait(`document.querySelector('${otherTile}') && document.querySelector('[data-slot]') && document.querySelector('${tile}')`);
 		assert.equal(
 			await browser.evaluate(`document.querySelector('${tile}').getBoundingClientRect().top >= document.querySelector('[data-slot]').getBoundingClientRect().bottom`),
 			true,
@@ -51,7 +53,7 @@ test("Chromium: a viewer sees Coding and Learn on Home but not the private Bookm
 	try {
 		const { browser } = opened;
 		await opened.open(home);
-		await browser.wait(`document.querySelector('[data-app-tile="tile"]')?.textContent.includes('Learn')`);
+		await browser.wait(`document.querySelector('${otherTile}')?.textContent.includes('Learn')`);
 		assert.match(await browser.text('[data-app-tile="coding"]'), /Coding/);
 		assert.equal(await browser.evaluate(`document.querySelector('${tile}') === null`), true);
 		await opened.open("/?app=chrisbyboston.bookmarks.app");
@@ -169,7 +171,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		);
 
 		await opened.open(home);
-		await waitFor(`document.querySelector('[data-app-tile="tile"]')?.textContent.includes('Learn')`, "Learn tile");
+		await waitFor(`document.querySelector('${otherTile}')?.textContent.includes('Learn')`, "Learn tile");
 		await waitFor(`document.querySelector('${tile}')`, "Bookmarks tile alongside Coding and Learn");
 		assert.deepEqual(
 			await browser.evaluate(`Array.from(document.querySelector('[data-app-tile="coding"]').parentElement.children, el => el.textContent)`),
