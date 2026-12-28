@@ -1,7 +1,18 @@
 /* Styles for Handoff Chat's stacked sidequest columns, answer chips, promote popover, and nested sidebar tree.
  * Uses Elanor semantic tokens only (matches Pi Roam's rail.module.css in both light and dark modes). */
 
+/* Let the sidequest strip fill the full Coding side pane height with zero outer padding,
+ * matching Pi Roam's `.areaView:has([data-main-foot])` so the composer pins flush to the bottom. */
+[data-coding-view]:has([data-sidequest-pane]),
+[data-coding-view]:has([data-sidequest-empty]) {
+	height: 100%;
+	min-height: 0;
+	padding: 0;
+	overflow: hidden;
+}
+
 .stripShell {
+	flex: 1 1 0;
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -54,7 +65,7 @@
 .columnHeader {
 	display: flex;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small, 6px);
+	gap: var(--semantic-dimension-space-gap-small, 8px);
 	padding: 6px 8px 6px 12px;
 	min-height: 40px;
 	flex: 0 0 auto;
@@ -65,7 +76,7 @@
 .breadcrumbs {
 	display: flex;
 	align-items: center;
-	gap: 3px;
+	gap: 4px;
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
@@ -73,10 +84,19 @@
 	color: var(--semantic-color-text-secondary);
 }
 
-.crumbLink,
-.crumbButton {
+.crumbSeg {
 	display: inline-flex;
 	align-items: center;
+	gap: 4px;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 45%;
+}
+
+.crumbLink,
+.crumbButton {
+	display: block;
+	min-width: 0;
 	max-width: 140px;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -98,6 +118,8 @@
 }
 
 .crumbCurrent {
+	flex: 1 1 auto;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -133,10 +155,20 @@
 .columnBody {
 	display: flex;
 	flex-direction: column;
-	flex: 1 1 auto;
+	flex: 1 1 0;
 	min-height: 0;
 	min-width: 0;
+	height: 100%;
 	position: relative;
+}
+
+.conversation {
+	flex: 1 1 0;
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+	block-size: 100%;
 }
 
 .draftBody {
@@ -186,22 +218,49 @@
 	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-secondary);
 }
 
-.statusDot {
-	width: 7px;
-	height: 7px;
-	border-radius: var(--semantic-dimension-radius-full);
-	background: var(--semantic-color-background-fill-primary-information);
+.columnRail {
+	display: flex;
+	align-items: center;
+	gap: 4px;
 	flex: 0 0 auto;
-	animation: pulse 1.2s ease-in-out infinite;
+	padding: 6px 10px;
+	overflow-x: auto;
+	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-canvas);
 }
 
-@keyframes pulse {
-	0%, 100% {
-		opacity: 0.35;
-	}
-	50% {
-		opacity: 1;
-	}
+.columnPill {
+	flex: 0 1 auto;
+	max-width: 180px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 3px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: none;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+
+.columnPill:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.columnPillActive {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.workingMark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	line-height: 1;
 }
 
 .draftFooter {
@@ -249,6 +308,7 @@
 }
 
 .emptyPane {
+	flex: 1 1 0;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -326,12 +386,19 @@
 
 .select {
 	width: 100%;
-	padding: 6px 8px;
+	min-height: var(--semantic-dimension-size-medium, 32px);
+	padding: 0 10px;
 	font: var(--semantic-typography-ui-secondary);
 	color: var(--semantic-color-text-primary);
-	background: var(--semantic-color-background-canvas);
+	background: var(--semantic-color-background-surface);
 	border: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
 	border-radius: var(--semantic-dimension-radius-small);
+	outline: none;
+}
+
+.select:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo, 2px) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
 }
 
 .popoverActions {
@@ -354,6 +421,11 @@
  * Matches Pi Roam's native rail.module.css: no guide lines between rows — indentation alone
  * (`--rail-row-start`, `--rail-depth`, `--rail-step`) expresses nesting while fills span full width. */
 [data-sidequest-hidden="true"] {
+	display: none !important;
+}
+
+/* When an expanded session shows sidequests directly beneath it, hide Coding's "No things" ghost line. */
+[data-coding-item-of="session"]:has(> [data-sidequest-tree]) [data-coding-empty-note] {
 	display: none !important;
 }
 

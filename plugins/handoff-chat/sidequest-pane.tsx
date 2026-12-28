@@ -41,6 +41,7 @@ import {
 	Transcript,
 	TranscriptDock,
 	TranscriptEntryLink,
+	WorkingMark,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -117,12 +118,12 @@ export function SidequestPaneView({ session: hostSession, route }: SidePartProps
 		openChainColumns(hostSession, chain, target);
 	}, [route.value, hostSession, allRows]);
 
-	// Smoothly scroll the newly opened or focused column into view on desktop.
+	// Smoothly scroll the newly opened or focused column cleanly to the start edge so neighbors aren't clipped to slivers.
 	useEffect(() => {
 		if (narrow || strip.focusedId === undefined) return;
 		const el = columnEls.current.get(strip.focusedId);
 		if (el !== undefined && typeof el.scrollIntoView === "function") {
-			el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+			el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
 		}
 	}, [narrow, strip.focusedId, strip.focusSeq, strip.columns.length]);
 
@@ -187,6 +188,19 @@ export function SidequestPaneView({ session: hostSession, route }: SidePartProps
 	return (
 		<SidequestStripContext.Provider value={handle}>
 			<div className={styles.stripShell} data-sidequest-pane={hostSession}>
+				{!narrow && strip.columns.length > 1 ? (
+					<nav aria-label="Open sidequests" className={styles.columnRail} data-sidequest-rail="">
+						{strip.columns.map((col, idx) => (
+							<ColumnPill
+								active={col.id === strip.focusedId}
+								col={col}
+								index={idx}
+								key={col.id}
+								onSelect={() => focusStripColumn(hostSession, col.id)}
+							/>
+						))}
+					</nav>
+				) : null}
 				{narrow && strip.columns.length > 1 ? (
 					<div className={styles.phoneSwitcher} data-sidequest-switcher="">
 						<IconButton
@@ -246,6 +260,37 @@ export function SidequestPaneView({ session: hostSession, route }: SidePartProps
 				</div>
 			</div>
 		</SidequestStripContext.Provider>
+	);
+}
+
+function ColumnPill({
+	col,
+	index,
+	active,
+	onSelect,
+}: {
+	readonly col: DraftColumn | SessionColumn;
+	readonly index: number;
+	readonly active: boolean;
+	readonly onSelect: () => void;
+}) {
+	const wsHold = useWorkspace(col.kind === "session" ? col.session : undefined, INFO_READ);
+	const label =
+		col.kind === "draft"
+			? "New sidequest"
+			: wsHold.kind === "ready" && wsHold.held.data.info.present
+				? wsHold.held.data.info.name
+				: `Sidequest ${index + 1}`;
+	return (
+		<button
+			aria-current={active ? "true" : undefined}
+			className={`${styles.columnPill} ${active ? styles.columnPillActive : ""}`}
+			onClick={onSelect}
+			title={label}
+			type="button"
+		>
+			{label}
+		</button>
 	);
 }
 
@@ -393,7 +438,9 @@ function DraftSidequestColumn({
 			</header>
 			{summarizing ? (
 				<div aria-live="polite" className={styles.statusBar} data-handoff-status="" role="status">
-					<span className={styles.statusDot} />
+					<span className={styles.workingMark}>
+						<WorkingMark working />
+					</span>
 					<span>Summarizing chat up to this answer… ({elapsedSec}s)</span>
 				</div>
 			) : null}
@@ -592,7 +639,7 @@ function LiveSidequestColumn({
 									: "Chat");
 						const key = `${node.session}-${index}`;
 						return (
-							<span key={key} style={{ display: "inline-flex", alignItems: "center", gap: "3px", minWidth: 0 }}>
+							<span className={styles.crumbSeg} key={key}>
 								{node.accessible && node.conversation !== undefined && node.entryId !== undefined ? (
 									<BreadcrumbJump
 										conversation={node.conversation}
@@ -675,7 +722,9 @@ function LiveSidequestColumn({
 			</header>
 			{selfRow?.status === "summarizing" ? (
 				<div aria-live="polite" className={styles.statusBar} data-handoff-status="" role="status">
-					<span className={styles.statusDot} />
+					<span className={styles.workingMark}>
+						<WorkingMark working />
+					</span>
 					<span>Summarizing chat up to this answer…</span>
 				</div>
 			) : null}
@@ -683,7 +732,7 @@ function LiveSidequestColumn({
 			<div className={styles.columnBody} data-transcript-session={column.session}>
 				<OpenConversationProvider value={undefined}>
 					<AttachDrop to={composer}>
-						<div style={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 }}>
+						<div className={styles.conversation}>
 							<Transcript
 								conversation={main}
 								onPickModel={writes ? pickModel : undefined}

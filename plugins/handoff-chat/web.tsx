@@ -7,7 +7,7 @@
 // - Registers `Promote sidequest` on `CodingRailActions`.
 
 import { defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
-import { MoveUpIcon, SubdirectoryArrowRightIcon, useHeld } from "@earendil-works/pi-roam/v1/web";
+import { CallSplitIcon, MoveUpIcon, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect } from "react";
@@ -50,7 +50,7 @@ export default defineFacet((_host, self) => {
 		sidePart({
 			token: SidequestPane,
 			title: messages.message("sidequests"),
-			icon: SubdirectoryArrowRightIcon,
+			icon: CallSplitIcon,
 			component: SidequestPaneView,
 			route: sidequestRoute,
 			opens: "open",

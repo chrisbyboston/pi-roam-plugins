@@ -7,14 +7,19 @@
 // - Promoted sidequests are never hidden and stand on their own at the flat level in their destination workspace.
 
 import type { AppId, SessionId } from "@earendil-works/pi-roam/v1";
+import { messages as sessionsMessages } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	CallSplitIcon,
 	ChevronRightIcon,
 	createPortal,
 	KeyboardArrowDownIcon,
 	useLinks,
+	useMessages,
+	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import type { RailRow } from "@earendil-works/pi-roam/v1/web/coding";
+import { SessionMark, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
+import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import type { SidequestRow } from "./contract.ts";
 import { SidequestPane } from "./contract.web.ts";
@@ -68,7 +73,8 @@ function ensureContainer(hostLi: HTMLElement, parentSession: SessionId): HTMLEle
 	if (existing !== null) return existing;
 	const div = document.createElement("div");
 	div.setAttribute("data-sidequest-tree", parentSession);
-	hostLi.appendChild(div);
+	// Place sidequests directly beneath the parent session's row (before `<Below>` / session things).
+	hostLi.insertBefore(div, hostLi.children[1] ?? null);
 	return div;
 }
 
@@ -220,13 +226,28 @@ export function SidequestRailTree() {
 	);
 }
 
-function formatAge(createdAt: number): string {
-	const minutes = Math.max(0, Math.floor((Date.now() - createdAt) / 60_000));
-	if (minutes < 1) return "now";
-	if (minutes < 60) return `${minutes}m`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h`;
-	return `${Math.floor(hours / 24)}d`;
+const ACTIVITY_READ = ["activity"] as const;
+
+/** Native Pi Roam status mark or timestamp for a sidequest row (reuses `WorkingMark`, `SessionMark`, and `TimeAgo`). */
+function SidequestRowEnd({ item }: { readonly item: SidequestRow }) {
+	const { t } = useMessages(sessionsMessages);
+	const wsHold = useWorkspace(item.session, ACTIVITY_READ);
+	const activity = wsHold.kind === "ready" ? wsHold.held.data.activity : undefined;
+	const summary = activity?.summary as { readonly reason?: unknown } | null | undefined;
+	const reason = typeof summary?.reason === "string" ? summary.reason : undefined;
+
+	if (activity?.attention === "failed") {
+		return <SessionMark reason={reason} status="failed" />;
+	}
+	if (item.status === "summarizing" || activity?.attention === "working") {
+		return (
+			<span aria-label={t("markWorking")} className={styles.workingMark} data-session-mark="working" role="img">
+				<WorkingMark working />
+			</span>
+		);
+	}
+	const at = activity !== undefined && activity.touchedAt > 0 ? activity.touchedAt : item.createdAt;
+	return <TimeAgo at={at} className={styles.treeEnd} data-coding-session-time="" />;
 }
 
 function SidequestBranch({
@@ -269,7 +290,9 @@ function SidequestBranch({
 					{ kind: "workspace", workspace: hostTarget },
 					{ kind: "app", app: CODING_APP, ...(piece.length > 0 ? { piece } : {}) },
 				);
-				const isActive = currentPath.includes(item.session);
+				// Highlight only when viewing this sidequest standalone (never fuse a second grey slab under
+				// the parent session's active pill when the sidequest is open in the side pane).
+				const isActive = !currentPath.includes("/-/~side/") && currentPath.endsWith(`/${item.session}`);
 
 				return (
 					<div className={styles.treeItem} data-sidequest-node={item.session} key={item.session} role="treeitem">
@@ -310,11 +333,7 @@ function SidequestBranch({
 								<span className={styles.treeName}>{item.name}</span>
 							</a>
 							<span className={styles.treeEnd}>
-								{item.status === "summarizing" ? (
-									<span aria-label="Summarizing" className={styles.statusDot} />
-								) : (
-									formatAge(item.createdAt)
-								)}
+								<SidequestRowEnd item={item} />
 							</span>
 						</div>
 						{hasChildren && !isFolded ? (
