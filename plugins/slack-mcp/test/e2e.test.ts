@@ -541,7 +541,8 @@ test("e2e: deleting the MCP server while the first sign-in is held at publish si
 
 test("e2e: serverGone during a concurrent token renewal revokes the renewed grant rather than the stale one", async (t) => {
 	const dotterel = await freshProject(t, "GoneRefresh");
-	slack.now.rotateMs = 1_000;
+	// Due for renewal, and working for as long as this test may take.
+	slack.now.rotateMs = 240_000;
 	await signIn(dotterel, DOTTEREL);
 	slack.now.rotateMs = 43_200_000;
 	const [initialToken] = [...slack.access.keys()];
