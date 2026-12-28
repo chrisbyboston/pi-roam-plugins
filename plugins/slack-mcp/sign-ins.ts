@@ -278,7 +278,8 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					{ workspace: row.home, name: SERVER_NAME, input, by, key },
 					ctx,
 				);
-				const hadServer = row.server === server;
+				// Read now: a deletion told while it was made left the account naming none, and this attempt made it anew.
+				const named = kept(account)?.server === server;
 				let done = false;
 				try {
 					// Name the server before the vault write so `serverGone` aborts a deletion during a first sign-in.
@@ -309,9 +310,11 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 						}
 					}
 				} finally {
-					if (!done && !hadServer) {
-						await change(account, { server: null }, ctx, (now) => now.server === server && now.grant === "");
-						await things.remove({ thing: server }, ctx);
+					if (!done) {
+						if (!named)
+							await change(account, { server: null }, ctx, (now) => now.server === server && now.grant === "");
+						// One the account doesn't name is nobody's: its deletion wouldn't find it.
+						if (kept(account)?.server !== server) await things.remove({ thing: server }, ctx);
 					}
 					await keepOnly(account, ctx);
 				}

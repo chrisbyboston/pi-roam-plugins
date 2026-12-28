@@ -553,11 +553,18 @@ test("e2e: serverGone during a concurrent token renewal revokes the renewed gran
 	try {
 		const refreshing = tokenOf(dotterel);
 		await vault.stored;
-		// Start `serverGone` (reads stale grant in `heldBy`) and immediately let `freshToken` commit the renewed grant.
+		// A sign-in opened meanwhile: `serverGone` ends it in the step in which it reads the grant to cancel at Slack.
+		await withAccount(server, owner, dotterel, (account, own) =>
+			account.signIn!({ origin: `http://127.0.0.1:${server.port}` }, own),
+		);
 		const gone = server.host.root(
 			async (root) => (await root.get(SignIns, {})).serverGone({ account: dotterel.thing, server: mcpThing }, root),
 			ctx,
 		);
+		await server.host.root(async (root) => {
+			const { signingIn } = await root.get(SignIns, {});
+			await until(signingIn, (now) => now[dotterel.thing] === undefined, within("the old grant read", root));
+		}, ctx);
 		vault.answer();
 		[renewed] = await Promise.all([refreshing, gone]);
 	} finally {

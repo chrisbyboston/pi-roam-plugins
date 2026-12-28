@@ -2,11 +2,11 @@
 \* Faithful TLA+ model of `plugins/slack-mcp/sign-ins.ts`:
 \* - Single-account FIFO lane `inLine` serializes OAuth sign-in (`exchange`, `whoAmI`, `publish`), `signOut`,
 \*   `cancelSignIn` drain, `remove` drain, and single-flight token renewal (`freshToken`).
-\* - `publish` names the MCP server before writing the grant to the vault (when `UsePublishServerCheck`), checks
-\*   that the server still exists before and after committing, and rolls back a newly created server in `finally`
-\*   (when `UsePublishServerCleanup`).
-\* - `serverGone` runs outside `inLine` (to avoid deadlocking with `publish`'s `makeThing`/`remove` and `remove`'s
-\*   lane drain), reads `heldBy`, and retries if `grant` rotated before `change` commits (when `UseServerGoneGrantGuard`).
+\* - Supports up to `MaxSignIns` (2) sign-in attempts per run: sequential re-sign-in after sign-out or server
+\*   deletion, as well as a second sign-in superseding an in-flight first attempt (`SignInSupersede`).
+\* - Splits `publish` at `await makeThing` (`SignInReadRow` -> `SignInMakeServer`) so server deletion and
+\*   `serverGone` can interleave while `makeThing` is in flight.
+\* - `serverGone` runs outside `inLine`, reads `heldBy`, and retries if `grant` rotated before `change` commits.
 \* - Models external Slack state: live grants (`slackGrants`) and single-use refresh tokens (`slackRefresh`).
 
 EXTENDS Naturals, FiniteSets
@@ -15,8 +15,10 @@ CONSTANTS
     Grants,                  \* Distinct grants minted by Slack (e.g. {"g1", "g2", "g3"})
     RefreshCallers,          \* Concurrent callers of `freshToken` (e.g. {"r1", "r2"})
     MaxServerGen,            \* Max MCP server generations (e.g. 2)
-    UsePublishServerCheck,   \* TRUE in real spec; FALSE in MutantNoPublishServerCheck (e2e.test.ts Bug 1 regression test)
-    UseServerGoneGrantGuard, \* TRUE in real spec; FALSE in MutantNoServerGoneGrantGuard (e2e.test.ts Bug 2 regression test)
+    MaxSignIns,              \* Max sign-in attempts per run (e.g. 2)
+    UsePublishServerCheck,   \* TRUE in real spec; FALSE in MutantNoPublishServerCheck (e2e.test.ts Bug 1)
+    UseCurrentServerCheck,   \* TRUE in real spec; FALSE in MutantStaleServerRead
+    UseServerGoneGrantGuard, \* TRUE in real spec; FALSE in MutantNoServerGoneGrantGuard (e2e.test.ts Bug 2)
     UsePublishServerCleanup, \* TRUE in real spec; FALSE in MutantNoPublishServerCleanup (e2e.test.ts S1c)
     UsePublishVaultCleanup,  \* TRUE in real spec; FALSE in MutantNoPublishVaultCleanup (e2e.test.ts S1c vaultRecordsOf)
     UseAbortRevoke,          \* TRUE in real spec; FALSE in MutantNoAbortRevoke (e2e.test.ts S1b, S1c)
@@ -44,10 +46,13 @@ VARIABLES
     renewalsThisExpiry,
     lane,
     attemptAborted,
+    siCount,
+    siQueued,
     siPhase,
     siGrant,
+    siRowServer,
     siSrv,
-    siHadServer,
+    siNewlyNamed,
     siDone,
     cancelPhase,
     removePhase,
@@ -58,7 +63,7 @@ VARIABLES
 
 vars == <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
           slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-          lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+          lane, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
           cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 TypeOK ==
@@ -78,10 +83,13 @@ TypeOK ==
     /\ renewalsThisExpiry \in 0..2
     /\ lane \in {"none", "signin", "signout", "cancel", "remove"} \cup RefreshCallers
     /\ attemptAborted \in BOOLEAN
-    /\ siPhase \in {"idle", "exchanged", "whoami", "made_server", "put_vault", "published", "done"}
+    /\ siCount \in 0..MaxSignIns
+    /\ siQueued \in BOOLEAN
+    /\ siPhase \in {"idle", "exchanged", "whoami", "read_row", "made_server", "put_vault", "published"}
     /\ siGrant \in {"none"} \cup Grants
+    /\ siRowServer \in ServerGens
     /\ siSrv \in ServerGens
-    /\ siHadServer \in BOOLEAN
+    /\ siNewlyNamed \in BOOLEAN
     /\ siDone \in BOOLEAN
     /\ cancelPhase \in {"idle", "draining", "returned"}
     /\ removePhase \in {"idle", "draining", "done"}
@@ -107,10 +115,13 @@ Init ==
     /\ renewalsThisExpiry = 0
     /\ lane = "none"
     /\ attemptAborted = FALSE
+    /\ siCount = 0
+    /\ siQueued = FALSE
     /\ siPhase = "idle"
     /\ siGrant = "none"
+    /\ siRowServer = 0
     /\ siSrv = 0
-    /\ siHadServer = FALSE
+    /\ siNewlyNamed = FALSE
     /\ siDone = FALSE
     /\ cancelPhase = "idle"
     /\ removePhase = "idle"
@@ -125,23 +136,47 @@ ReleaseLane(owner) ==
 KeepOnlyVault(g) ==
     IF g = "none" THEN {} ELSE vault \cap {g}
 
-\* --- OAuth Sign-in inside `inLine` ---
+\* --- OAuth Sign-in inside `inLine` (up to `MaxSignIns` attempts) ---
 
+\* Start a fresh sign-in attempt (either directly when idle and signed out, or draining a queued superseding attempt).
 SignInExchange(g) ==
     /\ siPhase = "idle"
     /\ accountLive
-    /\ ~attemptAborted
+    /\ keptGrant = "none"
     /\ lane = "none"
+    \* The lane is first in, first out: a cancel's drain that waits in it comes before a later sign-in.
+    /\ cancelPhase /= "draining"
+    /\ (siQueued \/ siCount < MaxSignIns)
     /\ g \in Grants \ usedGrants
     /\ lane' = "signin"
+    /\ attemptAborted' = FALSE
+    /\ siCount' = IF siQueued THEN siCount ELSE siCount + 1
+    /\ siQueued' = FALSE
     /\ siPhase' = "exchanged"
     /\ siGrant' = g
+    /\ siRowServer' = 0
+    /\ siSrv' = 0
+    /\ siNewlyNamed' = FALSE
     /\ siDone' = FALSE
+    /\ cancelPhase' = IF cancelPhase = "returned" THEN "idle" ELSE cancelPhase
     /\ usedGrants' = usedGrants \cup {g}
     /\ slackGrants' = slackGrants \cup {g}
     /\ slackRefresh' = slackRefresh \cup {g}
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
-                   grantExpired, renewalsThisExpiry, attemptAborted, siSrv, siHadServer,
+                   grantExpired, renewalsThisExpiry, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
+
+\* A second sign-in arrives while an earlier attempt is mid-flight: aborts the first and queues the second on `inLine`.
+SignInSupersede ==
+    /\ siPhase \in {"exchanged", "whoami", "read_row", "made_server", "put_vault"}
+    /\ accountLive
+    /\ ~siQueued
+    /\ siCount < MaxSignIns
+    /\ attemptAborted' = TRUE
+    /\ siCount' = siCount + 1
+    /\ siQueued' = TRUE
+    /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
+                   slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
+                   lane, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 SignInWhoAmIOk ==
@@ -150,7 +185,7 @@ SignInWhoAmIOk ==
     /\ siPhase' = "whoami"
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 SignInWhoAmIAborted ==
@@ -160,7 +195,7 @@ SignInWhoAmIAborted ==
     /\ siDone' = FALSE
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siGrant, siSrv, siHadServer,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 SignInPublishAbortedEarly ==
@@ -170,81 +205,121 @@ SignInPublishAbortedEarly ==
     /\ siDone' = FALSE
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siGrant, siSrv, siHadServer,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
-SignInMakeServer ==
+\* `publish` entry: reads `const row = kept(account)` and initiates `makeThing(McpServerKind)` (yields here!).
+SignInReadRow ==
     /\ siPhase = "whoami"
     /\ accountLive
     /\ ~attemptAborted
+    /\ siRowServer' = keptServer
+    /\ siPhase' = "read_row"
+    /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
+                   slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siSrv, siNewlyNamed, siDone,
+                   cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
+
+\* `makeThing` finishes (waits for any pending `serverGone` of the keyed server to finish first).
+\* Notice: `serverGone` may have run while `siPhase = "read_row"`, clearing `keptServer` to 0 and aborting the attempt,
+\* after which `makeThing` creates a replacement server (`liveServer = srv`)!
+SignInMakeServer ==
+    /\ siPhase = "read_row"
     /\ gonePending = {} /\ goneActive = 0
     /\ (liveServer = 0 => serverGen < MaxServerGen)
-    /\ LET nextGen == IF liveServer = 0 THEN serverGen + 1 ELSE serverGen
-           srv     == IF liveServer = 0 THEN nextGen ELSE liveServer
-           had     == keptServer = srv
+    /\ LET nextGen      == IF liveServer = 0 THEN serverGen + 1 ELSE serverGen
+           srv          == IF liveServer = 0 THEN nextGen ELSE liveServer
+           alreadyNamed == keptServer = srv
+           canName      == accountLive /\ ~attemptAborted
+           willName     == UsePublishServerCheck /\ ~alreadyNamed /\ canName
        IN /\ serverGen' = nextGen
           /\ liveServer' = srv
-          /\ keptServer' = IF UsePublishServerCheck THEN srv ELSE keptServer
+          /\ keptServer' = IF willName THEN srv ELSE keptServer
           /\ siSrv' = srv
-          /\ siHadServer' = had
+          /\ siNewlyNamed' = willName
           /\ siPhase' = "made_server"
     /\ UNCHANGED <<accountLive, keptGrant, vault, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siGrant, siDone,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siDone,
+                   cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
+
+\* If `publish` did not have a named server after `makeThing` (e.g. aborted before `change({ server })`), skip `secrets.put`.
+SignInSkipVault ==
+    /\ siPhase = "made_server"
+    /\ UsePublishServerCheck
+    /\ keptServer /= siSrv
+    /\ siDone' = FALSE
+    /\ LET shouldRemove ==
+               UsePublishServerCleanup /\ liveServer = siSrv /\
+               (IF UseCurrentServerCheck THEN keptServer /= siSrv ELSE siRowServer = 0)
+       IN liveServer' = IF shouldRemove THEN 0 ELSE liveServer
+    /\ vault' = IF accountLive /\ UsePublishVaultCleanup THEN KeepOnlyVault(keptGrant) ELSE vault
+    /\ siPhase' = "published"
+    /\ UNCHANGED <<accountLive, keptServer, keptGrant, serverGen, gonePending, goneActive, goneHeld,
+                   slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 SignInPutVault ==
     /\ siPhase = "made_server"
+    /\ (~UsePublishServerCheck \/ keptServer = siSrv)
     /\ vault' = vault \cup {siGrant}
     /\ siPhase' = "put_vault"
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 SignInCommitPublish ==
     /\ siPhase = "put_vault"
-    /\ LET serverOk   == ~UsePublishServerCheck \/ (keptServer = siSrv /\ liveServer = siSrv)
-           ok         == accountLive /\ ~attemptAborted /\ serverOk
-           rolledSrv  == IF UsePublishServerCleanup /\ ~ok /\ ~siHadServer /\ keptServer = siSrv /\ keptGrant = "none"
-                         THEN 0
-                         ELSE keptServer
-           nextServer == IF ok THEN siSrv ELSE rolledSrv
-           nextGrant  == IF ok THEN siGrant ELSE keptGrant
+    /\ LET serverOk     == ~UsePublishServerCheck \/ (keptServer = siSrv /\ liveServer = siSrv)
+           ok           == accountLive /\ ~attemptAborted /\ serverOk
+           rolledServer == IF ~ok /\ siNewlyNamed /\ keptServer = siSrv /\ keptGrant = "none"
+                           THEN 0
+                           ELSE keptServer
+           nextServer   == IF ok THEN siSrv ELSE rolledServer
+           nextGrant    == IF ok THEN siGrant ELSE keptGrant
+           shouldRemove ==
+               UsePublishServerCleanup /\ ~ok /\ liveServer = siSrv /\
+               (IF UseCurrentServerCheck THEN nextServer /= siSrv ELSE siRowServer = 0)
        IN /\ keptServer' = nextServer
           /\ keptGrant' = nextGrant
           /\ siDone' = ok
-          /\ liveServer' = IF UsePublishServerCleanup /\ ~ok /\ ~siHadServer /\ liveServer = siSrv
-                           THEN 0
-                           ELSE liveServer
+          /\ liveServer' = IF shouldRemove THEN 0 ELSE liveServer
           /\ vault' = IF accountLive /\ (ok \/ UsePublishVaultCleanup) THEN KeepOnlyVault(nextGrant) ELSE vault
           /\ grantExpired' = IF ok THEN FALSE ELSE grantExpired
           /\ renewalsThisExpiry' = IF ok THEN 0 ELSE renewalsThisExpiry
           /\ siPhase' = "published"
     /\ UNCHANGED <<accountLive, serverGen, gonePending, goneActive, goneHeld, slackGrants, slackRefresh, usedGrants,
-                   lane, attemptAborted, siGrant, siSrv, siHadServer,
+                   lane, attemptAborted, siCount, siQueued, siGrant, siRowServer, siSrv, siNewlyNamed,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 SignInFinish ==
     /\ siPhase = "published"
     /\ slackGrants' = IF UseAbortRevoke /\ ~siDone THEN slackGrants \ {siGrant} ELSE slackGrants
     /\ lane' = ReleaseLane("signin")
-    /\ siPhase' = "done"
+    /\ siPhase' = "idle"
+    /\ siGrant' = "none"
+    /\ siRowServer' = 0
+    /\ siSrv' = 0
+    /\ siNewlyNamed' = FALSE
+    /\ siDone' = FALSE
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   attemptAborted, siGrant, siSrv, siHadServer, siDone,
+                   attemptAborted, siCount, siQueued,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 \* --- Cancel sign-in ---
 
 CancelStart ==
     /\ cancelPhase = "idle"
-    /\ siPhase \in {"exchanged", "whoami", "made_server", "put_vault"}
+    /\ siPhase \in {"exchanged", "whoami", "read_row", "made_server", "put_vault"}
     /\ attemptAborted' = TRUE
+    /\ siQueued' = FALSE
     /\ cancelPhase' = IF UseCancelDrain THEN "draining" ELSE "returned"
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, siCount, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 CancelDrain ==
@@ -253,7 +328,7 @@ CancelDrain ==
     /\ cancelPhase' = "returned"
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 \* --- Sign-out ---
@@ -263,13 +338,14 @@ SignOut ==
     /\ keptGrant /= "none"
     /\ lane = "none"
     /\ attemptAborted' = TRUE
+    /\ siQueued' = FALSE
     /\ slackGrants' = slackGrants \ {keptGrant}
     /\ keptGrant' = "none"
     /\ vault' = {}
     /\ grantExpired' = FALSE
     /\ renewalsThisExpiry' = 0
     /\ UNCHANGED <<accountLive, keptServer, liveServer, serverGen, gonePending, goneActive, goneHeld,
-                   slackRefresh, usedGrants, lane, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   slackRefresh, usedGrants, lane, siCount, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 \* --- External MCP server deletion + non-lane `serverGone` (split at `await heldBy`) ---
@@ -280,7 +356,7 @@ DeleteMcpServer ==
     /\ liveServer' = 0
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, serverGen, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 ServerGoneReadHeld(g) ==
@@ -289,16 +365,15 @@ ServerGoneReadHeld(g) ==
     /\ gonePending' = gonePending \ {g}
     /\ IF accountLive /\ keptServer = g
        THEN /\ attemptAborted' = TRUE
+            /\ siQueued' = FALSE
             /\ goneActive' = g
             /\ goneHeld' = keptGrant
-       ELSE UNCHANGED <<attemptAborted, goneActive, goneHeld>>
+       ELSE UNCHANGED <<attemptAborted, siQueued, goneActive, goneHeld>>
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, siCount, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
-\* When `UseServerGoneGrantGuard`, if `grant` rotated while `heldBy` read the vault, re-queue to re-read `heldBy`
-\* rather than clearing the new grant while revoking the stale one.
 ServerGoneCommitAndRevoke ==
     /\ goneActive > 0
     /\ IF UseServerGoneGrantGuard /\ accountLive /\ keptServer = goneActive /\ keptGrant /= goneHeld
@@ -318,7 +393,7 @@ ServerGoneCommitAndRevoke ==
             /\ goneActive' = 0
             /\ goneHeld' = "none"
     /\ UNCHANGED <<accountLive, liveServer, serverGen, slackRefresh, usedGrants,
-                   lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 \* --- Account deletion ---
@@ -327,10 +402,11 @@ RemoveStart ==
     /\ removePhase = "idle"
     /\ accountLive
     /\ attemptAborted' = IF UseRemoveDrain THEN TRUE ELSE attemptAborted
+    /\ siQueued' = IF UseRemoveDrain THEN FALSE ELSE siQueued
     /\ removePhase' = "draining"
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, siCount, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 RemoveFinish ==
@@ -345,9 +421,10 @@ RemoveFinish ==
     /\ vault' = {}
     /\ grantExpired' = FALSE
     /\ renewalsThisExpiry' = 0
+    /\ siQueued' = FALSE
     /\ removePhase' = "done"
     /\ UNCHANGED <<serverGen, gonePending, goneActive, goneHeld, slackRefresh, usedGrants,
-                   lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 \* --- Token expiry & single-flight renewal (`freshToken`) ---
@@ -360,7 +437,7 @@ TokenExpires ==
     /\ renewalsThisExpiry' = 0
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants,
-                   lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rPhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 RefreshEnter(r) ==
@@ -374,7 +451,7 @@ RefreshEnter(r) ==
     /\ rPhase' = [rPhase EXCEPT ![r] = "locked"]
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rNewGrant, doubleRefreshFail>>
 
 RefreshAlreadyDone(r) ==
@@ -384,7 +461,7 @@ RefreshAlreadyDone(r) ==
     /\ rPhase' = [rPhase EXCEPT ![r] = "done"]
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 RefreshAtSlack(r, g) ==
@@ -407,7 +484,7 @@ RefreshAtSlack(r, g) ==
             /\ rPhase' = [rPhase EXCEPT ![r] = "done"]
             /\ UNCHANGED <<slackRefresh, slackGrants, usedGrants, rNewGrant, renewalsThisExpiry>>
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, vault, liveServer, serverGen, gonePending, goneActive, goneHeld,
-                   grantExpired, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   grantExpired, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rOldGrant>>
 
 RefreshPutVault(r) ==
@@ -416,7 +493,7 @@ RefreshPutVault(r) ==
     /\ rPhase' = [rPhase EXCEPT ![r] = "put"]
     /\ UNCHANGED <<accountLive, keptServer, keptGrant, liveServer, serverGen, gonePending, goneActive, goneHeld,
                    slackGrants, slackRefresh, usedGrants, grantExpired, renewalsThisExpiry,
-                   lane, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   lane, attemptAborted, siCount, siQueued, siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 RefreshCommit(r) ==
@@ -430,11 +507,13 @@ RefreshCommit(r) ==
           /\ lane' = ReleaseLane(r)
           /\ rPhase' = [rPhase EXCEPT ![r] = "done"]
     /\ UNCHANGED <<accountLive, keptServer, liveServer, serverGen, gonePending, goneActive, goneHeld,
-                   slackRefresh, usedGrants, renewalsThisExpiry, attemptAborted, siPhase, siGrant, siSrv, siHadServer, siDone,
+                   slackRefresh, usedGrants, renewalsThisExpiry, attemptAborted, siCount, siQueued,
+                   siPhase, siGrant, siRowServer, siSrv, siNewlyNamed, siDone,
                    cancelPhase, removePhase, rOldGrant, rNewGrant, doubleRefreshFail>>
 
 AllIdle ==
-    /\ siPhase \in {"idle", "done"}
+    /\ siPhase = "idle"
+    /\ ~siQueued
     /\ cancelPhase \in {"idle", "returned"}
     /\ removePhase \in {"idle", "done"}
     /\ \A r \in RefreshCallers : rPhase[r] \in {"idle", "done"}
@@ -444,10 +523,13 @@ AllIdle ==
 Next ==
     \/ AllIdle
     \/ \E g \in Grants : SignInExchange(g)
+    \/ SignInSupersede
     \/ SignInWhoAmIOk
     \/ SignInWhoAmIAborted
     \/ SignInPublishAbortedEarly
+    \/ SignInReadRow
     \/ SignInMakeServer
+    \/ SignInSkipVault
     \/ SignInPutVault
     \/ SignInCommitPublish
     \/ SignInFinish
@@ -472,7 +554,8 @@ Spec == Init /\ [][Next]_vars
 \* --- Invariants ---
 
 Quiescent ==
-    /\ siPhase \in {"idle", "done"}
+    /\ siPhase = "idle"
+    /\ ~siQueued
     /\ cancelPhase \in {"idle", "returned"}
     /\ removePhase \in {"idle", "done"}
     /\ \A r \in RefreshCallers : rPhase[r] \in {"idle", "done"}
@@ -486,11 +569,12 @@ SignedInConsistent ==
         /\ vault = {keptGrant}
         /\ slackGrants = {keptGrant}
 
-\* Signed out (at quiescence): no grant in vault and no live grant left at Slack.
+\* Signed out (at quiescence): no grant in vault, no live grant at Slack, and no orphan unnamed MCP server.
 SignedOutClean ==
     (Quiescent /\ accountLive /\ keptGrant = "none") =>
         /\ vault = {}
         /\ slackGrants = {}
+        /\ (keptServer = 0 => liveServer = 0)
 
 \* Deleted (at quiescence): no grant in vault, no live grant at Slack, and no MCP server remain.
 DeletedClean ==
@@ -501,13 +585,12 @@ DeletedClean ==
         /\ slackGrants = {}
         /\ liveServer = 0
 
-\* Once `cancelSignIn` returns, the cancelled sign-in has already settled: no live Slack grant, and a cancelled first
-\* sign-in leaves no uncommitted MCP server.
+\* Once `cancelSignIn` returns, the cancelled sign-in has already settled: no live Slack grant, and no orphan server.
 CancelReturnedClean ==
     (cancelPhase = "returned" /\ keptGrant = "none") =>
-        /\ siPhase = "done"
+        /\ siPhase = "idle"
         /\ slackGrants = {}
-        /\ (~siHadServer => liveServer = 0 /\ keptServer = 0)
+        /\ (keptServer = 0 => liveServer = 0)
 
 \* At most one renewal per expiry, and single-use refresh tokens are never double-spent concurrently.
 OneRenewalPerExpiry ==
