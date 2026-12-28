@@ -1,0 +1,167 @@
+/*
+ * Running commands under a session's composer (`command-notice.tsx`): a quiet single line once a command has run for a
+ * minute, and Elanor's warning notice once a command has gone quiet, with an interrupt popover matching ConfirmPopover.
+ * Elanor semantic tokens only.
+ */
+
+.list {
+	flex: 1 0 100%;
+	inline-size: 100%;
+	min-inline-size: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	/* Many quiet commands scroll here: they must not push the transcript off a phone. */
+	max-block-size: 35dvh;
+	overflow-y: auto;
+	/* Room for a compact button's press area, which reaches past its row: else a single line gets a scrollbar. */
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	margin-block: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.row {
+	flex-shrink: 0;
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
+/* Zero-height anchor at the row's top edge so an open popover stays put when the row switches between quiet line,
+ * warning, and ended states. */
+.anchor {
+	inline-size: 100%;
+	block-size: 0;
+}
+
+/* One quiet line (running >= 60 s, still producing output): muted command preview, elapsed time, compact Interrupt. */
+.quietRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding-inline: var(--semantic-dimension-space-padding-xx-small);
+}
+
+.quietCommand {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.quietDuration {
+	flex: none;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+}
+
+.quietButton {
+	flex: none;
+}
+
+/* Quiet warning: Elanor's warning Notice with title, command line, and actions aligned under the title. */
+.warning {
+	inline-size: 100%;
+}
+
+.warningTitle {
+	font-variant-numeric: tabular-nums;
+}
+
+.warningPhrase {
+	white-space: nowrap;
+}
+
+.separator {
+	opacity: 0.6;
+}
+
+.warningDetail {
+	inline-size: 100%;
+}
+
+.warningDetail > div {
+	padding-block: 0 var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-padding-x-large);
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.warningCommand {
+	display: block;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	opacity: 0.9;
+}
+
+.warningActions {
+	flex: 0 0 100%;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin-inline-start: calc(
+		var(--semantic-dimension-space-gap-small) -
+		var(--semantic-dimension-space-padding-medium)
+	);
+	margin-block-end: var(--semantic-dimension-space-padding-x-small);
+	padding-inline-end: var(--semantic-dimension-space-padding-medium);
+}
+
+.warningAction {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+/* Overflow toggle button for folded running lines (from the fourth printing command onward). */
+.moreButton {
+	align-self: flex-start;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Interrupt popover: matches ConfirmPopover's proportions and spacing, with an optional guidance field. */
+.popover.popover {
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: min(var(--semantic-dimension-size-max-width-content-small), var(--available-width));
+	max-inline-size: min(var(--semantic-dimension-size-max-width-content-small), var(--available-width));
+}
+
+.popoverTitle {
+	overflow-wrap: break-word;
+}
+
+.popoverDescription {
+	color: var(--semantic-color-text-secondary);
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin-block-start: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.fieldLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.textarea {
+	inline-size: 100%;
+	resize: vertical;
+}
+
+.popoverButtons {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-control-gap-medium);
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}

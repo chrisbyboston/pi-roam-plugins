@@ -6,7 +6,7 @@
 //   unit     : <name>.test.ts              (single dot; no server/browser harness)
 //   property : (<name>.)?property.test.ts  (seeded property tests; no server/browser harness)
 //   server   : (<name>.)?e2e.test.ts       (hermetic Pi Roam testServer)
-//   browser  : (<name>.)?browser.test.ts   (headless Chromium via openPage)
+//   browser  : (<name>.)?browser.test.ts(x) (headless Chromium via openPage, or componentPage in a .tsx)
 //   stress   : (<name>.)?stress.test.ts    (timing sweeps and many-round concurrency)
 //   eval     : (<name>.)?eval.test.ts      (live models; allowed only under npm run eval)
 //
@@ -38,7 +38,7 @@ const LAYER_RULES: readonly { readonly layer: Layer; readonly pattern: RegExp }[
 	{ layer: "python", pattern: /^[a-z0-9_]+_test\.py$/ },
 	{ layer: "property", pattern: /^(?:[a-z0-9-]+\.)?property\.test\.ts$/ },
 	{ layer: "server", pattern: /^(?:[a-z0-9-]+\.)?e2e\.test\.ts$/ },
-	{ layer: "browser", pattern: /^(?:[a-z0-9-]+\.)?browser\.test\.ts$/ },
+	{ layer: "browser", pattern: /^(?:[a-z0-9-]+\.)?browser\.test\.tsx?$/ },
 	{ layer: "stress", pattern: /^(?:[a-z0-9-]+\.)?stress\.test\.ts$/ },
 	{ layer: "eval", pattern: /^(?:[a-z0-9-]+\.)?eval\.test\.ts$/ },
 	{ layer: "unit", pattern: /^[a-z0-9-]+\.test\.ts$/ },
@@ -99,7 +99,7 @@ function classify(relPath: string): { readonly layer: Layer } | { readonly error
 		error:
 			`${relPath}: fits no test layer. Expected one of: ` +
 			`<name>.test.ts (unit), <name>.property.test.ts (property), <name>_test.py (python), ` +
-			`(<name>.)?e2e.test.ts (server), (<name>.)?browser.test.ts (browser), ` +
+			`(<name>.)?e2e.test.ts (server), (<name>.)?browser.test.ts(x) (browser), ` +
 			`(<name>.)?stress.test.ts (stress), (<name>.)?eval.test.ts (eval).`,
 	};
 }
