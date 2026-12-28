@@ -1,32 +1,129 @@
-// A stand-in model provider for chats that need an answer but no thought.
+// A stand-in OpenAI-compatible model provider for deterministic tests: supports scripted or held answers, optional
+// thinking/failure responses, multiple models (with reasoning), and captures every parsed request sent to it.
 
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 
-/** A model provider in the server's models.json whose one model, `mock-model`, answers everything with `answer`. */
-export async function standInProvider(answer: string) {
+export type CapturedRequest = {
+	readonly model: string;
+	readonly messages: readonly { readonly role: string; readonly content: unknown }[];
+	readonly tools?: readonly unknown[];
+	readonly reasoning_effort?: string;
+	readonly raw: string;
+};
+
+export type StandInReply =
+	| string
+	| { readonly text: string; readonly thinking?: string }
+	| { readonly status: number; readonly body?: string };
+
+export type StandInModelSpec = {
+	readonly id: string;
+	readonly reasoning?: boolean;
+	readonly thinking?: ModelChoice["thinking"];
+};
+
+export type StandInOptions = {
+	readonly models?: readonly StandInModelSpec[];
+	readonly answer: StandInReply | ((request: CapturedRequest) => StandInReply | Promise<StandInReply>);
+};
+
+type Hold = {
+	readonly match: (request: CapturedRequest) => boolean;
+	readonly arrive: () => void;
+	readonly promise: Promise<void>;
+};
+
+/**
+ * Starts a local stand-in provider. Passing a string keeps the simple one-model (`mock-model`) behavior; passing
+ * `StandInOptions` configures multiple models, reasoning support, scripted answers, or error statuses.
+ */
+export async function standInProvider(answerOrOptions: string | StandInOptions) {
+	const options: StandInOptions = typeof answerOrOptions === "string" ? { answer: answerOrOptions } : answerOrOptions;
+	const specs: readonly StandInModelSpec[] = options.models ?? [{ id: "mock-model" }];
 	const asked: string[] = [];
+	const requests: CapturedRequest[] = [];
+	const holds = new Set<Hold>();
+
 	const service = createServer(async (request, response) => {
-		let body = "";
-		for await (const part of request) body += part;
-		asked.push(body);
-		const chunk = {
-			id: "1",
-			object: "chat.completion.chunk",
-			choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
-		};
+		let raw = "";
+		for await (const part of request) raw += part;
+		asked.push(raw);
+		const parsed = JSON.parse(raw) as Omit<CapturedRequest, "raw">;
+		const captured: CapturedRequest = { ...parsed, raw };
+		requests.push(captured);
+
+		for (const wait of [...holds]) {
+			if (wait.match(captured)) {
+				wait.arrive();
+				await wait.promise;
+			}
+		}
+
+		const reply = typeof options.answer === "function" ? await options.answer(captured) : options.answer;
+		if (typeof reply === "object" && "status" in reply) {
+			response.writeHead(reply.status, { "content-type": "application/json" });
+			response.end(reply.body ?? JSON.stringify({ error: { message: `stand-in status ${reply.status}` } }));
+			return;
+		}
+		const text = typeof reply === "string" ? reply : reply.text;
+		const thinking = typeof reply === "string" ? undefined : reply.thinking;
 		response.writeHead(200, { "content-type": "text/event-stream" });
-		response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+		const chunks: string[] = [];
+		if (thinking !== undefined) {
+			chunks.push(
+				`data: ${JSON.stringify({
+					id: "1",
+					object: "chat.completion.chunk",
+					choices: [{ index: 0, delta: { role: "assistant", reasoning_content: thinking }, finish_reason: null }],
+				})}\n\n`,
+			);
+		}
+		chunks.push(
+			`data: ${JSON.stringify({
+				id: "1",
+				object: "chat.completion.chunk",
+				choices: [
+					{
+						index: 0,
+						delta: thinking === undefined ? { role: "assistant", content: text } : { content: text },
+						finish_reason: "stop",
+					},
+				],
+			})}\n\n`,
+		);
+		chunks.push("data: [DONE]\n\n");
+		response.end(chunks.join(""));
 	});
 	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
 	const baseUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`;
+
 	return {
 		asked,
-		addTo: (server: TestServer) =>
-			writeFile(
+		requests,
+		/** Holds requests matching `match` (default: all) until `release()`; `entered` resolves on first arrival. */
+		hold: (match: (request: CapturedRequest) => boolean = () => true) => {
+			const entered = Promise.withResolvers<void>();
+			const released = Promise.withResolvers<void>();
+			const entry: Hold = { match, arrive: entered.resolve, promise: released.promise };
+			holds.add(entry);
+			return {
+				entered: entered.promise,
+				release: () => {
+					holds.delete(entry);
+					released.resolve();
+				},
+			};
+		},
+		/** Registers the provider on `server` and resolves each configured model as a `ModelChoice` in order. */
+		addTo: async (server: TestServer): Promise<ModelChoice[]> => {
+			await writeFile(
 				join(server.dataDir, "models.json"),
 				JSON.stringify({
 					providers: {
@@ -34,11 +131,37 @@ export async function standInProvider(answer: string) {
 							baseUrl,
 							api: "openai-completions",
 							apiKey: "none",
-							models: [{ id: "mock-model", input: ["text"] }],
+							models: specs.map(({ id, reasoning }) => ({
+								id,
+								input: ["text"],
+								...(reasoning ? { reasoning: true } : {}),
+							})),
 						},
 					},
 				}),
-			),
-		close: () => service.close(),
+			);
+			return server.host.root(async (root) => {
+				const workspace = (await root.get(Workspace, { workspace: "" as never })).info.value.workspace;
+				const offered = await root.get(SessionModels, { workspace, agents: "new" });
+				await until(offered.providers, (ids) => ids.length >= 1, within("stand-in provider to appear", root));
+				await until(offered.complete, (complete) => complete, within("stand-in model catalog to load", root));
+				const rows = await withTicks(offered, "worker")!.list({}, root);
+				return specs.map(({ id, reasoning, thinking }) => {
+					const row = rows.find(({ models }) => models.some((one) => one.model === id));
+					if (row === undefined) throw new Error(`stand-in model ${id} missing from offered catalog`);
+					return {
+						provider: row.provider as ProviderId,
+						model: id as ModelId,
+						thinking: thinking ?? (reasoning ? "low" : "off"),
+					};
+				});
+			}, BACKGROUND_CONTEXT);
+		},
+		close: () => {
+			for (const wait of holds) wait.arrive();
+			holds.clear();
+			service.closeAllConnections();
+			service.close();
+		},
 	};
 }
