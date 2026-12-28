@@ -1,4 +1,4 @@
-// roam-test: server session-watchdog/test/notice-stand-in-server.ts
+// roam-test: server plugins/session-watchdog/test/notice-stand-in-server.ts
 // Browser component tests for Session Watchdog's running command notices under a session's composer.
 
 import assert from "node:assert/strict";

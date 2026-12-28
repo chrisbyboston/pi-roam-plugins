@@ -3,7 +3,10 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"check": "scripts/check-code"
+		"check": "scripts/check",
+		"check:code": "scripts/check-code",
+		"eval": "scripts/eval",
+		"stress": "scripts/stress"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.3.5",

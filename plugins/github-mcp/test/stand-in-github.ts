@@ -33,6 +33,7 @@ export async function standInGitHub() {
 	]);
 	const asked: { readonly path: string; readonly token: string; readonly method: string }[] = [];
 	const now = { userStatus: 200 };
+	const holds = new Map<string, { readonly promise: Promise<void>; readonly arrive: () => void }>();
 	const server = createServer(async (request, response) => {
 		const parts: Buffer[] = [];
 		for await (const part of request) parts.push(part);
@@ -41,6 +42,11 @@ export async function standInGitHub() {
 		const path = request.url ?? "";
 		const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
 		asked.push({ path, token, method: message?.method ?? "" });
+		const wait = holds.get(path);
+		if (wait !== undefined) {
+			wait.arrive();
+			await wait.promise;
+		}
 		const say = (status: number, answer?: object, headers = {}) =>
 			response
 				.writeHead(status, { "content-type": "application/json", ...headers })
@@ -68,6 +74,19 @@ export async function standInGitHub() {
 		tokens,
 		asked,
 		now,
+		/** Holds requests to `path` until `release()`; `entered` resolves when the first held request arrives. */
+		hold: (path: "/user" | "/mcp/") => {
+			const entered = Promise.withResolvers<void>();
+			const released = Promise.withResolvers<void>();
+			holds.set(path, { promise: released.promise, arrive: entered.resolve });
+			return {
+				entered: entered.promise,
+				release: () => {
+					holds.delete(path);
+					released.resolve();
+				},
+			};
+		},
 		close: () => {
 			delete process.env.GITHUB_MCP_STAND_IN;
 			server.closeAllConnections();

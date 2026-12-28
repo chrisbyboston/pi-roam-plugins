@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Live-model evaluation suite (`npm run eval`): runs all discovered eval tests and plugins/*/evals/run.ts runners.
+# Needs this machine's Pi Roam running with plugins/model-relay and a signed-in model provider; counts toward quota.
+set -euo pipefail
+
+if [ $# -gt 0 ]; then
+	echo "error: npm run eval takes no options; run a specific eval script (for example ./scripts/eval-handoff) to pass flags" >&2
+	exit 1
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO_ROOT/scripts/pi-roam-modules"
+cd "$REPO_ROOT"
+
+export PI_ROAM_ALLOW_LIVE_MODELS=1
+export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-chrome || true)}"
+
+echo "==> Verifying test layer discovery"
+node "$REPO_ROOT/scripts/discover-tests.ts" --verify
+
+eval_raw="$(node "$REPO_ROOT/scripts/discover-tests.ts" --list eval)"
+runs_raw="$(node "$REPO_ROOT/scripts/discover-tests.ts" --eval-runs)"
+if [ -z "$eval_raw" ] && [ -z "$runs_raw" ]; then
+	echo "error: eval suite discovered 0 test files and 0 eval runners" >&2
+	exit 1
+fi
+
+if [ -n "$eval_raw" ]; then
+	mapfile -t eval_files <<<"$eval_raw"
+	echo "==> Running live-model eval tests (${#eval_files[@]} files, timeout 120000ms)"
+	exec_with_pi_roam --test --test-timeout=120000 "${eval_files[@]}"
+fi
+
+if [ -n "$runs_raw" ]; then
+	mapfile -t eval_runs <<<"$runs_raw"
+	for eval_run in "${eval_runs[@]}"; do
+		echo "==> Running eval script $eval_run"
+		exec_with_pi_roam "$REPO_ROOT/$eval_run"
+	done
+fi

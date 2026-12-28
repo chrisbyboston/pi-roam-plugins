@@ -5,4 +5,5 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_ROOT/scripts/pi-roam-modules"
+export PI_ROAM_ALLOW_LIVE_MODELS=1
 exec_with_pi_roam "$REPO_ROOT/plugins/handoff-chat/evals/run.ts" "$@"

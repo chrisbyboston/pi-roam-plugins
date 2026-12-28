@@ -128,8 +128,12 @@ test("callbackUrlFor allows HTTPS and loopback HTTP, rejecting insecure remote o
 });
 
 test("Slack accepting a request and never answering, or never finishing its answer, fails in time and may be tried again", async () => {
+	let onAuthTest: (() => void) | undefined;
 	const silent = createServer((request, response) => {
-		if (request.url === "/api/auth.test") response.writeHead(200).write("{");
+		if (request.url === "/api/auth.test") {
+			response.writeHead(200).write("{");
+			onAuthTest?.();
+		}
 	});
 	await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
 	process.env.SLACK_MCP_STAND_IN = `http://127.0.0.1:${(silent.address() as AddressInfo).port}`;
@@ -139,7 +143,7 @@ test("Slack accepting a request and never answering, or never finishing its answ
 		await assert.rejects(refreshGrant({ clientId: "1.2", clientSecret: "s" }, "xoxe-1", 100), late);
 		await assert.rejects(whoAmI(grant, undefined, 100), late);
 		const cancelled = new AbortController();
-		setTimeout(() => cancelled.abort(), 50);
+		onAuthTest = () => cancelled.abort();
 		await assert.rejects(whoAmI(grant, cancelled.signal), { name: "AbortError" });
 	} finally {
 		delete process.env.SLACK_MCP_STAND_IN;

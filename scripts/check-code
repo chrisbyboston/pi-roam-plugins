@@ -30,7 +30,7 @@ check() {
 
 if [ $# -eq 0 ]; then
 	cd "$REPO_ROOT"
-	set -- plugins/*/ test-support/
+	set -- plugins/*/ test-support/ scripts/
 fi
 failed=()
 for folder in "$@"; do

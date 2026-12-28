@@ -1,4 +1,4 @@
-// Node-side bridge for notice.test.tsx: configures the stand-in worker on the case's real test server.
+// Node-side bridge for notice.browser.test.tsx: configures the stand-in worker on the case's real test server.
 
 import { BACKGROUND_CONTEXT, type SessionId } from "@earendil-works/pi-roam/v1";
 import { caseServer } from "@earendil-works/pi-roam/v1/testing";

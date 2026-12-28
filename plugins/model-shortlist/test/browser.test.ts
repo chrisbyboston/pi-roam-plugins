@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { type OpenedPage, openPage, person, type TestServer } from "@earendil-works/pi-roam/v1/testing";
+import { type OpenedPage, openPage, person, type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { makeChat, ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -41,8 +41,8 @@ async function standIns(server: TestServer, model: string): Promise<ModelChoice>
 	return server.host.root(async (root) => {
 		const workspace = (await root.get(Workspace, { workspace: "" as never })).info.value.workspace;
 		const offered = await root.get(SessionModels, { workspace, agents: "new" });
-		await until(offered.providers, (ids) => ids.length >= 2, root);
-		await until(offered.complete, (complete) => complete, root);
+		await until(offered.providers, (ids) => ids.length >= 2, within("stand-in model providers to register", root));
+		await until(offered.complete, (complete) => complete, within("stand-in model catalog to load", root));
 		const rows = await withTicks(offered, "worker")!.list({}, root);
 		const row = rows.find(({ models }) => models.some((one) => one.model === model))!;
 		return { provider: row.provider, model, thinking: "off" } as ModelChoice;

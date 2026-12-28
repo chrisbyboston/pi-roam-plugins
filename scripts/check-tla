@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Model-checks plugins/fork-chat/spec with TLC: the spec holds, and each mutant is refuted by the invariant it breaks.
+# Model-checks all discovered TLA+ specs under plugins/*/spec/ (or only the spec folders passed as arguments): each
+# spec's base config must pass, and every Mutant*.cfg must be refuted with its declared `\* expect: ...` violation.
 # Runs on Java 11+ if there is one, else in Docker or Podman. TLC is downloaded once, pinned by checksum.
 set -euo pipefail
 
-SPEC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../plugins/fork-chat/spec" && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION=1.7.4
 SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 IMAGE=eclipse-temurin@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
@@ -24,31 +25,50 @@ STATES="$(mktemp -d)"
 trap 'rm -rf "$STATES" "${part:-}"' EXIT
 
 tlc() {
-	local args=(tlc2.TLC -workers 1 -config "$1" ForkChat.tla)
+	local spec_dir="$1" cfg="$2" tla="$3"
+	local args=(tlc2.TLC -workers 1 -config "$cfg" "$tla")
+	local meta_key
+	meta_key="$(printf '%s_%s' "$spec_dir" "$cfg" | tr '/.' '__')"
 	if java -version >/dev/null 2>&1; then
-		(cd "$SPEC_DIR" && java -XX:+UseParallelGC -cp "$JAR" "${args[@]:0:1}" -metadir "$STATES/$1" "${args[@]:1}")
+		(cd "$spec_dir" && java -XX:+UseParallelGC -cp "$JAR" "${args[@]:0:1}" -metadir "$STATES/$meta_key" "${args[@]:1}")
 		return
 	fi
 	local engine
 	engine="$(command -v docker || command -v podman)" || {
-		echo "error: checking the TLA+ spec needs Java 11+, Docker or Podman" >&2
+		echo "error: checking TLA+ specs needs Java 11+, Docker or Podman" >&2
 		exit 1
 	}
-	"$engine" run --rm --network none -v "$SPEC_DIR:/spec:ro" -v "$JAR:/tla2tools.jar:ro" -w /spec "$IMAGE" \
+	"$engine" run --rm --network none -v "$spec_dir:/spec:ro" -v "$JAR:/tla2tools.jar:ro" -w /spec "$IMAGE" \
 		java -XX:+UseParallelGC -cp /tla2tools.jar "${args[@]:0:1}" -metadir /tmp/states "${args[@]:1}"
 }
 
-# expect <config> <the line TLC must print>
 expect() {
+	local spec_dir="$1" cfg="$2" tla="$3" expected="$4"
 	local out
-	out="$(tlc "$1" 2>&1)" || true
-	if ! grep -qF "$2" <<<"$out"; then
-		printf 'error: %s: expected TLC to say "%s", got:\n%s\n' "$1" "$2" "$out" >&2
+	out="$(tlc "$spec_dir" "$cfg" "$tla" 2>&1)" || true
+	if ! grep -qF "$expected" <<<"$out"; then
+		printf 'error: %s/%s: expected TLC to say "%s", got:\n%s\n' "$spec_dir" "$cfg" "$expected" "$out" >&2
 		exit 1
 	fi
-	echo "ok $1: $2"
+	echo "ok $spec_dir/$cfg: $expected"
 }
 
-expect ForkChat.cfg "Model checking completed. No error has been found."
-expect MutantNoLock.cfg "Invariant NoDuplicateForkName is violated."
-expect MutantNoCleanup.cfg "Invariant NoOrphanSession is violated."
+SPEC_JSON="$(node "$REPO_ROOT/scripts/discover-tests.ts" --tla-json "$@")"
+CHECKS="$(node -e '
+const specs = JSON.parse(process.argv[1]);
+for (const spec of specs) {
+	console.log([spec.dir, spec.config, spec.tla, "Model checking completed. No error has been found."].join("\t"));
+	for (const mutant of spec.mutants) {
+		console.log([spec.dir, mutant.config, spec.tla, mutant.expect].join("\t"));
+	}
+}
+' "$SPEC_JSON")"
+
+if [ -z "$CHECKS" ]; then
+	echo "error: no TLA+ specs matched" >&2
+	exit 1
+fi
+
+while IFS=$'\t' read -r dir cfg tla expected; do
+	expect "$REPO_ROOT/$dir" "$cfg" "$tla" "$expected"
+done <<<"$CHECKS"

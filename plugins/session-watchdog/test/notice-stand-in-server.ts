@@ -1,4 +1,4 @@
-// ComponentServer setup (`// roam-test: server session-watchdog/test/notice-stand-in-server.ts`):
+// ComponentServer setup (`// roam-test: server plugins/session-watchdog/test/notice-stand-in-server.ts`):
 // builds a tiny temporary test plugin outside plugins/session-watchdog/ so Pi Roam never sees nested plugins, and
 // intercepts WorkerRunnerWraps for configured sessions to run an in-process worker serving Commands.
 

@@ -43,4 +43,4 @@ keeps no time of its output.
 
 ## Tests
 
-`./scripts/check` in the repository runs them. They use real `bash` processes and a scripted model.
+`npm run check` in the repository runs them. They use real `bash` processes and a scripted model.

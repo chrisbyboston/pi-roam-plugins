@@ -10,7 +10,7 @@
 // 2. Reload while a command is quiet: warning returns immediately on the reloaded page (silence lives on the worker).
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -36,7 +36,6 @@ import { type WatchdogId, WatchdogKind } from "../contract.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MAIN_KEY = conversationKey(ROOT_CONVERSATION_ID);
-const SHOT_PATH = "/tmp/session-watchdog-shots/real-warning.png";
 
 type OpenAIMessage = {
 	readonly role: string;
@@ -293,7 +292,8 @@ async function openNewSession(
 	return { pi, workspace, session };
 }
 
-describe("session-watchdog full-path recovery (real server, separate worker, Chromium)", () => {
+// Side by side: each has its own Pi and page, and most of its time is the real 10 s of silence.
+describe("session-watchdog full-path recovery (real server, separate worker, Chromium)", { concurrency: 2 }, () => {
 	it("warns after Global quietAfter=10s, interrupts with guidance in Chromium, kills child process, and continues the same run", async () => {
 		const tempDir = await mkdtemp(join(tmpdir(), "pi-watchdog-browser-"));
 		const pidFile = join(tempDir, "hung-child.pid");
@@ -364,10 +364,6 @@ describe("session-watchdog full-path recovery (real server, separate worker, Chr
 			assert.match(warningText, /Command running for/i);
 			assert.match(warningText, /No output for/i);
 			assert.match(warningText, /partial-marker-42/);
-
-			// Capture the requested screenshot of the warning in this real session.
-			await mkdir("/tmp/session-watchdog-shots", { recursive: true });
-			await browser.screenshot(SHOT_PATH);
 
 			// Person clicks Interrupt command, types guidance, and clicks Interrupt.
 			await browser.click("[data-watchdog-warning] [data-watchdog-interrupt]");
