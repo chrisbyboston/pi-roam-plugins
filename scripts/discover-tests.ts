@@ -44,6 +44,8 @@ const LAYER_RULES: readonly { readonly layer: Layer; readonly pattern: RegExp }[
 	{ layer: "unit", pattern: /^[a-z0-9-]+\.test\.ts$/ },
 ];
 
+/** Imports the test runner without being a test: loaded beside every test file. */
+const RUNNER_HELPERS = new Set(["test-support/end-stuck-run.ts"]);
 const JS_TS_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const NODE_TEST_IMPORT = /(?:from|import\s*\(|require\s*\()\s*["']node:test["']/;
 const PY_TEST_IMPORT = /^\s*(?:import\s+(?:unittest|pytest)\b|from\s+(?:unittest|pytest)\b)/m;
@@ -78,6 +80,7 @@ function isTestLikeName(fileName: string): boolean {
 }
 
 function importsTestRunner(relPath: string): boolean {
+	if (RUNNER_HELPERS.has(relPath)) return false;
 	if (JS_TS_EXT.test(relPath)) return NODE_TEST_IMPORT.test(readFileSync(join(REPO_ROOT, relPath), "utf8"));
 	if (relPath.endsWith(".py")) return PY_TEST_IMPORT.test(readFileSync(join(REPO_ROOT, relPath), "utf8"));
 	return false;
