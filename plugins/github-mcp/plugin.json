@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.github-mcp",
+	"version": "0.1.0",
+	"title": "GitHub MCP",
+	"description": "Connects agents to GitHub's hosted MCP server with a personal access token kept in Pi's vault. Nothing runs locally, and the sign-in survives restarts.",
+	"requires": ["pi.mcp", "pi.secrets"]
+}
