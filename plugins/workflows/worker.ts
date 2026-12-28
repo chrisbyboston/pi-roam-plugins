@@ -288,6 +288,7 @@ export default defineFacet((host) => {
 					actions: new Set([qualify, merge]),
 					waits: new Set<string>(),
 					artifacts: new Set([commitKind, pullRequestKind]),
+					...(live.repository === null ? {} : { workspaces: new Set(["git"]) }),
 				};
 			},
 			workflows: PREDEFINED_WORKFLOWS,

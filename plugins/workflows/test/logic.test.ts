@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { generateKeyPair, signReceipt } from "@dispatch/ci/receipt";
-import { apply, type Outcome, readDefinition, start } from "@dispatch/workflow";
+import { apply, DefinitionError, type Outcome, readDefinition, start } from "@dispatch/workflow";
 import type { SavedRun, WorkflowDocState } from "@dispatch/workflow/durable";
 import { workflows } from "@dispatch/workflow/workflows";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
@@ -111,9 +111,10 @@ describe("coding workflow parity and run view projection", () => {
 		actions: new Set(["ci.qualify", "repo.merge"]),
 		waits: new Set<string>(),
 		artifacts: new Set(["git.commit", "github.pull-request"]),
+		workspaces: new Set(["git"]),
 	};
 
-	it("loads @dispatch/workflow/workflows coding definition matching coding.yaml", async () => {
+	it("loads @dispatch/workflow/workflows coding definition matching coding.yaml and refuses git workspace without repo", async () => {
 		const yaml = await readFile(
 			new URL("../node_modules/@dispatch/workflow/workflows/coding.yaml", import.meta.url),
 			"utf8",
@@ -125,6 +126,8 @@ describe("coding workflow parity and run view projection", () => {
 			def.steps.map((s) => s.name),
 			["tests", "code", "qualify", "review", "open", "merge"],
 		);
+		const { workspaces: _omitted, ...noWorkspaceCatalog } = catalog;
+		assert.throws(() => readDefinition(workflows.coding, noWorkspaceCatalog), DefinitionError);
 	});
 
 	it("projects steps, exact revisions, CI evidence, review findings, subagent names, and pause request", () => {
