@@ -57,7 +57,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useS
 import { askFocus, useAskedFocus } from "./ask-focus.ts";
 import { HandoffService, MAX_INSTRUCTIONS_LENGTH } from "./contract.ts";
 import { Drafts, type SidequestDraft, SidequestPane } from "./contract.web.ts";
-import { handoffOf, isDraftId, isUnanswered, isWaiting, onWaiting, startDraft, wordsOf } from "./drafts.ts";
+import { connectionDown, handoffOf, isDraftId, isUnanswered, isWaiting, onWaiting, startDraft, wordsOf } from "./drafts.ts";
 import { messages } from "./messages.ts";
 import { PromoteButton } from "./promote-popover.tsx";
 import styles from "./sidequest.module.css";
@@ -224,6 +224,9 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 	const waits = useSyncExternalStore(onWaiting, () => isWaiting(id));
 	const connection = useRegistry(PageConnection);
 	const connected = connection === undefined || connection === "connected";
+	useEffect(() => {
+		if (!connected) connectionDown(id);
+	}, [connected, id]);
 	useEffect(() => {
 		if (service === undefined || !connected || waits || sent === null || draft.session !== null) return;
 		const ask = () =>

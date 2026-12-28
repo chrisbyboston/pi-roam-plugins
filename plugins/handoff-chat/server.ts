@@ -363,27 +363,29 @@ export default defineFacet((host, self) => {
 										// Interrupted `summarizing` row with no live in-flight request: inspect the session directly.
 										// Require positive evidence before removing any session or lineage record:
 										// - live + summarized -> send the first message if it never went, then heal to `ready`
-										// - live + someone wrote in it already -> theirs now: heal to `ready`
-										// - live + promoted -> a chat of its own now: heal to `ready`
-										// - live + confirmed empty -> delete empty workspace, then remove lineage row
+										// - live, no summary, but written in or promoted -> theirs: leave it, and make this one anew
+										// - live + confirmed empty -> delete empty workspace, then remove lineage row, and make it anew
 										// - archived or parent unavailable/uncertain -> preserve session & record, reject loudly
 										// - parent live + session neither live nor archived -> already deleted, clear stale row
 										const live = await probeLiveSession(server, existing.session);
 										if (live.live) {
 											const session = existing.session;
 											// Decided and done under the lock: someone may be promoting it, which makes it theirs to keep.
-											const kept = await withLineageLock(async () => {
-												if ((await store.get({ session }, server))?.promoted === true) return { summarized: false };
+											const summed = await withLineageLock(async () => {
 												const { summarized, worked } = await progressOf(server, session);
-												if (summarized || worked) return { summarized };
+												if (summarized) return true;
+												if (worked || (await store.get({ session }, server))?.promoted === true) {
+													await store.letGo({ session }, server);
+													return false;
+												}
 												if (live.parent === null)
 													throw new Error(`handoff-chat: cannot remove abandoned sidequest ${session} without parent workspace`);
 												await removeSessionFrom(server, live.parent, session);
 												await store.remove({ session }, server);
-												return undefined;
+												return false;
 											});
-											if (kept !== undefined) {
-												if (kept.summarized && firstMessage !== undefined && firstMessage.length > 0)
+											if (summed) {
+												if (firstMessage !== undefined && firstMessage.length > 0)
 													await sendFirstMessage(server, session, firstMessage, person, personName);
 												const healed = (await store.markReady({ session, name: live.name }, server)) ?? existing;
 												const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);

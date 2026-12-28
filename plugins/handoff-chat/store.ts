@@ -153,6 +153,8 @@ export const SidequestStore = handoffChatPlugin.local("sidequest-store", {
 			}),
 			union([SidequestRecord, nul()]),
 		),
+		/** Leaves `session` as it is, done, no longer what its request made: a retry of that makes another. */
+		letGo: method(obj({ session: SessionId }), nul()),
 		/** Where the session is and what it is called now: moves and renames happen outside this plugin. */
 		syncPlace: method(obj({ session: SessionId, parentWorkspace: WorkspaceId, name: str() }), nul()),
 		/** Tells every open directory to read again: something it shows changed that no lineage row holds. */
@@ -294,8 +296,6 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 						parentWorkspace,
 						promoted: true,
 						promotedAt,
-						// Its own chat from here on: a retry of a handoff that was cut off finds it, and changes nothing.
-						status: "ready",
 					};
 					tx.put(sidequests, toTableRow(next));
 					await bump(tx);
@@ -303,6 +303,18 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx);
 				if (updated !== null) notifyChange();
 				return updated;
+			},
+			letGo: async ({ session }, ctx) => {
+				await self.tx(async (tx) => {
+					const existing = await tx.get(sidequests, { session });
+					if (existing === undefined) return null;
+					const row = toRecord(existing as unknown as Record<string, unknown>);
+					tx.put(sidequests, toTableRow({ ...row, status: "ready", clientRequestId: "" }));
+					await bump(tx);
+					return null;
+				}, ctx);
+				notifyChange();
+				return null;
 			},
 			syncPlace: async ({ session, parentWorkspace, name }, ctx) => {
 				const changed = await self.tx(async (tx) => {

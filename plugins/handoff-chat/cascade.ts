@@ -142,9 +142,13 @@ export async function removeSessionFrom(server: Ctx<PiRoamPrincipal>, workspace:
 
 /**
  * Removes an archived sidequest. Its row says where it was last seen; moved and archived before anyone looked, it is
- * elsewhere, and nothing tells the server where an archived session is but trying: so every place is.
+ * `elsewhere`, and nothing tells the server where an archived session is but trying: so every place is.
  */
-async function removeArchived(server: Ctx<PiRoamPrincipal>, row: SidequestRecord): Promise<void> {
+async function removeArchived(
+	server: Ctx<PiRoamPrincipal>,
+	row: SidequestRecord,
+	elsewhere: () => Promise<readonly WorkspaceId[]>,
+): Promise<void> {
 	const things = await server.get(Things, {});
 	try {
 		const [line] = await things.archivedOf({ workspaces: [row.session] }, server);
@@ -152,16 +156,18 @@ async function removeArchived(server: Ctx<PiRoamPrincipal>, row: SidequestRecord
 	} finally {
 		things.release();
 	}
-	let refused: unknown;
-	const others = (await placesOf(server)).map(({ workspace }) => workspace).filter((each) => each !== row.parentWorkspace);
-	for (const workspace of [row.parentWorkspace, ...others]) {
-		try {
-			return await removeSessionFrom(server, workspace, row.session);
-		} catch (error) {
-			refused ??= error;
+	try {
+		await removeSessionFrom(server, row.parentWorkspace, row.session);
+	} catch (refused) {
+		for (const workspace of await elsewhere()) {
+			try {
+				return await removeSessionFrom(server, workspace, row.session);
+			} catch {
+				// Not there either: the refusal of the place its row names says more.
+			}
 		}
+		throw refused;
 	}
-	throw refused;
 }
 
 export type ArchiveCascadeResult = {
@@ -230,6 +236,9 @@ export async function removeUnpromotedDescendants(
 		const rows = await store.all({}, server);
 		const targets = unpromotedDescendants(rows, parentSession);
 		const errors: unknown[] = [];
+		// Every place there is, read once, and only for an archived one that isn't where its row says.
+		let places: Promise<readonly WorkspaceId[]> | undefined;
+		const elsewhere = () => (places ??= placesOf(server).then((all) => all.map(({ workspace }) => workspace)));
 
 		// Delete deepest children first so parents don't fail or leave stale edges.
 		for (const child of [...targets].reverse()) {
@@ -239,7 +248,7 @@ export async function removeUnpromotedDescendants(
 			const live = await probeLiveSession(server, child.session);
 			try {
 				if (live.live && live.parent !== null) await removeSessionFrom(server, live.parent, child.session);
-				else await removeArchived(server, child);
+				else await removeArchived(server, child, elsewhere);
 			} catch (error) {
 				// Keep the lineage row whenever removal fails so retries retain evidence.
 				errors.push(error);

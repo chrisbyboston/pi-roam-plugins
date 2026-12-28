@@ -155,9 +155,12 @@ test("a connection that drops while the chat is summed up costs nothing: the tab
 		await browser.enter();
 		await browser.wait(`document.querySelector("[data-sidequest-node]") !== null`);
 		assert.equal(await browser.evaluate(`document.querySelector("[data-sidequest-sent]") !== null`), true, "still summing up");
-		const before = await browser.evaluate<number>("sockets.length");
-		await browser.evaluate("sockets.forEach((socket) => socket.close())");
-		await browser.wait(`sockets.length > ${before}`);
+		// Twice, as a train does it.
+		for (let time = 0; time < 2; time += 1) {
+			const before = await browser.evaluate<number>("sockets.length");
+			await browser.evaluate("sockets.forEach((socket) => socket.close())");
+			await browser.wait(`sockets.length > ${before} && sockets.at(-1).readyState === 1`);
+		}
 		await browser.wait(`document.querySelector("[data-sidequest-draft]") === null && ${SHOWN} !== undefined`);
 		assert.match(await answered(server, await session(opened)), /back/i);
 		assert.equal((await chatNames(server)).length, chats + 1);

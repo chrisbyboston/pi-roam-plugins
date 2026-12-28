@@ -780,7 +780,7 @@ test("sidequest e2e: a retry after a restart between the summary and the first m
 	assert.equal(sent.length, 1, "sent once, however often it is asked for");
 });
 
-test("sidequest e2e: a retry never deletes what a person made theirs meanwhile: promoted, or written in to the people there", async () => {
+test("sidequest e2e: what a person made theirs meanwhile, promoted or written in, stays theirs; the retry makes another, and sends", async () => {
 	const at = 1_700_005_020_000;
 	const source = await makeSession("Theirs", projectA, true, at, "The hull is steel.");
 	const made = await handOffAs(owner, { session: source, timestamp: at, clientRequestId: "theirs" });
@@ -788,8 +788,11 @@ test("sidequest e2e: a retry never deletes what a person made theirs meanwhile: 
 
 	const promoted = await cutOff(made.session, "theirs-promoted");
 	await (await viewAs(owner)).root(async (c) => (await c.get(SidequestView, {})).promote({ session: promoted }, c), ctx);
-	assert.equal((await handOffAs(owner, { ...args, clientRequestId: "theirs-promoted" })).session, promoted);
+	const anew = await handOffAs(owner, { ...args, clientRequestId: "theirs-promoted" });
+	assert.notEqual(anew.session, promoted);
 	assert.equal((await stateOf(promoted)).state, "live");
+	assert.match(await answered(server, anew.session), /hull/i, "the message went with the new one");
+	assert.equal((await handOffAs(owner, { ...args, clientRequestId: "theirs-promoted" })).session, anew.session, "and once");
 
 	// A message to the people in the session is no input of the agent's: an entry of a kind of its own.
 	const chatted = await cutOff(made.session, "theirs-chatted");
@@ -798,7 +801,7 @@ test("sidequest e2e: a retry never deletes what a person made theirs meanwhile: 
 		const entry = { oldId: 1, kind: ChatEntry.kind, model: null, data } as never;
 		await (await root.get(ForkWorker, { session: chatted })).seedPage({ entries: [entry], idMap: [] }, root);
 	}, ctx);
-	assert.equal((await handOffAs(owner, { ...args, clientRequestId: "theirs-chatted" })).session, chatted);
+	assert.notEqual((await handOffAs(owner, { ...args, clientRequestId: "theirs-chatted" })).session, chatted);
 	assert.equal((await stateOf(chatted)).state, "live");
 
 	// Nobody touched this one: it goes, and a whole one takes its place.

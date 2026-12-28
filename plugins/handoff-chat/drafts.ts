@@ -51,7 +51,7 @@ type Handoff = (request: HandoffRequest) => Promise<HandoffResult>;
 
 /** The handoffs this page waits for, by draft. */
 const waiting = new Map<string, Promise<void>>();
-/** The drafts whose last call ended without an answer, to be asked for again: the server may well have gone on. */
+/** The drafts whose last call on this connection got no answer, to be asked for again: the server may have gone on. */
 const unanswered = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -70,8 +70,11 @@ export function onWaiting(listener: () => void): () => void {
 /** Whether this page waits for the handoff of draft `id`. */
 export const isWaiting = (id: string): boolean => waiting.has(id);
 
-/** Whether draft `id` was asked for and got no answer. */
+/** Whether draft `id` was asked for on this connection and got no answer. */
 export const isUnanswered = (id: string): boolean => unanswered.has(id);
+
+/** The connection is down: that is why no answer came to draft `id`, however often it was asked for. */
+export const connectionDown = (id: string): boolean => unanswered.delete(id);
 
 /** Why `error` came, for the person: the server's errors start with the plugin's name, for its log. */
 export function wordsOf(error: unknown): string {
@@ -81,7 +84,7 @@ export function wordsOf(error: unknown): string {
 
 /**
  * Whether `error` may be no answer of the server's: the page let go of the call (it went to another chat), or the
- * connection dropped. That says `unavailable`, as a fault of the server's own does: asked twice, it is one.
+ * connection dropped. That says `unavailable`, as a fault of the server's own does: twice on one connection, it is one.
  */
 function noAnswer(error: unknown, id: string): boolean {
 	if (isChordError(error, "released") || isChordError(error, "aborted")) return true;
