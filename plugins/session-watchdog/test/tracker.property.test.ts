@@ -434,8 +434,8 @@ describe("tracker edge cases and helpers", () => {
 		});
 		assert.match(message, /person interrupted this command after it ran 38 minutes/i);
 		assert.match(message, /printed nothing for 20 minutes/i);
-		assert.match(message, /only this command was stopped/i);
-		assert.match(message, /run goes on/i);
+		assert.match(message, /only this command was interrupted/i);
+		assert.match(message, /Only this command was interrupted/i);
 		assert.match(message, /use the output above/i);
 		assert.match(message, /timeout/i);
 	});

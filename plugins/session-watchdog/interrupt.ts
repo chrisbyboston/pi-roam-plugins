@@ -103,7 +103,7 @@ export function interruptDiagnosticMessage(record: InterruptRecord): string {
 			lead += ` (it had printed nothing for ${quiet})`;
 		}
 	}
-	return `${lead}. Only this command was stopped; your run goes on. Use the output above and do not just run the same command again. If it must run, give it a timeout or change it so it finishes.`;
+	return `${lead}. Only this command was interrupted, so carry on with your task. Use the output above and do not just run the same command again. If it must run, give it a timeout or change it so it finishes.`;
 }
 
 /**
@@ -245,6 +245,7 @@ export async function guideCommand(
 			return { sent: false };
 		}
 
+		// Durable could still place it in a later run after a queued `reset`; nothing in Pi Roam queues one.
 		try {
 			await target.admit(tx, draft);
 			return { sent: true };
@@ -277,7 +278,8 @@ export async function applyInterruptDiagnostic(
 
 	// Durable's `Conversation.abort()` marks the run's generation task (`LiveDoc.run.taskId`) and every non-background
 	// descendant tool task in one atomic commit, so a whole-run Stop marks the generation task no later than its tools.
-	// Emit "your run goes on" only while that run task is still live and not abort-marked.
+	// A run being stopped keeps Durable's own words. A Stop may still land before this result commits, so the message
+	// says what was interrupted and never that the run continues.
 	const live = await api.snapshot(LiveDoc, api.conversationId, context);
 	if (live?.run === undefined) return undefined;
 	const runTask = await getTask(live.run.taskId, context);

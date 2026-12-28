@@ -328,7 +328,7 @@ describe("session-watchdog commands worker E2E", () => {
 				assert.match(resA.text, /partial-line-alpha/);
 				assert.match(resA.text, /A person interrupted this command after it ran/i);
 				assert.match(resA.text, /printed nothing for/i);
-				assert.match(resA.text, /Only this command was stopped; your run goes on/i);
+				assert.match(resA.text, /Only this command was interrupted/i);
 				assert.match(resA.text, /Use the output above and do not just run the same command again/i);
 				assert.match(resA.text, /timeout/i);
 				assert.doesNotMatch(resA.text, /Tool bash was aborted/);
@@ -388,7 +388,7 @@ try {
 				assert.equal(lastResult.tool, "codemode");
 				assert.equal(lastResult.isError, false);
 				assert.match(lastResult.text, /caught: A person interrupted this command after it ran/i);
-				assert.match(lastResult.text, /Only this command was stopped/i);
+				assert.match(lastResult.text, /Only this command was interrupted/i);
 			},
 			ctx,
 			{ principal: ownerPrincipal },
@@ -900,7 +900,7 @@ return "script-finished";
 		assert.equal(res.isError, true);
 		assert.match(res.text, /before-restart-out/);
 		assert.match(res.text, /A person interrupted this command after it ran/i);
-		assert.match(res.text, /Only this command was stopped; your run goes on/i);
+		assert.match(res.text, /Only this command was interrupted/i);
 		assert.doesNotMatch(res.text, /Tool bash was aborted/);
 	});
 
@@ -1052,10 +1052,8 @@ return "script-finished";
 				"generic aborted diagnostic kept when Stop wins before abortTask",
 			);
 			assert.ok(
-				!toolEntry.data.diagnostics.some((d) =>
-					/your run goes on|person interrupted this command/i.test(d.message),
-				),
-				"must not claim 'your run goes on' when Stop won before abortTask",
+				!toolEntry.data.diagnostics.some((d) => /person interrupted this command/i.test(d.message)),
+				"must not call it our interrupt when Stop won before abortTask",
 			);
 		}
 
@@ -1155,10 +1153,8 @@ return "script-finished";
 				"generic aborted diagnostic kept when Stop arrives while command is ending",
 			);
 			assert.ok(
-				!toolEntry.data.diagnostics.some((d) =>
-					/your run goes on|person interrupted this command/i.test(d.message),
-				),
-				"must not claim 'your run goes on' when Stop arrived before afterTool",
+				!toolEntry.data.diagnostics.some((d) => /person interrupted this command/i.test(d.message)),
+				"must not call it our interrupt when Stop arrived before afterTool",
 			);
 		}
 	});

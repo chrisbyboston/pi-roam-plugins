@@ -605,6 +605,41 @@ describe("running command notices", () => {
 		);
 	});
 
+	it("keeps many quiet commands within a phone's screen, the last one reachable by scrolling", async (t) => {
+		const page = await componentPage({ viewport: PHONE });
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		const quietSince = ts(NOW - 10 * 60_000);
+		await configureStandIn({
+			session,
+			commands: Array.from({ length: 12 }, (_, at) =>
+				cmd({ task: 100 + at, startedAt: ts(NOW - 12 * 60_000 + at), quietSince }),
+			),
+		});
+		page.render(
+			<WatchdogClock value={() => NOW}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await waitFor(() => assert.equal(document.querySelectorAll("[data-watchdog-warning]").length, 12));
+
+		const list = document.querySelector("[data-watchdog-commands]")!.getBoundingClientRect();
+		assert.ok(list.height <= window.innerHeight * 0.35 + 1, `list ${list.height} of ${window.innerHeight}`);
+		const first = document.querySelector("[data-watchdog-warning]")!.getBoundingClientRect();
+		assert.ok(first.height > 60, `warnings keep their height, not squeezed: ${first.height}`);
+		const last = document.querySelector<HTMLElement>('[data-watchdog-warning="111"] [data-watchdog-interrupt]')!;
+		last.focus();
+		const { top, bottom } = last.getBoundingClientRect();
+		assert.ok(
+			top >= list.top && bottom <= list.bottom + 1,
+			"the last command's Interrupt scrolls into view on focus",
+		);
+	});
+
 	it("keeps an open interrupt popover and typed guidance across quiet-line and warning switches", async (t) => {
 		const page = await componentPage();
 		const session = await makeSession(page);

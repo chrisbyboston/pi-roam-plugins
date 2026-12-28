@@ -407,7 +407,7 @@ describe("session-watchdog full-path recovery (real server, separate worker, Chr
 			assert.match(hangText, /partial-marker-42/, "partial output preserved");
 			assert.match(hangText, /A person interrupted this command after it ran/i, "interruption diagnostic present");
 			assert.match(hangText, /printed nothing for/i, "silence duration included in diagnostic");
-			assert.match(hangText, /Only this command was stopped; your run goes on/i);
+			assert.match(hangText, /Only this command was interrupted/i);
 			assert.match(hangText, /Use the output above and do not just run the same command again/i);
 			assert.match(hangText, /timeout/i);
 			assert.doesNotMatch(hangText, /Tool bash was aborted/);
