@@ -58,6 +58,27 @@ const rail = (page: OpenedPage) =>
 	page.browser.evaluate<string[]>(`${seen("[data-coding-item-of=session], [data-coding-pinned-item], [data-sidequest-node]")}
 		.map((row) => (row.matches("[data-sidequest-node]") ? "> " : "") + row.querySelector("[data-coding-row-name]").textContent)`);
 
+/** A chat longer than its tab scrolls by the wheel there, its composer in sight, in a wide window and on a phone. */
+async function scrollsInItsTab({ browser }: OpenedPage, id: SessionId) {
+	const pane = `document.querySelector('[data-sidequest="${id}"]')`;
+	const composer = `${pane}.querySelector("[data-composer]").getBoundingClientRect()`;
+	const list = `[...${pane}.querySelectorAll("*")].find((el) => getComputedStyle(el).overflowY === "auto" && el.querySelector("article"))`;
+	for (const width of [1440, 390]) {
+		await browser.call("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
+		await browser.wait(`innerWidth === ${width} && ${pane}?.checkVisibility() && ${composer}.bottom <= innerHeight`);
+		await browser.wait(`${list}.scrollHeight > ${list}.clientHeight && ${list}.scrollTop > 0`);
+		const { x, y, width: across, height } = await browser.evaluate<DOMRect>(`${list}.getBoundingClientRect().toJSON()`);
+		const wheel = (deltaY: number) =>
+			browser.call("Input.dispatchMouseEvent", { type: "mouseWheel", x: x + across / 2, y: y + height / 2, deltaX: 0, deltaY });
+		await wheel(-5000);
+		await browser.wait(`${list}.scrollTop === 0`);
+		await wheel(5000);
+		await browser.wait(`${list}.scrollTop > 0`);
+	}
+	await browser.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 860, deviceScaleFactor: 1, mobile: false });
+	await browser.wait(`innerWidth === 1440`);
+}
+
 /** Picks `item` from the ⋯ menu of the row `row` matches. */
 async function pick({ browser }: OpenedPage, row: string, item: string) {
 	const { x, y, height } = await browser.box(`${row} [data-coding-row]`);
@@ -120,6 +141,7 @@ test("a sidequest: started where the caret goes with it, on the model picked, a 
 		const second = await session(opened);
 		assert.match(await answered(server, second), /orchid-3318/);
 		assert.equal((await tabs(opened)).length, 3);
+		await scrollsInItsTab(opened, second);
 		await browser.wait(`document.querySelector('[data-sidequest-node="${first}"] [data-sidequest-node="${second}"]') !== null`);
 
 		// Its origin goes back to the tab of the first.

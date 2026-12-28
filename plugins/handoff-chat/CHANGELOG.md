@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.1]
+
+- Fixed: a sidequest longer than its tab couldn't be scrolled, and its composer was out of sight below.
+
 ## [0.5.0]
 
 Sidequests use Pi Roam's own tabs, composer and sidebar rows in place of copies of them.

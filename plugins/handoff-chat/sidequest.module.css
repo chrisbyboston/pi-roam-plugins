@@ -19,6 +19,12 @@
 	block-size: 100%;
 }
 
+/* Its size is the view's, never its content's: the view has only a least height, so a long chat would stretch it past the
+ * window, with no list left to scroll and the composer out of sight. */
+.pane {
+	contain: size;
+}
+
 .head {
 	display: flex;
 	flex: none;
