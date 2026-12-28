@@ -209,8 +209,8 @@ test("e2e: a sign-out whose caller aborts right after signedIn clears still drop
 		caller.abort();
 		await signingOut;
 	}, ctx);
-	// Serialize behind signOut's `inTurn` cleanup so we observe the settled state without sleeping.
-	await server.host.root(async (root) => (await root.get(SignIns, {})).settle({ account }, root), ctx);
+	// Wait for signOut's `inTurn` lock to release without calling `settle` (which would mask a missed `dropOthers`).
+	await navigator.locks.request(`${githubPlugin.id("account")}/${account}`, () => undefined);
 	assert.equal(await agreed(account), undefined);
 });
 
@@ -251,16 +251,22 @@ test("e2e: an account deleted while its first sign-in is held at GitHub or at th
 	// Interleaving B: account deleted while `signIn` is held at `secrets.put` (after `makeThing` created the MCP server).
 	const atVault = await freshAccount(t);
 	const vault = slowVault();
+	let deleteSettled = false;
 	try {
 		const signingIn = signIn(atVault, "ada").catch(() => undefined);
 		await vault.stored;
 		assert.equal((await servers()).length, 1, "MCP server was made before vault write");
-		const deleting = deleteAccount(atVault);
+		const deleting = deleteAccount(atVault).finally(() => {
+			deleteSettled = true;
+		});
+		await sleep(25);
+		assert.equal(deleteSettled, false, "account removal must wait for in-flight signIn turn");
 		vault.answer();
 		await Promise.all([signingIn, deleting]);
 	} finally {
 		vault.restore();
 	}
+	assert.equal(deleteSettled, true);
 	assert.deepEqual(await servers(), []);
 });
 

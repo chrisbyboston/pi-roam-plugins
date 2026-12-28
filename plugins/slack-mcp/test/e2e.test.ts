@@ -454,6 +454,7 @@ test("e2e: deleting an account while its sign-in is held at whoAmI or publish le
 		const at = { ...base, thing: await addAccount(server, owner, base.workspace) };
 		const holdWhoAmI = slack.hold("whoAmI");
 		let vault: ReturnType<typeof slowVault> | undefined;
+		let removeSettled = false;
 		try {
 			await approve(await start(at, DOTTEREL));
 			await holdWhoAmI.entered;
@@ -461,14 +462,19 @@ test("e2e: deleting an account while its sign-in is held at whoAmI or publish le
 			holdWhoAmI.release();
 			await vault.stored;
 			assert.equal((await serversIn(base.workspace)).length, 1, "MCP server existed mid-publish");
-			const removing = removeAndWait(at.thing);
+			const removing = removeAndWait(at.thing).finally(() => {
+				removeSettled = true;
+			});
 			await waitAborted(at.thing);
+			await sleep(25);
+			assert.equal(removeSettled, false, "account removal must wait for in-flight publish");
 			vault.answer();
 			await removing;
 		} finally {
 			holdWhoAmI.release();
 			vault?.restore();
 		}
+		assert.equal(removeSettled, true);
 		assert.deepEqual(await serversIn(base.workspace), [], "MCP server removed with account");
 		await eventually(() => !slack.signedIn().includes("Dotterel"), "publish-held delete ends grant at Slack");
 	}
