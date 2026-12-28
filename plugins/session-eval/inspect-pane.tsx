@@ -30,7 +30,7 @@ const INFO = ["info"] as const;
 const RUN = ["main", "conversations"] as const;
 const questions = [
 	"What’s happening right now? Is anything stuck?",
-	"Which tools failed, and what caused it?",
+	"What went wrong here, and what’s the root cause?",
 	"What’s taking up the most context?",
 	"Which instructions shaped the last answer?",
 ];

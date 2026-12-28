@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# How often does Session Inspector find what caused a problem, unasked, on real models? Options and output:
+# plugins/session-eval/evals/run.ts. Uses the providers signed in to this machine's Pi, through its model-relay plugin;
+# counts toward their limits.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO_ROOT/scripts/pi-roam-modules"
+exec_with_pi_roam "$REPO_ROOT/plugins/session-eval/evals/run.ts" "$@"

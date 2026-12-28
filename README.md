@@ -57,7 +57,7 @@ Run the full check suite (all of that, unit/property-based tests, the TLA+ spec 
 ./scripts/check
 ```
 
-Handoff's tests run on a real model (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another), and `./scripts/eval-handoff` measures its summaries.
+Handoff's tests run on a real model (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another), and `./scripts/eval-handoff` measures its summaries. `./scripts/eval-inspector` measures how often Session Inspector finds a problem’s root cause.
 
 They need Pi Roam running on this machine with the `model-relay` plugin and an Anthropic login, Chromium, and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
 

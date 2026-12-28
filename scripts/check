@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Everything that must hold before a push. Handoff's tests run on a real model, through this machine's own Pi
-# (plugins/model-relay); how good its summaries are is scripts/eval-handoff's question, run when its prompt or what it
-# sends changes.
+# (plugins/model-relay); how good its summaries are is scripts/eval-handoff's question, and how well Session Inspector
+# finds causes scripts/eval-inspector's: run each when its prompt or what it sends changes.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -75,6 +75,7 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	bookmarks/test/x-post.test.ts \
 	bookmarks/test/e2e.test.ts \
 	bookmarks/test/browser.test.ts \
+	session-eval/test/evidence.test.ts \
 	session-eval/test/browser.test.ts \
 	session-eval/test/inspect.e2e.test.ts \
 	session-eval/test/inspect.browser.test.ts \

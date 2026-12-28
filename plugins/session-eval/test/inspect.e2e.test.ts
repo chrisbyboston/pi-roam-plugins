@@ -1,28 +1,39 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+	callerKeyOf,
 	BACKGROUND_CONTEXT as ctx,
 	type PersonId,
 	type SessionId,
 	Workspace,
+	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
+import { AgentKind, type AgentThingId, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { testServer } from "@earendil-works/pi-roam/v1/testing";
+import type { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	addTo,
 	answered,
 	entriesOf,
 	makeChat,
 	ownerOf,
+	piOf,
 	plugins,
 	readChat,
 	wordsOf,
 } from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
+import { FixtureWorker } from "../../../test-support/subagent-fixture/contract.ts";
 import { ForkWorker } from "../../fork-chat/contract.ts";
-import { evidence } from "../evidence.ts";
-import { Diagnostics, Inspector, InspectWorker, PAGE } from "../inspect-contract.ts";
+import { ArchivedStores } from "../archived-store.ts";
+import { snapshot } from "../diagnostics.ts";
+import { Diagnostics, Inspector, InspectWorker, type Query } from "../inspect-contract.ts";
 
 test("private inspection: authorization, source isolation, live snapshots, normal tools, reuse", async () => {
 	const server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "session-eval") }, ctx);
@@ -32,7 +43,7 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 		const source = await makeChat(server, "Importer", model!, [
 			{ user: "Run the import." },
 			{ tool: "bash", args: { command: "npm test" }, result: "Import failed: missing field blueberry-407" },
-			{ assistant: "It worked.", thinking: "hidden-thinking-408" },
+			{ assistant: "It worked.", thinking: "thinking-408" },
 		]);
 		const before = await readChat(server, source);
 		// Real system-entry deltas in a different session: the first prompt must remain inspectable and
@@ -126,8 +137,9 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 					"entry",
 				] as const) {
 					const json = await worker.read({ view, at: before.at(-1)!.oldId, from: before[0]!.oldId }, root);
-					assert.ok(!json.includes("hidden-thinking-408"));
 					assert.equal(JSON.parse(json).view, view);
+					// The reasoning, which Session Info shows too: why the agent did what it did.
+					if (view === "entry" || view === "trace") assert.ok(json.includes("thinking-408"));
 				}
 				await assert.rejects(() => worker.read({ view: "entry", at: 400 }, root));
 			}, ctx);
@@ -164,7 +176,9 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 				server.host.root(async (root) => (await root.get(Diagnostics, {})).read({ view: "agent" }, root), ctx, {
 					principal: { kind: "worker", session },
 				});
-			const live = JSON.parse(await agentView(inspector));
+			const answer2 = await agentView(inspector);
+			assert.ok("json" in answer2);
+			const live = JSON.parse(answer2.json);
 			assert.ok(live.conversations.some((row: { conversation: string }) => row.conversation === live.main));
 			assert.ok(Array.isArray(live.settings));
 			await assert.rejects(() => agentView(source), /No active private inspection/);
@@ -181,33 +195,236 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 	}
 });
 
-test("diagnostic pages can be reassembled without including private blocks or image payloads", () => {
-	const body = 'some "output" 🪶'.repeat(PAGE / 4);
-	const payload = {
-		body,
-		parts: [
-			{ type: "thinking", thinking: "private" },
-			{ type: "image", mimeType: "image/png", data: "binary" },
-		],
-		thinking: "medium",
-		apiKey: "sensitive",
-	};
-	let joined = "";
-	for (let offset = 0; ; ) {
-		const page = evidence(payload, offset);
-		assert.ok(page.length <= PAGE);
-		const { fragment, nextOffset } = JSON.parse(page);
-		assert.ok(fragment.length > 0 && fragment.isWellFormed());
-		joined += fragment;
-		if (nextOffset === null) break;
-		assert.equal(nextOffset, joined.length);
-		offset = nextOffset;
+test("root causes: the call, reasoning and instructions behind a failure, and where a wrong value began", async () => {
+	const server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "session-eval") }, ctx);
+	try {
+		const [model] = await realModels(server, [MODEL], ctx);
+		const long = "x".repeat(40_000);
+		const source = await makeChat(server, "Deploy", model!, [
+			{ user: "Deploy the site." },
+			{ tool: "read", args: { path: "docs/deploy.md" }, result: "Deploy to host Harbor-Old, port 22." },
+			{ assistant: "I'll use the documented host.", thinking: "docs say harbor-old" },
+			{ tool: "bash", args: { command: "ssh harbor-old deploy" }, result: "Could not resolve hostname" },
+			{ assistant: long },
+			{ user: "Try again." },
+		]);
+		await server.host.root(async (root) => {
+			const worker = await root.get(InspectWorker, { session: source });
+			const read = async (q: Query) => JSON.parse(await worker.read(q, root)).result;
+			// Oldest first: the doc, not the command that failed, is where the host comes from.
+			const { hits } = await read({ view: "search", text: ["HARBOR-OLD", "nothing"], order: "oldest" });
+			assert.deepEqual(
+				hits.map((h: { where: string }) => h.where),
+				["text", "reasoning", "arguments of bash"],
+			);
+			assert.deepEqual(hits[0].matches, ["HARBOR-OLD"]);
+			// Paged either way, search finds the same.
+			for (const order of ["oldest", "newest"] as const) {
+				const paged = [];
+				let at: number | null | undefined;
+				do {
+					const page = await read({
+						view: "search",
+						text: ["harbor-old"],
+						order,
+						limit: 1,
+						...(at ? { [order === "oldest" ? "after" : "before"]: at } : {}),
+					});
+					paged.push(...page.hits.map((h: { entry: number }) => h.entry));
+					at = order === "oldest" ? page.after : page.before;
+				} while (at !== null);
+				const expected = hits.map((h: { entry: number }) => h.entry);
+				assert.deepEqual(paged, order === "oldest" ? expected : expected.reverse());
+			}
+			await assert.rejects(() => read({ view: "search" }), /needs text/);
+
+			const trace = await read({ view: "trace", limit: 100, order: "oldest" });
+			const ids = trace.oldestFirst.map((e: { entry: number }) => e.entry);
+			assert.equal(trace.after, null);
+			// The command itself, so nobody opens every entry to see what ran.
+			assert.match(JSON.stringify(trace), /ssh harbor-old deploy/);
+			// What is new since an entry, and nothing before it.
+			const since = await read({ view: "trace", after: ids.at(-3), limit: 100 });
+			assert.deepEqual(
+				since.newestFirst.map((e: { entry: number }) => e.entry),
+				ids.slice(-2).reverse(),
+			);
+			assert.deepEqual((await read({ view: "trace", after: ids.at(-1) })).newestFirst, []);
+
+			const failed = hits[2].entry + 1;
+			const behind = await read({ view: "around", at: failed, limit: 2 });
+			assert.equal(behind.calledBy.args, "ssh harbor-old deploy");
+			assert.equal(behind.asked.text, "Deploy the site.");
+			assert.deepEqual(
+				[...behind.before, ...behind.after].map((e: { entry: number }) => e.entry),
+				[failed - 2, failed - 1, failed + 1, failed + 2],
+			);
+
+			const several = await read({ view: "entry", entries: [ids[0], 9999, failed] });
+			assert.deepEqual(
+				several.map((e: { id: number; missing?: string }) => [e.id, e.missing !== undefined]),
+				[
+					[ids[0], false],
+					[9999, true],
+					[failed, false],
+				],
+			);
+			// Whole, however large.
+			assert.equal((await read({ view: "entry", at: failed + 1 })).model[0].content[0].text, long);
+		}, ctx);
+		assert.deepEqual(server.errors, []);
+	} finally {
+		await server.close(ctx);
 	}
-	assert.deepEqual(JSON.parse(joined), {
-		body,
-		parts: [{ omitted: "thinking" }, { image: "image/png" }],
-		thinking: "medium",
-	});
+});
+
+test("archived: subagents and the session itself stay readable, unchanged, by an Admin", async () => {
+	const fixture = join(import.meta.dirname, "../../../test-support/subagent-fixture");
+	const names = plugins("answer-actions", "fork-chat", "session-eval");
+	const server = await testServer({ plugins: [...names, fixture] }, ctx);
+	try {
+		const [model] = await realModels(server, [MODEL], ctx);
+		const owner = await ownerOf(server);
+		const pi = await piOf(server);
+		const source = await makeChat(server, "Release", model!, [
+			{ user: "Release it." },
+			{ assistant: "Released.", thinking: "checked by the helper" },
+		]);
+		const by = { kind: "person", person: owner } as const;
+		const { subagent, dir } = await server.host.root(async (root) => {
+			const conversation = await (await root.get(FixtureWorker, { session: source })).makeConversation({}, root);
+			const access = await root.get(SessionAccess, { session: source, callerKey: callerKeyOf(by) });
+			const thing = access.answer.value!.agentThing as AgentThingId;
+			const agent = await root.get(AgentKind.contract, { workspace: source, thing });
+			const own = { model: model!, location: agent.location.value };
+			await withTicks(agent, "spawn")!.addAgent({ conversation, name: "helper", ...own }, root);
+			await withTicks(agent, "archive")!.archiveAgent({ conversation, archived: true }, root);
+			const worker = await root.get(InspectWorker, { session: source });
+			const overview = JSON.parse(await worker.read({ view: "overview" }, root)).result;
+			return { subagent: conversation, dir: overview.storage.dir as string };
+		}, ctx);
+		const fixtureSteps = [{ tool: "bash", args: { command: "sign" }, result: "signing key plum-318 expired" }];
+		const seeded = entriesOf(fixtureSteps);
+		Object.assign((seeded[1]!.model as object[])[0]!, { isError: true });
+		await server.host.root(async (root) => {
+			const seed = await root.get(ForkWorker, { session: source });
+			await seed.seedPage({ conversation: subagent, entries: seeded, idMap: [] }, root);
+		}, ctx);
+
+		const client = await server.client({ ...by, name: "Owner" }, ctx);
+		const ask = { source, model: model!, request: "first", text: "Reply with just: ready" };
+		const inspector = await client.root(async (c) => (await c.get(Inspector, {})).ask(ask, c), ctx);
+		await answered(server, inspector);
+		const readAs = (session: SessionId, q: Query) =>
+			server.host.root(async (root) => (await root.get(Diagnostics, {})).read(q, root), ctx, {
+				principal: { kind: "worker", session },
+			});
+		const read = (q: Query) => readAs(inspector, q);
+		const live = await read({ view: "failures", conversation: subagent });
+		assert.ok("json" in live && live.json.includes("plum-318"), "an archived subagent of a live session");
+		// A fork inherits main's history, whose work is main's: only its own answer counts, two seconds long.
+		await server.host.root(async (root) => {
+			const forkedAt = (await readChat(server, source)).at(-1)!.oldId;
+			const conversation = await (await root.get(FixtureWorker, { session: source })).fork({ at: forkedAt }, root);
+			const access = await root.get(SessionAccess, { session: source, callerKey: callerKeyOf(by) });
+			const thing = access.answer.value!.agentThing as AgentThingId;
+			const agent = await root.get(AgentKind.contract, { workspace: source, thing });
+			const own = { model: model!, location: agent.location.value, forkedAt };
+			await withTicks(agent, "spawn")!.addAgent({ conversation, name: "branch", ...own }, root);
+			const answer = entriesOf([{ assistant: "Looked at it." }]);
+			Object.assign((answer[0]!.model as object[])[0]!, { durationMs: 2000 });
+			const seed = await root.get(ForkWorker, { session: source });
+			await seed.seedPage({ conversation, entries: answer, idMap: [] }, root);
+			const worker = await root.get(InspectWorker, { session: source });
+			const { conversations } = JSON.parse(await worker.read({ view: "summary", conversation }, root)).result;
+			assert.deepEqual([conversations[0].requests, conversations[0].elapsedMs], [1, 2000]);
+		}, ctx);
+		await assert.rejects(
+			() => read({ view: "trace", conversation: "9999" as ConversationKey }),
+			/No conversation|not found/,
+		);
+		const summary = await read({ view: "summary" });
+		assert.ok("json" in summary);
+		const { all, conversations } = JSON.parse(summary.json).result;
+		assert.deepEqual([all.conversations, all.failed, all.calls], [3, 1, 1]);
+		assert.deepEqual(
+			Object.fromEntries(conversations.map((c: { name: string; failed: number }) => [c.name, c.failed])),
+			{ main: 0, helper: 1, branch: 0 },
+		);
+
+		// Someone who made an inspector as an Editor of Pi, and has since kept only the session itself.
+		const editor = "00000000-0000-4000-8000-000000000002" as PersonId;
+		const party = { kind: "person", person: editor } as const;
+		await server.host.root(async (c) => {
+			await withTicks(await c.get(Workspace, { workspace: pi }), "share")!.setRole({ party, role: "editor" }, c);
+		}, ctx);
+		const other = await server.client({ ...party, name: "Editor" }, ctx);
+		const others = await other.root(async (c) => (await c.get(Inspector, {})).ask(ask, c), ctx);
+		await server.host.root(async (c) => {
+			await withTicks(await c.get(Workspace, { workspace: source }), "share")!.setRole({ party, role: "editor" }, c);
+			await withTicks(await c.get(Workspace, { workspace: others }), "share")!.setRole({ party, role: "editor" }, c);
+			await withTicks(await c.get(Workspace, { workspace: pi }), "share")!.unsetRole({ party }, c);
+		}, ctx);
+		assert.ok("json" in (await readAs(others, { view: "trace" })), "an Editor of the live session reads it");
+		// An Editor of Pi, who could restore the source, but only a Viewer in it.
+		const lesser = { kind: "person", person: "00000000-0000-4000-8000-000000000003" as PersonId } as const;
+		const give = (workspace: WorkspaceId, role: "editor" | "viewer") =>
+			server.host.root(async (c) => {
+				const at = withTicks(await c.get(Workspace, { workspace }), "share")!;
+				await at.setRole({ party: lesser, role }, c);
+			}, ctx);
+		await give(pi, "editor");
+		const third = await server.client({ ...lesser, name: "Viewer" }, ctx);
+		const viewers = await third.root(async (c) => (await c.get(Inspector, {})).ask(ask, c), ctx);
+		await give(source, "viewer");
+		await assert.rejects(() => readAs(viewers, { view: "trace" }), /needs Editor/);
+
+		const archive = (archived: boolean) =>
+			client.root(async (c) => {
+				const at = withTicks(await c.get(Workspace, { workspace: pi }), "move")!;
+				await at.archiveWorkspace({ workspace: source, archived }, c);
+			}, ctx);
+		await archive(true);
+		for (let i = 0; i < 100 && (await server.workers(ctx))[source]; i++) await sleep(100);
+		assert.deepEqual(await read({ view: "failures" }), { archived: source });
+		await assert.rejects(() => readAs(others, { view: "failures" }), /Only an Admin/);
+		await assert.rejects(() => readAs(viewers, { view: "failures" }), /Only an Admin/);
+		const store = join(dir, "store.sqlite");
+		const before = await readFile(store);
+		const folder = await mkdtemp(join(dirname(dir), "inspector-"));
+		// Only the folder is asked of the runtime.
+		const stores = new ArchivedStores({ dir: folder } as WorkerRuntime);
+		try {
+			const kept = (q: Query) =>
+				stores.read(source, async (from) => JSON.parse(JSON.stringify(await snapshot(from, q, ctx))));
+			assert.match(JSON.stringify(await kept({ view: "failures", conversation: subagent })), /plum-318/);
+			assert.match(JSON.stringify(await kept({ view: "trace" })), /checked by the helper/);
+			for (const view of ["overview", "agent", "prompt", "context", "tasks", "data", "usage", "summary"] as const)
+				assert.ok(await kept({ view }), view);
+			assert.equal((await kept({ view: "summary" })).all.failed, 1);
+			assert.equal((await stat(join(folder, "inspected.sqlite"))).mode & 0o077, 0, "the copy is private");
+		} finally {
+			await stores.close();
+		}
+		assert.deepEqual(await readdir(folder), [], "the copy goes with its reader");
+		await rm(folder, { recursive: true });
+		assert.ok(before.equals(await readFile(store)), "the archived record is untouched");
+
+		// The person's own question, end to end, once the source is gone from every list.
+		await server.host.root(async (root) => {
+			const author = { ...by, name: "Owner" };
+			const text = `Use inspect_session with view failures and conversation "${subagent}". Which key expired? Reply with its name only.`;
+			await (await root.get(SessionControl, { session: inspector })).send(
+				{ text, author, requestId: "later" },
+				root,
+			);
+		}, ctx);
+		assert.match(await answered(server, inspector), /plum-318/);
+		await archive(false);
+		assert.ok("json" in (await read({ view: "failures", conversation: subagent })), "read live again once restored");
+	} finally {
+		await server.close(ctx);
+	}
 });
 
 test("long investigation: explicit failures across compaction and real Code Mode calls", async () => {
@@ -248,6 +465,8 @@ test("long investigation: explicit failures across compaction and real Code Mode
 			assert.equal(all.failures[0].error, false);
 			assert.equal(all.failures[0].nested[0].tool, "read");
 			assert.match(all.failures[1].excerpt, /cobalt-729/);
+			assert.equal(all.failures[1].args, "compile");
+			assert.equal(all.failures[1].calledAt, all.failures[1].entry - 1);
 			const newer = await scan(1),
 				older = await scan(10, newer.before);
 			assert.deepEqual([...newer.failures, ...older.failures], all.failures);
@@ -272,7 +491,8 @@ test("long investigation: explicit failures across compaction and real Code Mode
 					source,
 					model: model!,
 					request: "script-check",
-					text: `Use Code Mode, not a direct tool call. Run this script exactly, then reply with just the new marker: const page=await tools.inspect_session({view:"trace",limit:1}); return page.result.newestFirst[0].messages[0].preview;`,
+					// Every entry in one call: scripts get results whole, however many pages a model would read them in.
+					text: `Use Code Mode, not a direct tool call. Run this script exactly, then reply with just the new marker: const all=await tools.inspect_session({view:"trace",limit:100}); if (JSON.stringify(all).length < 20000) throw new Error("too small to prove anything"); return all.result.newestFirst[0].messages[0].preview;`,
 				},
 				c,
 			);
