@@ -1,8 +1,8 @@
 // A stand-in for the model a plugin asks from the server: it answers with `model.answer`, and keeps what it was asked.
 
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { listen } from "./listen.ts";
 
 /** The plugin that sends the test model provider's requests here. */
 export const STAND_IN_MODEL = join(import.meta.dirname, "model-fixture");
@@ -20,7 +20,8 @@ export async function standInModel() {
 		const answer = await model.answer(asked);
 		response.writeHead(answer === undefined ? 529 : 200).end(answer);
 	});
-	process.env.MODEL_STAND_IN = await listen(service);
+	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+	process.env.MODEL_STAND_IN = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
 	return Object.assign(model, {
 		close: async () => {
 			delete process.env.MODEL_STAND_IN;

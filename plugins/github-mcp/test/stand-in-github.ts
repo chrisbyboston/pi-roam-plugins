@@ -2,6 +2,7 @@
 // And accounts added and held as a person does.
 
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
 	BACKGROUND_CONTEXT,
 	type Ctx,
@@ -14,7 +15,6 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { listen } from "../../../test-support/listen.ts";
 import { type AccountId, AccountKind } from "../contract.ts";
 
 export const TOKEN = "github_pat_stand_in_1";
@@ -68,7 +68,8 @@ export async function standInGitHub() {
 			? say(200, { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } })
 			: say(200, { jsonrpc: "2.0", id: message.id, result });
 	});
-	process.env.GITHUB_MCP_STAND_IN = await listen(server);
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	process.env.GITHUB_MCP_STAND_IN = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	return {
 		tokens,
 		asked,

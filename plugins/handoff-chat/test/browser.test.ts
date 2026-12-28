@@ -60,44 +60,35 @@ async function chatPage() {
 		},
 		ctx,
 	);
-	const close = async () => {
-		await opened.close(ctx);
-		provider.close();
+	const { server, browser } = opened;
+	const [model, other] = await provider.addTo(server);
+	const source = await makeChat(server, "Harbour plans", model!, [
+		{ user: "Two things: move sign-in to OAuth, and pick a colour for the docs site." },
+		{ assistant: "OAuth: the client id is orchid-3318 and the redirect is still missing. Docs: we chose teal." },
+		{ user: "Later question" },
+		{ assistant: "Later answer" },
+	]);
+	const elsewhere = await makeChat(server, "Another chat", model!, [{ user: "Hello" }, { assistant: "Over here." }]);
+	const at = `/w/${await piOf(server)}/${source}?app=pi.coding.app`;
+	const open = async () => {
+		await opened.open(at);
+		await browser.wait(`document.querySelectorAll("[data-handoff-chat]").length >= 2`);
 	};
-	try {
-		const { server, browser } = opened;
-		const [model, other] = await provider.addTo(server);
-		const source = await makeChat(server, "Harbour plans", model!, [
-			{ user: "Two things: move sign-in to OAuth, and pick a colour for the docs site." },
-			{ assistant: "OAuth: the client id is orchid-3318 and the redirect is still missing. Docs: we chose teal." },
-			{ user: "Later question" },
-			{ assistant: "Later answer" },
-		]);
-		const elsewhere = await makeChat(server, "Another chat", model!, [
-			{ user: "Hello" },
-			{ assistant: "Over here." },
-		]);
-		const at = `/w/${await piOf(server)}/${source}?app=pi.coding.app`;
-		const open = async () => {
-			await opened.open(at);
-			await browser.wait(`document.querySelectorAll("[data-handoff-chat]").length >= 2`);
-		};
-		await open();
-		return {
-			opened,
-			server,
-			browser,
-			provider,
-			source,
-			elsewhere,
-			other: other!,
-			open,
-			close,
-		};
-	} catch (error) {
-		await close();
-		throw error;
-	}
+	await open();
+	return {
+		opened,
+		server,
+		browser,
+		provider,
+		source,
+		elsewhere,
+		other: other!,
+		open,
+		close: async () => {
+			await opened.close(ctx);
+			provider.close();
+		},
+	};
 }
 
 const session = (page: OpenedPage) => page.browser.evaluate<SessionId>(`${SHOWN}.getAttribute("data-sidequest")`);

@@ -5,12 +5,12 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, openPage, owner, person } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
-import { listen } from "../../../test-support/listen.ts";
 import { resetFieldProbe } from "../x-client.ts";
 import { signIn } from "./signed-in.ts";
 import { CLIENT, OTHER, photo, saved, standInX } from "./stand-in-x.ts";
@@ -146,7 +146,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			})}\n\ndata: [DONE]\n\n`,
 		);
 	});
-	const address = await listen(model);
+	await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
 
 	const opened = await openPage(
 		{
@@ -177,7 +177,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			JSON.stringify({
 				providers: {
 					mock: {
-						baseUrl: `${address}/v1`,
+						baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
 						api: "openai-completions",
 						apiKey: "none",
 						models: [{ id: "mock-bookmarks", input: ["text", "image"] }],

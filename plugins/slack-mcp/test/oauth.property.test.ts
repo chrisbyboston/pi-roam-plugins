@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { listen } from "../../../test-support/listen.ts";
 import {
 	callbackUrlFor,
 	countScopes,
@@ -135,7 +135,8 @@ test("Slack accepting a request and never answering, or never finishing its answ
 			onAuthTest?.();
 		}
 	});
-	process.env.SLACK_MCP_STAND_IN = await listen(silent);
+	await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+	process.env.SLACK_MCP_STAND_IN = `http://127.0.0.1:${(silent.address() as AddressInfo).port}`;
 	try {
 		const grant: Grant = { accessToken: "xoxp-1", refreshToken: null, expiresAt: null, scope: "" };
 		const late = (error: unknown) => error instanceof SlackError && error.code === "unreachable" && !error.permanent;

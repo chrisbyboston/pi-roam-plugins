@@ -28,7 +28,7 @@ fi
 if [ -n "$eval_raw" ]; then
 	mapfile -t eval_files <<<"$eval_raw"
 	echo "==> Running live-model eval tests (${#eval_files[@]} files, timeout 120000ms)"
-	exec_with_pi_roam --test --test-timeout=120000 "${eval_files[@]}"
+	exec_with_pi_roam --test --test-force-exit --test-timeout=120000 "${eval_files[@]}"
 fi
 
 if [ -n "$runs_raw" ]; then

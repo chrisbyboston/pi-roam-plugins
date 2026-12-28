@@ -4,8 +4,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { deflateSync } from "node:zlib";
-import { listen } from "../../../test-support/listen.ts";
 
 type Json = Record<string, unknown>;
 
@@ -236,7 +236,8 @@ export async function standInX() {
 		}
 		return say(404, {});
 	});
-	const origin = await listen(service);
+	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+	const origin = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
 	return Object.assign(x, {
 		origin,
 		close: () => new Promise<void>((resolve) => void service.close(() => resolve())),

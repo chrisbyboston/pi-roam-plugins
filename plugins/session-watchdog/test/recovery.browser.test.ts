@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -31,7 +32,6 @@ import {
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
-import { listen } from "../../../test-support/listen.ts";
 import { type WatchdogId, WatchdogKind } from "../contract.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -112,8 +112,8 @@ async function startScriptedModel(steps: readonly ScriptStep[]) {
 		response.end("data: [DONE]\n\n");
 	});
 
-	const address = await listen(service);
-	const baseUrl = `${address}/v1`;
+	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+	const baseUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`;
 	return {
 		requests,
 		addTo: async (server: TestServer) => {
