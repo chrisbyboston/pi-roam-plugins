@@ -53,6 +53,8 @@ npm run check
 
 It needs no running Pi Roam, no signed-in model provider, and no model quota; deterministic tests are prevented in code from reaching a live provider. It needs Chromium and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
 
+Checks run here by default. To delegate both commands to a trusted executable on your `PATH`, set `git config --local pi-roam-plugins.checkRunner <executable>` once per clone (all its worktrees). The runner starts in the repository root and must check the current files, including uncommitted edits. Its output and exit status are the result; a runner failure never falls back to a second run. Use `PI_ROAM_CHECK_LOCAL=1 npm run check` for one local run, or `git config --local --unset pi-roam-plugins.checkRunner` to opt out. This only affects the full deterministic check.
+
 For a quick static-only check (TypeScript, Biome and Pi Roam's plugin rules) over every plugin or only the folders you name:
 
 ```sh

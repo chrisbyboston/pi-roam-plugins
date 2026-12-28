@@ -4,8 +4,14 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$REPO_ROOT/scripts/pi-roam-modules"
 cd "$REPO_ROOT"
+# A local checkout can delegate the whole check before installing any tools. A
+# runner that calls this script again in the same clone must not delegate twice.
+if [[ -z "${PI_ROAM_CHECK_LOCAL:-}" ]] && runner=$(git config --local --get pi-roam-plugins.checkRunner); then
+	export PI_ROAM_CHECK_LOCAL=1
+	exec "$runner" "$@"
+fi
+source "$REPO_ROOT/scripts/pi-roam-modules"
 
 export PI_ROAM_ALLOW_LIVE_MODELS=0
 export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-chrome || true)}"
