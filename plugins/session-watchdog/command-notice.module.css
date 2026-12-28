@@ -15,6 +15,18 @@
 	user-select: text;
 }
 
+.row {
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
+/* Zero-height anchor at the row's top edge so an open popover stays put when the row switches between quiet line,
+ * warning, and ended states. */
+.anchor {
+	inline-size: 100%;
+	block-size: 0;
+}
+
 /* One quiet line (running >= 60 s, still producing output): muted command preview, elapsed time, compact Interrupt. */
 .quietRow {
 	display: flex;

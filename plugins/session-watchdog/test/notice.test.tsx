@@ -512,4 +512,119 @@ describe("running command notices", () => {
 			`narrow width overflow: scrollWidth=${document.documentElement.scrollWidth} > innerWidth=${window.innerWidth}`,
 		);
 	});
+
+	it("keeps an open interrupt popover and typed guidance across quiet-line and warning switches", async (t) => {
+		const page = await componentPage();
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		const running = cmd({ task: 61, command: "cargo test --workspace", startedAt: ts(NOW - 2 * 60_000) });
+		await configureStandIn({ session, commands: [running] });
+
+		page.render(
+			<WatchdogClock value={() => NOW}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await page.loaded();
+
+		await page.user.click(await page.screen.findByRole("button", { name: "Interrupt" }));
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") !== null));
+		const field = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(field instanceof HTMLTextAreaElement);
+		await page.user.type(field, "Check the lockfile first");
+
+		// Quiet line -> quiet warning while popover is open.
+		await setStandInCommands(session, [{ ...running, quietSince: ts(NOW - 60_000) }]);
+		await waitFor(() => assert.ok(document.querySelector('[data-watchdog-warning="61"]') !== null));
+
+		assert.ok(
+			document.querySelector("[data-watchdog-popover][data-open]") !== null,
+			"popover stays open when command turns quiet",
+		);
+		const afterQuiet = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(afterQuiet instanceof HTMLTextAreaElement, "guidance textarea survives switch to warning");
+		assert.equal(afterQuiet.value, "Check the lockfile first", "typed text preserved when turning quiet");
+		await page.user.type(afterQuiet, " and retry");
+
+		// Quiet warning -> quiet line (output resumed / Keep waiting) while popover is still open.
+		await setStandInCommands(session, [{ ...running, quietSince: null }]);
+		await waitFor(() => assert.ok(document.querySelector('[data-watchdog-quiet-line="61"]') !== null));
+
+		assert.ok(
+			document.querySelector("[data-watchdog-popover][data-open]") !== null,
+			"popover stays open when output resumes",
+		);
+		const afterResume = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(afterResume instanceof HTMLTextAreaElement, "guidance textarea survives switch to quiet line");
+		assert.equal(afterResume.value, "Check the lockfile first and retry", "typed text preserved when resuming");
+
+		// Confirming interrupt still sends the preserved steer before interrupting.
+		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
+		const calls = await standInCalls(session);
+		assert.equal(calls.length, 2);
+		assert.equal(calls[0]?.kind, "submit");
+		assert.deepEqual(calls[0].send.parts, ["Check the lockfile first and retry"]);
+		assert.deepEqual(calls[1], { kind: "interrupt", task: 61 });
+	});
+
+	it("keeps an open interrupt popover with its text when the command ends and drops Interrupt", async (t) => {
+		const page = await componentPage();
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		await configureStandIn({
+			session,
+			commands: [
+				cmd({
+					task: 72,
+					command: "pytest tests/e2e",
+					startedAt: ts(NOW - 12 * 60_000),
+					quietSince: ts(NOW - 10 * 60_000),
+				}),
+			],
+		});
+
+		page.render(
+			<WatchdogClock value={() => NOW}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await page.loaded();
+
+		await page.user.click(await page.screen.findByRole("button", { name: "Interrupt command" }));
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") !== null));
+		const field = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(field instanceof HTMLTextAreaElement);
+		await page.user.type(field, "Use the cached build instead");
+
+		// Command finishes while popover is open.
+		await setStandInCommands(session, []);
+		await waitFor(() => assert.ok(document.querySelector('[data-watchdog-warning="72"]') === null));
+
+		assert.ok(
+			document.querySelector("[data-watchdog-popover][data-open]") !== null,
+			"popover stays open after command ends",
+		);
+		await page.screen.findByText("The command had already ended.");
+		const afterEnd = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(afterEnd instanceof HTMLTextAreaElement, "guidance textarea stays visible after command ends");
+		assert.equal(afterEnd.value, "Use the cached build instead", "typed text preserved after command ends");
+		assert.ok(
+			document.querySelector("[data-watchdog-confirm]") === null,
+			"Interrupt button is no longer offered after command ends",
+		);
+
+		// Closing the popover clears the leftover container completely.
+		await page.user.click(document.querySelector("[data-watchdog-cancel]") as HTMLElement);
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-commands]") === null));
+	});
 });

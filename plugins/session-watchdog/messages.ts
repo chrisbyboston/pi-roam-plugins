@@ -37,6 +37,7 @@ export const messages = watchdogPlugin.messages({
 		interruptDescription: "Stops this command and lets the agent continue.",
 		guidanceLabel: "Tell the agent what to do instead (optional)",
 		cancel: "Cancel",
+		close: "Close",
 		keepWaiting: "Keep waiting",
 		inspect: "Inspect",
 		alreadyEnded: "The command had already ended.",
