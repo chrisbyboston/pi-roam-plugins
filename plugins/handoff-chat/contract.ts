@@ -72,6 +72,8 @@ export const HandoffWorker = handoffChatPlugin.remote("worker", {
 	methods: {
 		readContextUpTo: method(ReadContextInput, ReadContextResult),
 		runHandoff: method(RunHandoffInput, RunHandoffResult),
+		/** Positive check whether the main conversation already holds a handoff reset, input, or answer. */
+		hasCommittedWork: method(obj({}), bool()),
 	},
 });
 

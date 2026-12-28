@@ -311,42 +311,61 @@ export default defineFacet((host, self) => {
 											const sidequest = await resolveSidequestRow(server, ctx, existing, callerKey);
 											return { session: existing.session, name: sidequest.name, sidequest };
 										}
-										// Interrupted `summarizing` row with no live in-flight request: check if the session
-										// already received its `pi.reset` summary (or was already started). If so, reconcile
-										// to `ready` instead of returning false success or losing active work.
+										// Interrupted `summarizing` row with no live in-flight request: inspect the session directly.
+										// Require positive evidence of zero committed work (including `pi.reset` summaries with no
+										// assistant answers yet). On uncertain read failures, preserve the session and reject so
+										// callers never delete completed work or lose retry evidence.
 										const live = await probeLiveSession(server, existing.session);
-										let hasCommittedWork = false;
 										if (live.live) {
-											const control = await server.get(SessionControl, { session: existing.session });
+											let committed = false;
+											const worker = await server.get(HandoffWorker, { session: existing.session });
 											try {
-												const snap = await control.answer({ entries: 10 }, server);
-												hasCommittedWork = snap.answers.length > 0 || snap.state !== "idle";
-											} catch {
-												hasCommittedWork = false;
+												committed = await worker.hasCommittedWork({}, server);
 											} finally {
-												control.release();
+												worker.release();
 											}
-										}
-										if (live.live && hasCommittedWork) {
-											const healed = (await store.markReady({ session: existing.session, name: live.name }, server)) ?? existing;
-											const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);
-											return { session: healed.session, name: sidequest.name, sidequest };
-										}
-										// Unfinished/abandoned partial session: clean it up so this retry runs cleanly.
-										if (live.live && live.parent !== null) {
+											if (committed) {
+												const healed =
+													(await store.markReady({ session: existing.session, name: live.name }, server)) ?? existing;
+												const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);
+												return { session: healed.session, name: sidequest.name, sidequest };
+											}
+											if (live.parent === null) {
+												throw new Error(
+													`handoff-chat: cannot remove abandoned sidequest ${existing.session} without parent workspace`,
+												);
+											}
+											// Positive evidence of abandonment: remove the empty partial session BEFORE deleting its
+											// lineage row. If removal fails, retain the record and fail the retry loudly.
 											const parentCleanup = await server.get(Workspace, { workspace: live.parent });
 											try {
-												await withTicks(parentCleanup, "move")?.removeWorkspace({ workspace: existing.session }, server);
-											} catch (error) {
-												console.error("[handoff-chat] could not remove abandoned partial session:", {
-													session: existing.session,
-													error,
-												});
+												const move = withTicks(parentCleanup, "move");
+												if (move === undefined) {
+													throw new Error(
+														`handoff-chat: missing move tick to clean up abandoned sidequest ${existing.session}`,
+													);
+												}
+												await move.removeWorkspace({ workspace: existing.session }, server);
 											} finally {
 												parentCleanup.release();
 											}
+											await store.remove({ session: existing.session }, server);
+										} else {
+											// Not live (archived or deleted): only remove the lineage row after confirming deletion.
+											const parentCleanup = await server.get(Workspace, { workspace: existing.parentWorkspace });
+											try {
+												const move = withTicks(parentCleanup, "move");
+												if (move === undefined) {
+													throw new Error(
+														`handoff-chat: missing move tick to clean up archived sidequest ${existing.session}`,
+													);
+												}
+												await move.removeWorkspace({ workspace: existing.session }, server);
+											} finally {
+												parentCleanup.release();
+											}
+											await store.remove({ session: existing.session }, server);
 										}
-										await store.remove({ session: existing.session }, server);
 									}
 								}
 

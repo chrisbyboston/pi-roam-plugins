@@ -410,16 +410,37 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	assert.equal(recovered.sidequest?.status, "ready");
 	assert.equal((await stateOf(staleId)).state, "deleted", "abandoned partial session is cleaned up");
 
-	// Simulate an `onReady` write failure after the session already committed work: retry reconciles to `ready` instead of deleting.
-	const activeId = await makeSession("Active Committed", projectA, true, rootAt + 2000, "committed answer");
+	// Simulate a summary-only (pi.reset, ZERO assistant answers) handoff whose `onReady` write failed:
+	// retry MUST preserve it and reconcile to `ready` instead of deleting it!
+	const resetOnlyId = await server.host.root(async (root) => {
+		const things = await root.get(Things, {});
+		try {
+			const made = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{
+					workspace: projectA,
+					name: "Reset Only Committed",
+					input: { shared: true, model, location: null, nameFromFirstMessage: false },
+					by: { kind: "person", person: owner },
+				},
+				root,
+			);
+			const session = sessionOf(made.workspace);
+			await addTo(server, session, [{ summary: "## Goal\nReset-only summary with no assistant reply yet." }]);
+			return session;
+		} finally {
+			things.release();
+		}
+	}, ctx);
 	await server.host.root(async (root) => {
 		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
 			await store.put(
 				{
-					session: activeId,
-					name: "Active Committed",
+					session: resetOnlyId,
+					name: "Reset Only Committed",
 					parentWorkspace: projectA,
 					parentSession: raceRoot,
 					parentConversation: sq.sidequest!.parentConversation,
@@ -434,7 +455,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 					promotedAt: null,
 					status: "summarizing",
 					createdAt: Date.now(),
-					clientRequestId: "active-req-1",
+					clientRequestId: "active-reset-only-1",
 					createdBy: owner,
 				},
 				root,
@@ -443,10 +464,70 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 			store.release();
 		}
 	}, ctx);
-	const healed = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "active-req-1" });
-	assert.equal(healed.session, activeId, "session with committed work is preserved and reconciled to ready");
+	const healed = await handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "active-reset-only-1" });
+	assert.equal(healed.session, resetOnlyId, "reset-only handoff is preserved and reconciled to ready");
 	assert.equal(healed.sidequest?.status, "ready");
-	assert.equal((await stateOf(activeId)).state, "live");
+	assert.equal((await stateOf(resetOnlyId)).state, "live");
+
+	// Simulate an archived interrupted row whose cleanup fails (invalid parentWorkspace):
+	// retry MUST retain the lineage record and throw instead of silently creating a duplicate session.
+	const stuckArchivedId = await makeSession("Stuck Cleanup", projectA, true, rootAt + 3000, "stuck archived");
+	await server.host.root(async (root) => {
+		const pRef = await root.get(Workspace, { workspace: projectA });
+		try {
+			await withTicks(pRef, "move")!.archiveWorkspace({ workspace: stuckArchivedId, archived: true }, root);
+		} finally {
+			pRef.release();
+		}
+	}, ctx);
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			await store.put(
+				{
+					session: stuckArchivedId,
+					name: "Stuck Cleanup",
+					parentWorkspace: "00000000-0000-4000-8000-000000000999" as WorkspaceId,
+					parentSession: raceRoot,
+					parentConversation: sq.sidequest!.parentConversation,
+					parentEntryId: sq.sidequest!.parentEntryId,
+					parentTimestamp: rootAt,
+					parentSnippet: "",
+					rootSession: raceRoot,
+					rootConversation: sq.sidequest!.parentConversation,
+					rootEntryId: sq.sidequest!.parentEntryId,
+					depth: 1,
+					promoted: false,
+					promotedAt: null,
+					status: "summarizing",
+					createdAt: Date.now(),
+					clientRequestId: "stuck-cleanup-1",
+					createdBy: owner,
+				},
+				root,
+			);
+		} finally {
+			store.release();
+		}
+	}, ctx);
+	await assert.rejects(
+		() => handOffAs(owner, { session: raceRoot, timestamp: rootAt, clientRequestId: "stuck-cleanup-1" }),
+	);
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		try {
+			assert.notEqual(
+				await store.get({ session: stuckArchivedId }, root),
+				null,
+				"failed interrupted-handoff cleanup must retain lineage record",
+			);
+			await store.remove({ session: stuckArchivedId }, root);
+		} finally {
+			store.release();
+		}
+	}, ctx);
 
 	// Promote-vs-archive interleaving through the real server: whichever acquires the lineage lock first
 	// must win cleanly — NEVER leaving a promoted session archived or an unpromoted session unarchived.

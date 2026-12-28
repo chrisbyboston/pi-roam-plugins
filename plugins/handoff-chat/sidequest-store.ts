@@ -356,6 +356,8 @@ let directorySnapshot: DirectorySnapshot = {
 	fetchedKey: undefined,
 };
 let activeDirectoryKey: string | undefined;
+let activeDirectoryRequestId: number | undefined;
+let nextDirectoryRequestId = 0;
 let activeDirectoryCancel: (() => void) | undefined;
 let directorySubscribers = 0;
 
@@ -376,6 +378,8 @@ function refreshDirectory(): void {
 /**
  * Subscribe to the single shared sidequest directory snapshot (`SidequestView.list`),
  * deduplicated across every mounted `HandoffButton`, `SidequestPaneView`, and `SidequestRailTree`.
+ * Unique request IDs prevent canceled requests from clearing replacements, and the cache invalidates
+ * when the last subscriber unmounts so permission/archive changes never serve stale visibility results.
  */
 export function useSidequestList(): {
 	readonly rows: readonly SidequestRow[];
@@ -394,10 +398,19 @@ export function useSidequestList(): {
 		directorySubscribers += 1;
 		return () => {
 			directorySubscribers = Math.max(0, directorySubscribers - 1);
-			if (directorySubscribers === 0 && activeDirectoryCancel !== undefined) {
-				activeDirectoryCancel();
-				activeDirectoryCancel = undefined;
+			if (directorySubscribers === 0) {
+				if (activeDirectoryCancel !== undefined) {
+					activeDirectoryCancel();
+					activeDirectoryCancel = undefined;
+				}
 				activeDirectoryKey = undefined;
+				activeDirectoryRequestId = undefined;
+				// Invalidate so remounting after permission or archive changes always re-fetches fresh rows.
+				directorySnapshot = {
+					...directorySnapshot,
+					fetchedKey: undefined,
+					loading: true,
+				};
 			}
 		};
 	}, []);
@@ -410,14 +423,17 @@ export function useSidequestList(): {
 			activeDirectoryCancel();
 			activeDirectoryCancel = undefined;
 		}
+		const requestId = ++nextDirectoryRequestId;
 		activeDirectoryKey = key;
+		activeDirectoryRequestId = requestId;
 		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
 		activeDirectoryCancel = cancel;
 		ready.plain
 			.list({}, context)
 			.then((next) => {
-				if (activeDirectoryKey !== key) return;
+				if (activeDirectoryRequestId !== requestId) return;
 				activeDirectoryKey = undefined;
+				activeDirectoryRequestId = undefined;
 				activeDirectoryCancel = undefined;
 				directorySnapshot = {
 					rows: next,
@@ -430,10 +446,10 @@ export function useSidequestList(): {
 				emit();
 			})
 			.catch((error) => {
-				if (activeDirectoryKey === key) {
-					activeDirectoryKey = undefined;
-					activeDirectoryCancel = undefined;
-				}
+				if (activeDirectoryRequestId !== requestId) return;
+				activeDirectoryKey = undefined;
+				activeDirectoryRequestId = undefined;
+				activeDirectoryCancel = undefined;
 				if (!context.abortSignal?.aborted) {
 					console.error("[handoff-chat] failed to load sidequests:", error);
 					directorySnapshot = { ...directorySnapshot, loading: false };
@@ -459,6 +475,7 @@ export function resetSidequestClientState(): void {
 		activeDirectoryCancel = undefined;
 	}
 	activeDirectoryKey = undefined;
+	activeDirectoryRequestId = undefined;
 	directorySubscribers = 0;
 	directorySnapshot = {
 		rows: [],

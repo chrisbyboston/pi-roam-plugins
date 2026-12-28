@@ -144,6 +144,20 @@ export default defineFacet((host) => {
 					await main.waitForIdle(ctx);
 					return { chars: handoffText.length, title: title ?? null };
 				},
+
+				hasCommittedWork: async (_args, ctx) => {
+					const opened = await open(ctx);
+					const mainKey = await keyOf(undefined, ctx);
+					const main = await conversationOf(opened, mainKey, ctx);
+					const page = await main.entries({ order: "ascending" }, 10, undefined, ctx);
+					return page.items.some(
+						(entry) =>
+							entry.kind === "pi.reset" ||
+							entry.kind === "pi.harness.input" ||
+							entry.kind === "pi.user" ||
+							entry.kind === "pi.assistant",
+					);
+				},
 			};
 		},
 		{ admit: serverOnly },
