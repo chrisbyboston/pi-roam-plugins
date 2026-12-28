@@ -16,7 +16,7 @@ The project's agents, and those of the projects below it, now have GitHub's tool
 ## Several accounts
 
 - **One for each project:** add an account in each. Each has its own token and MCP server. The same GitHub account in two projects can have two tokens, with different permissions.
-- **One for most projects:** add it at Global. In a project with an account of its own, `mcp__github__<tool>` is the project's; Global's tools stay available under a longer name. To leave them out, hide Global's `github` server in that project's Settings.
+- **One for most projects:** add it at Global. In a project with an account of its own, `mcp__github__<tool>` is the project's; Global's tools stay available under a longer name. To leave them out, choose **Disable here** on Global's `github` server in that project's Settings, which covers everything below it too.
 
 ## Changing one
 
