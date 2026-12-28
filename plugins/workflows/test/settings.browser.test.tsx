@@ -40,3 +40,12 @@ it("picks a repository of the host, and drops the policy with its target", async
 	assert.equal(at<HTMLTextAreaElement>("policy-input")!.value, "", "the old rule is gone from the field too");
 	assert.ok(page.screen.queryByText(/removes the merge policy/) === null);
 });
+
+it("asks to pick a repository while none is", async () => {
+	const page = await componentPage({ as: "admin" });
+	await writeCaseProfiles({ app: { ...HOST, repository: "example/app" } });
+	page.show(await page.make(WorkflowsKind, { name: "Workflows", input: {} }));
+	await page.user.click(await page.screen.findByText("Pick one"));
+	await page.user.click(await page.screen.findByText("app (example/app)"));
+	await waitFor(() => assert.ok(page.screen.queryByText("Pick one") === null));
+});

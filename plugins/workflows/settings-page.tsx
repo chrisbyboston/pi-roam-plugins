@@ -179,7 +179,6 @@ export function WorkflowsSettings({
 							label: `${name} (${of})`,
 						}))}
 						placeholder={repoDraft.profile ? t("profileMissing", repoDraft.profile) : t("pickProfile")}
-						presentation="dropdown"
 						value={repoDraft.profile}
 					/>
 					<InputRow
