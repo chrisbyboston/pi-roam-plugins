@@ -1,4 +1,4 @@
-// Hermetic server E2E tests for Sidequests on a real Pi Roam `testServer` + real model:
+// Deterministic server E2E tests for Sidequests on a real Pi Roam `testServer` with a stand-in provider:
 // - Depth-3 lineage chain (`Root -> SQ1 -> SQ2 -> SQ3`) preserving exact root & parent IDs and EntryIds.
 // - Private session sharing inheritance (`private` parent -> `private` sidequest).
 // - Concurrent idempotency with `clientRequestId`.
@@ -6,13 +6,14 @@
 // - Moving a parent session does NOT cascade archive/delete.
 // - Archive cascade archives unpromoted descendants recursively and stops strictly at promoted nodes.
 // - Delete cascade removes unpromoted descendants recursively and preserves promoted child origin link (`parentState: "deleted"`).
-// - Authorization & privacy: a second person without access sees nothing in `list`, and is refused `lineage`/`promote`.
+// - Interrupted summarizing recovery, promote-vs-archive race under lineage lock, failed-delete retry, restart recovery,
+//   client disconnect survival, naming while summarizing, directory sync, and authorization.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT,
@@ -29,11 +30,12 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { ChatEntry, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { addTo, answered, ownerOf, piOf, plugins, readChat, wordsOf } from "../../../test-support/chats.ts";
-import { MODEL, realModels } from "../../../test-support/real-models.ts";
+import { standInProvider } from "../../../test-support/stand-in-provider.ts";
 import { ForkWorker } from "../../fork-chat/contract.ts";
 import {
 	archiveUnpromotedDescendants,
@@ -48,17 +50,29 @@ const ctx = BACKGROUND_CONTEXT;
 const OUTSIDER = "00000000-0000-4000-8000-000000000002" as PersonId;
 
 let server: TestServer;
-let model: Awaited<ReturnType<typeof realModels>>[number];
+let provider: Awaited<ReturnType<typeof standInProvider>>;
+let model: ModelChoice;
 let owner: PersonId;
 let pi: WorkspaceId;
 let tempDir: string;
 let projectA: WorkspaceId;
 let projectB: WorkspaceId;
+let summaryCounter = 0;
 
 before(async () => {
 	tempDir = mkdtempSync(join(tmpdir(), "pi-sidequest-e2e-"));
+	provider = await standInProvider({
+		models: [{ id: "mock-sidequest", reasoning: true, thinking: "low" }],
+		answer: (req) => {
+			if (req.raw.includes("structured context checkpoint summary")) {
+				summaryCounter += 1;
+				return `Title: Sidequest summary ${summaryCounter}\n\n## Goal\nContinue work.\n\n## Critical Context\nSummary #${summaryCounter}.`;
+			}
+			return "Stand-in sidequest answer.";
+		},
+	});
 	server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "handoff-chat") }, ctx);
-	[model] = (await realModels(server, [MODEL], ctx)) as [typeof model];
+	[model] = (await provider.addTo(server)) as [ModelChoice];
 	owner = await ownerOf(server);
 	pi = await piOf(server);
 
@@ -97,8 +111,14 @@ before(async () => {
 	projectB = made.b;
 });
 
+afterEach(() => {
+	provider.requests.length = 0;
+	provider.asked.length = 0;
+});
+
 after(async () => {
 	await server?.close(ctx);
+	provider?.close();
 	if (tempDir) rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -174,7 +194,7 @@ async function waitForState(
 		if (Date.now() >= deadline) {
 			throw new Error(`Expected session ${session} to become ${expected}, stayed ${now.state}`);
 		}
-		await sleep(100);
+		await sleep(50);
 	}
 }
 
@@ -228,20 +248,23 @@ test("sidequest e2e: depth-3 chain, private sharing inheritance, idempotent requ
 	const rootSession = await makeSession("Private Root", pi, false, rootAt, "Root secret anchor alpha-901");
 	assert.equal(await isPrivate(rootSession), true);
 
-	// Concurrent duplicate request with identical clientRequestId creates exactly one session.
+	// Concurrent duplicate request with identical clientRequestId creates exactly one session and calls model once.
 	const [r1, r2] = await Promise.all([
 		handOffAs(owner, { session: rootSession, timestamp: rootAt, clientRequestId: "req-dup-1" }),
 		handOffAs(owner, { session: rootSession, timestamp: rootAt, clientRequestId: "req-dup-1" }),
 	]);
 	assert.equal(r1.session, r2.session, "idempotent clientRequestId returns the same session");
+	assert.equal(provider.requests.length, 1, "concurrent duplicate request summarizes once");
+	assert.match(provider.requests[0]!.raw, /alpha-901/);
 	assert.equal(r1.sidequest?.depth, 1);
 	assert.equal(r1.sidequest?.rootSession, rootSession);
 	assert.equal(r1.sidequest?.parentSession, rootSession);
 	assert.equal(await isPrivate(r1.session), true, "sidequest inherits private setting from parent");
 
-	// Retry after completion returns the same session as well.
+	// Retry after completion returns the same session without re-summarizing.
 	const r3 = await handOffAs(owner, { session: rootSession, timestamp: rootAt, clientRequestId: "req-dup-1" });
 	assert.equal(r3.session, r1.session);
+	assert.equal(provider.requests.length, 1);
 
 	// Seed SQ1 so SQ2 can branch from a known timestamp, then SQ3 from SQ2.
 	await addTo(server, r1.session, [{ user: "Step 1" }, { assistant: "SQ1 fact beta-902", at: sq1At }]);
@@ -318,15 +341,15 @@ test("sidequest e2e: promote moves/renames with read-only origin, move parent do
 
 	// Moving Root from Project A to Project B must NOT archive or delete SQ1 or SQ2.
 	await moveAsOwner(rootSession, projectA, projectB);
-	await sleep(300);
+	await withLineageLock(async () => {});
 	assert.equal((await stateOf(sq1.session)).state, "live", "moving parent must not cascade");
 	assert.equal((await stateOf(sq2.session)).state, "live", "moving parent must not cascade");
 
-	// Archiving Root cascades to unpromoted SQ1 and SQ2, while promoted SQ3 and its child SQ4 stay live!
+	// Archiving Root cascades to unpromoted SQ1 and SQ2, while promoted SQ3 and its child SQ4 stay live.
 	await archiveAsOwner(rootSession, projectB, true);
 	await waitForState(sq1.session, "archived");
 	await waitForState(sq2.session, "archived");
-	await sleep(300);
+	await withLineageLock(async () => {});
 	assert.equal((await stateOf(sq3.session)).state, "live", "promoted SQ3 survives parent archive");
 	assert.equal((await stateOf(sq4.session)).state, "live", "child SQ4 under promoted SQ3 survives parent archive");
 
@@ -435,7 +458,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 	assert.equal((await stateOf(staleId)).state, "deleted", "abandoned partial session is cleaned up");
 
 	// Simulate a summary-only (pi.reset, ZERO assistant answers) handoff whose `onReady` write failed:
-	// retry MUST preserve it and reconcile to `ready` instead of deleting it!
+	// retry MUST preserve it and reconcile to `ready` instead of deleting it.
 	const resetOnlyId = await server.host.root(async (root) => {
 		const things = await root.get(Things, {});
 		try {
@@ -551,8 +574,9 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		"archived",
 		"archived interrupted session must NOT be deleted",
 	);
-	// Grant OUTSIDER editor access on projectA and raceRoot (so OUTSIDER can reach handoff recovery on raceRoot),
-	// then verify that a private archived sidequest whose ArchivedPlace denies OUTSIDER is STILL preserved!
+
+	// Grant OUTSIDER editor access on projectA and raceRoot, then verify that a private archived sidequest
+	// whose ArchivedPlace denies OUTSIDER is STILL preserved.
 	await server.host.root(async (root) => {
 		const projRef = await root.get(Workspace, { workspace: projectA });
 		try {
@@ -573,7 +597,6 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 			pRef.release();
 		}
 	}, ctx);
-	// Confirm OUTSIDER genuinely cannot see ArchivedPlace on the private archived session.
 	const outsiderState = await (await viewAs(OUTSIDER)).root(
 		(c) => server.host.root((root) => probeSessionStateForCaller(root, c, creatorHiddenId), ctx),
 		ctx,
@@ -626,8 +649,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 
-	// Seed an authoritative deletion marker directly on a nonexistent session ID so no background
-	// SessionRemoved hook can race with inserting the stale row; prove recovery itself clears the row.
+	// Seed an authoritative deletion marker directly on a nonexistent session ID; prove recovery itself clears the row.
 	const alreadyGoneId = "00000000-0000-4000-8000-00000000d31e" as SessionId;
 	await server.host.root(async (root) => {
 		const store = await root.get(SidequestStore, {});
@@ -677,8 +699,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		}
 	}, ctx);
 
-	// Promote-vs-archive interleaving through the real server: whichever acquires the lineage lock first
-	// must win cleanly — NEVER leaving a promoted session archived or an unpromoted session unarchived.
+	// Promote-vs-archive interleaving through the real server under the lineage lock.
 	const ownerClient = await viewAs(owner);
 	const [promoteRes] = await Promise.allSettled([
 		ownerClient.root(
@@ -806,7 +827,7 @@ async function directory() {
 
 /** Waits until `done` holds of the directory. */
 async function untilDirectory(what: string, done: (now: Awaited<ReturnType<typeof directory>>) => boolean) {
-	for (const end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+	for (const end = Date.now() + 10_000; Date.now() < end; await sleep(50)) {
 		const now = await directory();
 		if (done(now)) return now;
 	}
@@ -824,6 +845,9 @@ test("sidequest e2e: a retry after a restart between the summary and the first m
 		start: true,
 	};
 	const made = await handOffAs(owner, args);
+	await answered(server, made.session);
+	provider.requests.length = 0;
+
 	// As the restart leaves it: the summary is in, the row still says summarizing, and nothing was sent.
 	const cut = await cutOff(made.session, "cut-off-half", [
 		{ summary: "## Critical Context\nThe harbour code is quay-7." },
@@ -835,7 +859,9 @@ test("sidequest e2e: a retry after a restart between the summary and the first m
 	const healed = await handOffAs(owner, retry);
 	assert.equal(healed.session, cut);
 	assert.equal((await handOffAs(owner, retry)).session, cut);
-	assert.match(await answered(server, cut), /quay-7/);
+	await answered(server, cut);
+	assert.equal(provider.requests.length, 1, "first message sent to model exactly once across retries");
+	assert.match(provider.requests[0]!.raw, /quay-7/);
 	const sent = wordsOf(await readChat(server, cut)).filter((words) =>
 		words.includes("Reply with only the harbour code."),
 	);
@@ -856,7 +882,11 @@ test("sidequest e2e: what a person made theirs meanwhile, promoted or written in
 	const anew = await handOffAs(owner, { ...args, clientRequestId: "theirs-promoted" });
 	assert.notEqual(anew.session, promoted);
 	assert.equal((await stateOf(promoted)).state, "live");
-	assert.match(await answered(server, anew.session), /hull/i, "the message went with the new one");
+	await answered(server, anew.session);
+	const sent = wordsOf(await readChat(server, anew.session)).filter((words) =>
+		words.includes("Reply with one word: hull."),
+	);
+	assert.equal(sent.length, 1, "the message went with the new one");
 	assert.equal(
 		(await handOffAs(owner, { ...args, clientRequestId: "theirs-promoted" })).session,
 		anew.session,
@@ -884,57 +914,75 @@ test("sidequest e2e: a page that lets go of its call leaves the sidequest going"
 	const source = await makeSession("Let Go", projectA, true, at, "The anchor is iron.");
 	const { context, cancel } = withCancel(ctx);
 	const client = await viewAs(owner);
-	const call = client.root(
-		async (c) =>
-			(await c.get(HandoffService, {})).handoff(
-				{
-					session: source,
-					timestamp: at,
-					clientRequestId: "let-go",
-					instructions: "Reply with only the anchor's metal.",
-					start: true,
-				},
-				c,
-			),
-		context,
-	);
-	const now = await untilDirectory("a sidequest summarizing", ({ rows }) =>
-		rows.some((row) => row.parentSession === source),
-	);
-	cancel();
-	await assert.rejects(call);
-	const made = now.rows.find((row) => row.parentSession === source)!;
-	assert.equal(made.status, "summarizing", "let go while it was being made");
-	assert.match(await answered(server, made.session), /iron/i);
-	await untilDirectory("it ready", ({ rows }) =>
-		rows.some((row) => row.session === made.session && row.status === "ready"),
-	);
+	const hold = provider.hold((req) => req.raw.includes("structured context checkpoint summary"));
+	try {
+		const call = client.root(
+			async (c) =>
+				(await c.get(HandoffService, {})).handoff(
+					{
+						session: source,
+						timestamp: at,
+						clientRequestId: "let-go",
+						instructions: "Reply with only the anchor's metal.",
+						start: true,
+					},
+					c,
+				),
+			context,
+		);
+		await hold.entered;
+		const now = await untilDirectory("a sidequest summarizing", ({ rows }) =>
+			rows.some((row) => row.parentSession === source),
+		);
+		cancel();
+		await assert.rejects(call);
+		const made = now.rows.find((row) => row.parentSession === source)!;
+		assert.equal(made.status, "summarizing", "let go while it was being made");
+		hold.release();
+		await answered(server, made.session);
+		await untilDirectory("it ready", ({ rows }) =>
+			rows.some((row) => row.session === made.session && row.status === "ready"),
+		);
+		assert.ok(
+			provider.requests.some((req) => req.raw.includes("Reply with only the anchor's metal.")),
+			"first message was still sent after caller disconnected",
+		);
+	} finally {
+		hold.release();
+	}
 });
 
 test("sidequest e2e: it is called by what was asked until its summary names it, and can't be promoted before", async () => {
 	const at = 1_700_005_100_000;
 	const source = await makeSession("Naming", projectA, true, at, "The mast is spruce.");
-	const running = handOffAs(owner, {
-		session: source,
-		timestamp: at,
-		clientRequestId: "naming",
-		instructions: "Which wood is the mast?\nOne word.",
-		start: true,
-	});
-	const now = await untilDirectory("a sidequest summarizing", ({ rows }) =>
-		rows.some((row) => row.parentSession === source),
-	);
-	const row = now.rows.find((each) => each.parentSession === source)!;
-	assert.equal(row.status, "summarizing");
-	assert.equal(row.name, "Which wood is the mast?");
-	await assert.rejects(
-		(await viewAs(owner)).root(
-			async (c) => (await c.get(SidequestView, {})).promote({ session: row.session }, c),
-			ctx,
-		),
-		/still being prepared/,
-	);
-	assert.equal((await running).sidequest?.status, "ready");
+	const hold = provider.hold((req) => req.raw.includes("structured context checkpoint summary"));
+	try {
+		const running = handOffAs(owner, {
+			session: source,
+			timestamp: at,
+			clientRequestId: "naming",
+			instructions: "Which wood is the mast?\nOne word.",
+			start: true,
+		});
+		await hold.entered;
+		const now = await untilDirectory("a sidequest summarizing", ({ rows }) =>
+			rows.some((row) => row.parentSession === source),
+		);
+		const row = now.rows.find((each) => each.parentSession === source)!;
+		assert.equal(row.status, "summarizing");
+		assert.equal(row.name, "Which wood is the mast?");
+		await assert.rejects(
+			(await viewAs(owner)).root(
+				async (c) => (await c.get(SidequestView, {})).promote({ session: row.session }, c),
+				ctx,
+			),
+			/still being prepared/,
+		);
+		hold.release();
+		assert.equal((await running).sidequest?.status, "ready");
+	} finally {
+		hold.release();
+	}
 });
 
 test("sidequest e2e: archived, renamed and moved in the sidebar, the directory follows, and a moved one still goes with its chat", async () => {
