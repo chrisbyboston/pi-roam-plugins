@@ -29,21 +29,11 @@ export async function setStandInCommands(session: SessionId, commands: readonly 
 
 export async function setStandInTicks(
 	session: SessionId,
-	ticks: {
-		readonly commandsTicks?: readonly ("read" | "stop")[];
-		readonly conversationTicks?: readonly ("read" | "send" | "stop" | "configure")[];
-	},
+	commandsTicks: readonly ("read" | "send" | "stop")[],
 ): Promise<void> {
 	const ref = await control();
 	try {
-		await ref.setTicks(
-			{
-				session,
-				...(ticks.commandsTicks === undefined ? {} : { commandsTicks: [...ticks.commandsTicks] }),
-				...(ticks.conversationTicks === undefined ? {} : { conversationTicks: [...ticks.conversationTicks] }),
-			},
-			BACKGROUND_CONTEXT,
-		);
+		await ref.setTicks({ session, commandsTicks: [...commandsTicks] }, BACKGROUND_CONTEXT);
 	} finally {
 		ref.release();
 	}

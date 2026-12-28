@@ -27,7 +27,7 @@ import {
 import { HarnessPlugins, type OpenHarness, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { COMMAND_TOOL, Commands, DEFAULT_QUIET_AFTER, type RunningCommand } from "./contract.ts";
 import { QuietAfterHere } from "./contract.worker.ts";
-import { applyInterruptDiagnostic, type CommandTiming, interruptCommand } from "./interrupt.ts";
+import { applyInterruptDiagnostic, type CommandTiming, guideCommand, interruptCommand } from "./interrupt.ts";
 import { watchdogPlugin } from "./plugin.ts";
 import {
 	type CommandMeta,
@@ -483,6 +483,7 @@ function actorOf(principal: PiRoamPrincipal | undefined): string {
 /** Serves the worker's running-command tracking, extension hooks and `Commands` remote contract. */
 export function serveCommands(host: FacetHost<PiRoamPrincipal>): void {
 	const coordinator = new CommandsCoordinator();
+	let currentHarness = (): OpenHarness | undefined => undefined;
 
 	const extension = defineExtension({
 		name: watchdogPlugin.id("commands"),
@@ -499,7 +500,15 @@ export function serveCommands(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				afterTool: async (call, result, api, context) => {
 					try {
-						return await applyInterruptDiagnostic(call, result, api, context);
+						const open = currentHarness();
+						if (open === undefined) return undefined;
+						return await applyInterruptDiagnostic(
+							call,
+							result,
+							api,
+							(id, taskCtx) => open.durable.getTask(id, taskCtx),
+							context,
+						);
 					} catch (error) {
 						reportError("session-watchdog: afterTool", error, BACKGROUND_CONTEXT);
 						return undefined;
@@ -512,6 +521,7 @@ export function serveCommands(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, watchdogPlugin.id("commands-host"), (self) => {
 		const harness = self.registry(SessionHarness);
 		const quietAfter = self.registry(QuietAfterHere);
+		currentHarness = () => harness.value;
 		self.contribute(HarnessPlugins, [extension]);
 		self.open(
 			async () => coordinator,
@@ -561,6 +571,10 @@ export function serveCommands(host: FacetHost<PiRoamPrincipal>): void {
 						coordinator.timingOf(id, task),
 						ctx,
 					);
+				},
+				guide: async ({ task, text, requestId }, ctx) => {
+					const open = await until(harness, (found) => found !== undefined, ctx);
+					return guideCommand(open!, conversation, { task, text, requestId }, ctx.principal, ctx);
 				},
 				keepWaiting: async ({ task }) => {
 					coordinator.keepWaiting(id, task);

@@ -32,6 +32,7 @@ export const messages = watchdogPlugin.messages({
 		commandRunningFor: (time: string) => `Command running for ${time}`,
 		noOutputFor: (time: string) => `No output for ${time}`,
 		andMore: (count: number) => `and ${count} more`,
+		showFewer: "Show fewer",
 		interrupt: "Interrupt",
 		interruptCommand: "Interrupt command",
 		interruptDescription: "Stops this command and lets the agent continue.",
@@ -41,5 +42,7 @@ export const messages = watchdogPlugin.messages({
 		keepWaiting: "Keep waiting",
 		inspect: "Inspect",
 		alreadyEnded: "The command had already ended.",
+		alreadyEndedNotSent: "The command had already ended. Your message was not sent.",
+		alreadyEndedSent: "The command had already ended. Your message was sent to the agent.",
 	},
 });

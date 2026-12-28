@@ -1,11 +1,10 @@
 // Running commands shown under a session's composer: a quiet line after 60 s of output, a warning notice once a command
-// has gone quiet, and an interrupt popover with optional steering guidance. One CommandRow per task owns the popover so
-// it and its typed guidance survive transitions between quiet line, warning, and ended states.
+// has gone quiet, and an interrupt popover with optional steering guidance via Commands.guide. One CommandRow per task
+// owns the popover so it and its typed guidance survive transitions between quiet line, warning, and ended states.
 
 import { Button, Field, Notice, TextArea } from "@earendil-works/elanor-react";
 import { type SessionId, uuidv7, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Access,
 	ErrorLine,
@@ -36,18 +35,17 @@ import {
 } from "react";
 import styles from "./command-notice.module.css";
 import { durationParts, nextTickDelay, singleLineCommand, visibleCommands } from "./command-timing.ts";
-import { Commands, type RunningCommand } from "./contract.ts";
+import { Commands, GUIDANCE_MAX, type RunningCommand } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** Injectable clock for deterministic tests; defaults to `Date.now`. */
 export const WatchdogClock = createContext<() => number>(() => Date.now());
 
 const RUNNING_READ = ["running"] as const;
-const NO_READ = [] as const;
 const EMPTY: readonly RunningCommand[] = [];
 
 type StopAccess = Access<typeof Commands, "stop">;
-type SendAccess = Access<typeof AgentConversation, "send">;
+type SendAccess = Access<typeof Commands, "send">;
 
 /**
  * Composer part in the `below` slot: shows long-running and quiet commands for the composer's session conversation.
@@ -75,10 +73,18 @@ function SessionRunningCommands({
 	const hold = useHeld(Commands, params, RUNNING_READ);
 	const running = hold.kind === "ready" ? hold.held.data.running : EMPTY;
 	const stop = hold.kind === "ready" ? hold.held.can.stop : undefined;
-	const now = useRunningClock(running);
-	const { shown, more } = useMemo(() => visibleCommands(running, now), [running, now]);
+	const send = hold.kind === "ready" ? hold.held.can.send : undefined;
+	const [expanded, setExpanded] = useState(false);
+	const now = useRunningClock(running, expanded);
+	const { shown, more, canFold } = useMemo(() => visibleCommands(running, now, expanded), [running, now, expanded]);
+	const isExpanded = expanded && canFold;
 	const { t } = useMessages(messages);
+	const side = useSessionSide();
 	const [openTask, setOpenTask] = useState<number>();
+
+	useEffect(() => {
+		if (!canFold && expanded) setExpanded(false);
+	}, [canFold, expanded]);
 
 	const onPopoverOpenChange = useCallback((task: number, open: boolean) => {
 		setOpenTask((current) => (open ? task : current === task ? undefined : current));
@@ -105,78 +111,43 @@ function SessionRunningCommands({
 		case "ready":
 			if (rows.length === 0) return null;
 			return (
-				<VisibleCommands
-					conversation={conversation}
-					moreText={more > 0 ? t("andMore", more) : undefined}
-					now={now}
-					onPopoverOpenChange={onPopoverOpenChange}
-					rows={rows}
-					session={session}
-					stop={stop}
-				/>
+				<div className={styles.list} data-watchdog-commands="">
+					{rows.map(({ task, command }) => (
+						<CommandRow
+							command={command}
+							conversation={conversation}
+							key={task}
+							now={now}
+							onPopoverOpenChange={onPopoverOpenChange}
+							send={send}
+							side={side}
+							stop={stop}
+							task={task}
+						/>
+					))}
+					{canFold ? (
+						<Button
+							aria-expanded={isExpanded}
+							className={styles.moreButton}
+							data-watchdog-more=""
+							density="compact"
+							hierarchy="tertiary"
+							onClick={() => setExpanded((current) => !current)}
+						>
+							{isExpanded ? t("showFewer") : t("andMore", more)}
+						</Button>
+					) : null}
+				</div>
 			);
 	}
 }
 
-/**
- * Holds `AgentConversation` (no state read) only while at least one row shows and the reader has `stop`, so Send is
- * known as soon as the interrupt popover opens without starting holds while idle.
- */
-function VisibleCommands({
-	session,
-	conversation,
-	rows,
-	moreText,
-	now,
-	stop,
-	onPopoverOpenChange,
-}: {
-	readonly session: SessionId;
-	readonly conversation: ConversationKey;
-	readonly rows: readonly { readonly task: number; readonly command: RunningCommand | undefined }[];
-	readonly moreText: string | undefined;
-	readonly now: number;
-	readonly stop: StopAccess | undefined;
-	readonly onPopoverOpenChange: (task: number, open: boolean) => void;
-}) {
-	const side = useSessionSide();
-	const conversationParams = useMemo(
-		() => (stop === undefined ? undefined : { session, conversation }),
-		[stop, session, conversation],
-	);
-	const feed = useHeld(AgentConversation, conversationParams, NO_READ);
-	const sender = feed.kind === "ready" ? feed.held.can.send : undefined;
-
-	return (
-		<div className={styles.list} data-watchdog-commands="">
-			{rows.map(({ task, command }) => (
-				<CommandRow
-					command={command}
-					conversation={conversation}
-					key={task}
-					now={now}
-					onPopoverOpenChange={onPopoverOpenChange}
-					sender={sender}
-					side={side}
-					stop={stop}
-					task={task}
-				/>
-			))}
-			{moreText === undefined ? null : (
-				<div className={styles.more} data-watchdog-more="">
-					{moreText}
-				</div>
-			)}
-		</div>
-	);
-}
-
 /** One shared timer while any command is running: ticks by the minute (or second under a minute). */
-function useRunningClock(running: readonly RunningCommand[]): number {
+function useRunningClock(running: readonly RunningCommand[], expanded: boolean): number {
 	const clock = useContext(WatchdogClock);
 	const [tick, setTick] = useState(0);
 	const now = clock();
-	const delay = nextTickDelay(running, now);
+	const delay = nextTickDelay(running, now, expanded);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `tick` forces re-arming when consecutive ticks share the same `delay`.
 	useEffect(() => {
@@ -219,7 +190,7 @@ const CommandRow = memo(function CommandRow({
 	conversation,
 	now,
 	stop,
-	sender,
+	send,
 	side,
 	onPopoverOpenChange,
 }: {
@@ -229,7 +200,7 @@ const CommandRow = memo(function CommandRow({
 	readonly conversation: ConversationKey;
 	readonly now: number;
 	readonly stop: StopAccess | undefined;
-	readonly sender: SendAccess | undefined;
+	readonly send: SendAccess | undefined;
 	readonly side: SessionSide | undefined;
 	readonly onPopoverOpenChange: (task: number, open: boolean) => void;
 }) {
@@ -389,7 +360,7 @@ const CommandRow = memo(function CommandRow({
 								className={styles.popover}
 								data-watchdog-popover=""
 								finalFocus={finalFocus}
-								initialFocus={sender !== undefined ? fieldRef : cancelRef}
+								initialFocus={send !== undefined ? fieldRef : cancelRef}
 								key={opening}
 								ref={frame}
 							>
@@ -399,7 +370,7 @@ const CommandRow = memo(function CommandRow({
 									ended={ended}
 									fieldRef={fieldRef}
 									running={running}
-									sender={sender}
+									send={send}
 									stop={stop}
 									task={task}
 								/>
@@ -419,10 +390,13 @@ type SteerAttempt = {
 	sent: boolean;
 };
 
+/** Why the command ended, deciding what the popover tells the person about any guidance text. */
+type EndedOutcome = "plain" | "notSent" | "sent";
+
 function InterruptForm({
 	task,
 	stop,
-	sender,
+	send,
 	ended,
 	fieldRef,
 	cancelRef,
@@ -431,7 +405,7 @@ function InterruptForm({
 }: {
 	readonly task: number;
 	readonly stop: StopAccess | undefined;
-	readonly sender: SendAccess | undefined;
+	readonly send: SendAccess | undefined;
 	readonly ended: boolean;
 	readonly fieldRef: RefObject<HTMLTextAreaElement | null>;
 	readonly cancelRef: RefObject<HTMLButtonElement | null>;
@@ -439,14 +413,14 @@ function InterruptForm({
 	readonly close: () => void;
 }) {
 	const { t } = useMessages(messages);
-	const sendAction = useAction(sender);
+	const sendAction = useAction(send);
 	const interruptAction = useAction(stop);
 	const [guidance, setGuidance] = useState("");
 	const [error, setError] = useState<string>();
-	const [alreadyEnded, setAlreadyEnded] = useState(false);
+	const [endedOutcome, setEndedOutcome] = useState<EndedOutcome>();
 	const steerAttempt = useRef<SteerAttempt | undefined>(undefined);
 	const pending = sendAction.pending || interruptAction.pending;
-	const gone = ended || alreadyEnded;
+	const gone = ended || endedOutcome !== undefined;
 
 	const go = () => {
 		if (running.current !== undefined || gone || stop === undefined) return;
@@ -456,26 +430,32 @@ function InterruptForm({
 
 		void (async () => {
 			try {
-				const trimmed = guidance.trim();
-				if (trimmed !== "" && sender !== undefined) {
+				const trimmed = guidance.trim().slice(0, GUIDANCE_MAX);
+				let sentGuidance = false;
+				if (trimmed !== "" && send !== undefined) {
 					if (steerAttempt.current === undefined || steerAttempt.current.text !== trimmed)
 						steerAttempt.current = { text: trimmed, requestId: uuidv7(), sent: false };
 					const attempt = steerAttempt.current;
 					if (!attempt.sent) {
-						const sent = await sendAction.run((ctx) =>
-							sender.submit(
-								{ parts: [trimmed], whenBusy: "steer", to: "agent", requestId: attempt.requestId },
+						const guided = await sendAction.run((ctx) =>
+							send.guide(
+								{ task, text: trimmed, requestId: attempt.requestId },
 								withAbortSignal(abort.signal, ctx),
 							),
 						);
 						if (abort.signal.aborted) return;
-						if (sent.kind === "failed") {
-							setError(sent.error);
+						if (guided.kind === "failed") {
+							setError(guided.error);
 							return;
 						}
-						if (sent.kind !== "done") return;
+						if (guided.kind !== "done") return;
+						if (!guided.value.sent) {
+							setEndedOutcome("notSent");
+							return;
+						}
 						attempt.sent = true;
 					}
+					sentGuidance = attempt.sent;
 				}
 
 				const result = await interruptAction.run((ctx) =>
@@ -488,7 +468,7 @@ function InterruptForm({
 				}
 				if (result.kind !== "done") return;
 				if (!result.value.interrupted) {
-					setAlreadyEnded(true);
+					setEndedOutcome(sentGuidance ? "sent" : "plain");
 					return;
 				}
 				close();
@@ -498,8 +478,15 @@ function InterruptForm({
 		})();
 	};
 
-	const shownError = gone ? t("alreadyEnded") : error;
-	const showField = sender !== undefined || guidance !== "";
+	const shownError =
+		endedOutcome === "notSent"
+			? t("alreadyEndedNotSent")
+			: endedOutcome === "sent"
+				? t("alreadyEndedSent")
+				: gone
+					? t("alreadyEnded")
+					: error;
+	const showField = send !== undefined || guidance !== "";
 
 	return (
 		<>
@@ -512,6 +499,7 @@ function InterruptForm({
 						className={styles.textarea}
 						data-watchdog-guidance=""
 						disabled={pending}
+						maxLength={GUIDANCE_MAX}
 						onKeyDown={(event) => {
 							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 								event.preventDefault();

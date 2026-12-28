@@ -50,6 +50,19 @@ export type RunningCommand = Static<typeof RunningCommand>;
 /** `interrupted`: the command was running and is being stopped; `ended`: it had ended (or no such command is here). */
 export const Interrupted = obj({ interrupted: bool() });
 
+/** The most characters of what a person tells the agent with an interrupt. */
+export const GUIDANCE_MAX = 10_000;
+
+/** What a person tells the agent before interrupting `task`; `requestId`: the same for a retry, so it is sent once. */
+export const Guidance = obj({
+	task: CommandTask,
+	text: str({ min: 1, max: GUIDANCE_MAX }),
+	requestId: str({ min: 1, max: 80 }),
+});
+
+/** `sent`: the agent gets it in this run; else the command had ended and nothing was sent. */
+export const Guided = obj({ sent: bool() });
+
 /**
  * The commands running in one conversation of a session (the main one or a subagent's), oldest first. Ticks are named like
  * the agent thing's, so `admitBySessionAccess` grants each caller what they hold there: who may press Stop may interrupt.
@@ -66,11 +79,17 @@ export const Commands = watchdogPlugin.remote("commands", {
 		 * the other calls of the same step keep running. Safe to repeat.
 		 */
 		interrupt: method(obj({ task: CommandTask }), Interrupted),
+		/**
+		 * Tells the agent what to do instead, as the caller's own message, while `task` runs. It joins the run under way and
+		 * never starts one: a message sent for a stuck command must not wake an agent that has finished.
+		 */
+		guide: method(Guidance, Guided),
 		/** Takes the warning of a quiet command away, for everyone, until it has been quiet for `quietAfter` again. */
 		keepWaiting: method(obj({ task: CommandTask })),
 	},
 	ticks: {
 		read: { gives: ["running"] },
+		send: { gives: ["guide"] },
 		stop: { gives: ["interrupt", "keepWaiting"] },
 	},
 });

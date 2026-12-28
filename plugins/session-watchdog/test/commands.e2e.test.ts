@@ -24,7 +24,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { conversationKey, INPUT_ENTRY, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
 	builtInPlugin,
 	owner,
@@ -40,12 +40,13 @@ import {
 	fauxAssistantMessage,
 	fauxText,
 	fauxToolCall,
+	InboxDoc,
 	LiveDoc,
 	ROOT_CONVERSATION_ID,
 	ToolResultEntry,
 } from "@earendil-works/pi-roam/v1/worker";
 import { Commands, DEFAULT_QUIET_AFTER } from "../contract.ts";
-import { InterruptsDoc } from "../interrupt.ts";
+import { InterruptsDoc, interruptCommand } from "../interrupt.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MAIN_KEY = conversationKey(ROOT_CONVERSATION_ID);
@@ -792,7 +793,9 @@ return "script-finished";
 				await eventually(() => readNonEmpty(readyFile), "ACL command started");
 
 				assert.equal(withTicks(readerCmds, "stop"), undefined, "viewer does not hold stop tick");
+				assert.equal(withTicks(readerCmds, "send"), undefined, "viewer does not hold send tick");
 				assert.equal(readerCmds.interrupt, undefined, "interrupt is not offered without stop tick");
+				assert.equal(readerCmds.guide, undefined, "guide is not offered without send tick");
 				assert.equal(readerCmds.keepWaiting, undefined, "keepWaiting is not offered without stop tick");
 				assert.equal(readerCmds.running!.value.length, 1, "command still running after viewer check");
 			},
@@ -899,5 +902,264 @@ return "script-finished";
 		assert.match(res.text, /A person interrupted this command after it ran/i);
 		assert.match(res.text, /Only this command was stopped; your run goes on/i);
 		assert.doesNotMatch(res.text, /Tool bash was aborted/);
+	});
+
+	it("guides a running command into the same run, deduplicates retries, refuses non-persons, and never starts a new run after the command ends", async () => {
+		const readyFile = join(workDir, "guide-ready");
+		const guidanceText = "Skip that loop and summarize what you found.";
+		const guideRequestId = "req-guide-1";
+
+		h.respond([
+			fauxAssistantMessage(
+				[
+					fauxToolCall(
+						"bash",
+						{ command: `echo "ready" > ${JSON.stringify(readyFile)}; echo "guide-partial"; sleep 60` },
+						{ id: "call_guide" },
+					),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Followed your guidance.")]),
+		]);
+
+		const open = await h.harness(ctx);
+		const root = (await open.durable.conversation(ROOT_CONVERSATION_ID, ctx))!;
+		let guidedTask = 0;
+
+		await h.host.root(
+			async (c) => {
+				const cmds = await c.get(Commands, { session: h.session, conversation: MAIN_KEY });
+				const stop = withTicks(cmds, "stop")!;
+				const send = withTicks(cmds, "send")!;
+
+				const run = h.ask("Start the check.", ctx);
+				const rows = await waitValue(cmds.running!, (r) => r.length === 1, "guided command running", h, server);
+				guidedTask = rows[0]!.task;
+				await eventually(() => readNonEmpty(readyFile), "guided command started");
+
+				// Guide while running, then retry with the exact same requestId: sends once.
+				assert.deepEqual(await send.guide({ task: guidedTask, text: guidanceText, requestId: guideRequestId }, c), {
+					sent: true,
+				});
+				assert.deepEqual(await send.guide({ task: guidedTask, text: guidanceText, requestId: guideRequestId }, c), {
+					sent: true,
+				});
+
+				// Interrupt and verify the same run continues and completes with the guidance as a person's message.
+				assert.deepEqual(await stop.interrupt({ task: guidedTask }, c), { interrupted: true });
+				await waitValue(cmds.running!, (r) => r.length === 0, "guided command cleared", h, server);
+				assert.equal((await run).status, "done");
+
+				const entries = (await root.entries({ order: "ascending" }, 50, undefined, ctx)).items;
+				const guideEntries = entries.filter(
+					(e) => e.kind === INPUT_ENTRY && JSON.stringify(e.model ?? []).includes(guidanceText),
+				);
+				assert.equal(guideEntries.length, 1, "guidance stored exactly once despite retry");
+				const author = inputAuthor(guideEntries[0]);
+				assert.deepEqual(author, { kind: "person", person: ownerPrincipal.person, name: ownerPrincipal.name });
+				assert.match(JSON.stringify(guideEntries[0]!.model), /<sender kind=\\"person\\"/);
+
+				// Retry of the already-sent requestId AFTER command and run ended answers sent: true and starts NO new run.
+				assert.deepEqual(await send.guide({ task: guidedTask, text: guidanceText, requestId: guideRequestId }, c), {
+					sent: true,
+				});
+
+				// Fresh guidance AFTER the command and run ended MUST answer sent: false, start NO new run, and queue NOTHING.
+				const entriesBefore = (await root.entries({ order: "ascending" }, 50, undefined, ctx)).items.length;
+				assert.deepEqual(
+					await send.guide(
+						{ task: guidedTask, text: "Late guidance must not wake agent.", requestId: "req-late-2" },
+						c,
+					),
+					{ sent: false },
+				);
+				const inspected = await open.durable.inspect(ctx);
+				assert.equal(inspected.tasks.length, 0, "no new run task started");
+				assert.equal(inspected.submissions.length, 0, "no submission queued or active");
+				const liveAfter = await open.durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, ctx);
+				assert.equal(liveAfter?.run, undefined, "conversation remains idle");
+				const inboxAfter = await open.durable.snapshot(InboxDoc, ROOT_CONVERSATION_ID, ctx);
+				assert.equal(inboxAfter?.items.length ?? 0, 0, "nothing queued in inbox");
+				const entriesAfter = (await root.entries({ order: "ascending" }, 50, undefined, ctx)).items.length;
+				assert.equal(entriesAfter, entriesBefore, "no new entry appended");
+			},
+			ctx,
+			{ principal: ownerPrincipal },
+		);
+
+		// Non-person principal (worker/server) cannot guide even though it has all ticks.
+		await h.host.root(async (c) => {
+			const cmds = await c.get(Commands, { session: h.session, conversation: MAIN_KEY });
+			const send = withTicks(cmds, "send")!;
+			await assert.rejects(
+				() => send.guide({ task: guidedTask, text: "Worker cannot guide", requestId: "req-worker" }, c),
+				(err: { code?: string }) => err.code === "forbidden",
+			);
+		}, ctx);
+	});
+
+	it("omits our interruption diagnostic when a whole-run Stop wins either before our abortTask or while the command is still ending", async () => {
+		const open = await h.harness(ctx);
+		const root = (await open.durable.conversation(ROOT_CONVERSATION_ID, ctx))!;
+
+		// Interleaving 1: InterruptsDoc commits, then Stop wins BEFORE our abortTask runs.
+		{
+			const readyFile = join(workDir, "race-stop-1-ready");
+			h.respond([
+				fauxAssistantMessage(
+					[
+						fauxToolCall(
+							"bash",
+							{ command: `echo r > ${JSON.stringify(readyFile)}; sleep 60` },
+							{ id: "call_stop_win" },
+						),
+					],
+					{ stopReason: "toolUse" },
+				),
+			]);
+			const run = h.ask("Run for Stop-wins-first interleaving.", ctx);
+			let task = 0;
+			await h.host.root(
+				async (c) => {
+					const cmds = await c.get(Commands, { session: h.session, conversation: MAIN_KEY });
+					const rows = await waitValue(cmds.running!, (r) => r.length === 1, "interleaving 1 running", h, server);
+					task = rows[0]!.task;
+				},
+				ctx,
+				{ principal: ownerPrincipal },
+			);
+			await eventually(() => readNonEmpty(readyFile), "interleaving 1 bash started");
+
+			// Hold right between our InterruptsDoc commit and our abortTask, letting a whole-run Stop complete first.
+			const outcome = await interruptCommand(open, MAIN_KEY, task, ownerPrincipal.name, undefined, ctx, async () => {
+				await root.abort(ctx);
+			});
+			assert.deepEqual(outcome, { interrupted: false }, "Stop won before our abortTask");
+			const settled = await run;
+			assert.equal(settled.status, "unanswered");
+			assert.equal(settled.reason, "aborted");
+
+			const page = await root.entries({ order: "descending" }, 10, undefined, ctx);
+			const toolEntry = page.items.find(
+				(e) =>
+					ToolResultEntry.is(e) &&
+					(e.model?.[0] as { toolCallId?: string } | undefined)?.toolCallId === "call_stop_win",
+			);
+			assert.ok(toolEntry !== undefined && ToolResultEntry.is(toolEntry), "aborted tool result entry exists");
+			assert.ok(
+				toolEntry.data.diagnostics.some((d) => d.code === "aborted"),
+				"generic aborted diagnostic kept when Stop wins before abortTask",
+			);
+			assert.ok(
+				!toolEntry.data.diagnostics.some((d) =>
+					/your run goes on|person interrupted this command/i.test(d.message),
+				),
+				"must not claim 'your run goes on' when Stop won before abortTask",
+			);
+		}
+
+		// Interleaving 2: our interrupt marks the command FIRST, then Stop lands right after while the command is still ending.
+		{
+			const readyFile = join(workDir, "race-stop-2-ready");
+			h.respond([
+				fauxAssistantMessage(
+					[
+						fauxToolCall(
+							"bash",
+							{
+								command: `trap 'sleep 0.15; exit 1' TERM; echo r > ${JSON.stringify(readyFile)}; sleep 60`,
+							},
+							{ id: "call_stop_after" },
+						),
+					],
+					{ stopReason: "toolUse" },
+				),
+			]);
+			const run = h.ask("Run for interrupt-then-Stop interleaving.", ctx);
+			let task = 0;
+			let runTaskId = 0;
+			await h.host.root(
+				async (c) => {
+					const cmds = await c.get(Commands, { session: h.session, conversation: MAIN_KEY });
+					const rows = await waitValue(cmds.running!, (r) => r.length === 1, "interleaving 2 running", h, server);
+					task = rows[0]!.task;
+				},
+				ctx,
+				{ principal: ownerPrincipal },
+			);
+			await eventually(() => readNonEmpty(readyFile), "interleaving 2 bash started");
+			const liveBefore = await open.durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, ctx);
+			runTaskId = liveBefore?.run?.taskId ?? 0;
+			assert.ok(runTaskId > 0, "active run generation task id known");
+
+			let taskAbortSeq: number | undefined;
+			let runAbortSeq: number | undefined;
+			let toolResultSeq: number | undefined;
+			let stopPromise: Promise<unknown> | undefined;
+
+			const obs = open.durable.observeCommits({
+				advance: (pub) => {
+					for (const change of pub.changes) {
+						if (change.type === "task" && change.value.id === task && change.value.abortRequested) {
+							taskAbortSeq ??= pub.seq;
+							stopPromise ??= root.abort(ctx);
+						}
+						if (change.type === "task" && change.value.id === runTaskId && change.value.abortRequested) {
+							runAbortSeq ??= pub.seq;
+						}
+						if (change.type === "entry" && change.value.kind === ToolResultEntry.kind) {
+							const callId = (change.value.model?.[0] as { toolCallId?: string } | undefined)?.toolCallId;
+							if (callId === "call_stop_after") toolResultSeq ??= pub.seq;
+						}
+					}
+				},
+				end: () => {},
+			});
+			try {
+				await h.host.root(
+					async (c) => {
+						const cmds = await c.get(Commands, { session: h.session, conversation: MAIN_KEY });
+						await withTicks(cmds, "stop")!.interrupt({ task }, c);
+					},
+					ctx,
+					{ principal: ownerPrincipal },
+				);
+				assert.ok(stopPromise !== undefined, "Stop triggered right after our interrupt marked task");
+				await stopPromise;
+			} finally {
+				obs.detach();
+			}
+
+			const settled = await run;
+			assert.equal(settled.status, "unanswered");
+			assert.equal(settled.reason, "aborted");
+			assert.ok(
+				taskAbortSeq !== undefined &&
+					runAbortSeq !== undefined &&
+					toolResultSeq !== undefined &&
+					taskAbortSeq < runAbortSeq &&
+					runAbortSeq < toolResultSeq,
+				`expected taskAbort (${taskAbortSeq}) < runAbort (${runAbortSeq}) < toolResult (${toolResultSeq})`,
+			);
+
+			const page = await root.entries({ order: "descending" }, 10, undefined, ctx);
+			const toolEntry = page.items.find(
+				(e) =>
+					ToolResultEntry.is(e) &&
+					(e.model?.[0] as { toolCallId?: string } | undefined)?.toolCallId === "call_stop_after",
+			);
+			assert.ok(toolEntry !== undefined && ToolResultEntry.is(toolEntry), "aborted tool result entry exists");
+			assert.ok(
+				toolEntry.data.diagnostics.some((d) => d.code === "aborted"),
+				"generic aborted diagnostic kept when Stop arrives while command is ending",
+			);
+			assert.ok(
+				!toolEntry.data.diagnostics.some((d) =>
+					/your run goes on|person interrupted this command/i.test(d.message),
+				),
+				"must not claim 'your run goes on' when Stop arrived before afterTool",
+			);
+		}
 	});
 });

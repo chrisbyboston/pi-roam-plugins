@@ -18,7 +18,7 @@ import {
 import { waitFor } from "@testing-library/dom";
 import { useState } from "react";
 import { RunningCommands, WatchdogClock } from "../command-notice.tsx";
-import { Commands, type RunningCommand } from "../contract.ts";
+import { Commands, GUIDANCE_MAX, type RunningCommand } from "../contract.ts";
 import {
 	configureStandIn,
 	resetStandIn,
@@ -198,19 +198,20 @@ describe("running command notices", () => {
 		assert.ok(document.querySelector("[data-watchdog-inspect]") === null, "Inspect omitted outside session area");
 	});
 
-	it("orders multiple commands oldest first and folds from the fourth on", async (t) => {
+	it("orders multiple running commands oldest first and expands/folds extra running lines by keyboard", async (t) => {
 		const page = await componentPage();
 		const session = await makeSession(page);
 		t.after(() => resetStandIn(session));
 		await configureStandIn({
 			session,
 			commands: [
-				cmd({ task: 4, command: "cmd-4", startedAt: ts(NOW - 90_000) }),
+				cmd({ task: 4, command: "cmd-4-quiet", startedAt: ts(NOW - 90_000), quietSince: ts(NOW - 60_000) }),
 				cmd({ task: 1, command: "cmd-1", startedAt: ts(NOW - 5 * 60_000) }),
-				cmd({ task: 6, command: "cmd-fresh", startedAt: ts(NOW - 5_000) }),
+				cmd({ task: 7, command: "cmd-fresh", startedAt: ts(NOW - 5_000) }),
 				cmd({ task: 3, command: "cmd-3", startedAt: ts(NOW - 3 * 60_000) }),
 				cmd({ task: 2, command: "cmd-2", startedAt: ts(NOW - 4 * 60_000) }),
-				cmd({ task: 5, command: "cmd-5", startedAt: ts(NOW - 60_000) }),
+				cmd({ task: 5, command: "cmd-5", startedAt: ts(NOW - 80_000) }),
+				cmd({ task: 6, command: "cmd-6", startedAt: ts(NOW - 60_000) }),
 			],
 		});
 
@@ -225,9 +226,28 @@ describe("running command notices", () => {
 		);
 		await page.loaded();
 
-		const codes = [...document.querySelectorAll("[data-watchdog-commands] code")].map((el) => el.textContent);
-		assert.deepEqual(codes, ["cmd-1", "cmd-2", "cmd-3"]);
-		assert.equal(document.querySelector("[data-watchdog-more]")?.textContent, "and 2 more");
+		// Every quiet command always shows even with three older running lines; oldest first within what shows.
+		assert.ok(document.querySelector('[data-watchdog-warning="4"]') !== null, "4th quiet command is always shown");
+		const foldedCodes = [...document.querySelectorAll("[data-watchdog-commands] code")].map((el) => el.textContent);
+		assert.deepEqual(foldedCodes, ["cmd-1", "cmd-2", "cmd-3", "cmd-4-quiet"]);
+
+		const toggle = await page.screen.findByRole("button", { name: "and 2 more" });
+		assert.equal(toggle.getAttribute("aria-expanded"), "false");
+
+		// Expand by keyboard.
+		toggle.focus();
+		await page.user.keyboard("{Enter}");
+		await waitFor(() => assert.equal(toggle.getAttribute("aria-expanded"), "true"));
+		assert.equal(toggle.textContent, "Show fewer");
+		const expandedCodes = [...document.querySelectorAll("[data-watchdog-commands] code")].map((el) => el.textContent);
+		assert.deepEqual(expandedCodes, ["cmd-1", "cmd-2", "cmd-3", "cmd-4-quiet", "cmd-5", "cmd-6"]);
+
+		// Fold back by keyboard.
+		await page.user.keyboard(" ");
+		await waitFor(() => assert.equal(toggle.getAttribute("aria-expanded"), "false"));
+		assert.equal(toggle.textContent, "and 2 more");
+		const refoldedCodes = [...document.querySelectorAll("[data-watchdog-commands] code")].map((el) => el.textContent);
+		assert.deepEqual(refoldedCodes, ["cmd-1", "cmd-2", "cmd-3", "cmd-4-quiet"]);
 	});
 
 	it("Interrupt without guidance calls interrupt once, shows busy, and waits for running state to clear", async (t) => {
@@ -271,7 +291,7 @@ describe("running command notices", () => {
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-commands]") === null));
 	});
 
-	it("sends steer before interrupt, stops on send failure keeping text, and reuses requestId on retry", async (t) => {
+	it("sends guidance through Commands.guide before interrupt, keeps text on failure, and reuses requestId on retry", async (t) => {
 		const page = await componentPage();
 		const session = await makeSession(page);
 		t.after(() => resetStandIn(session));
@@ -285,7 +305,7 @@ describe("running command notices", () => {
 					quietSince: ts(NOW - 10 * 60_000),
 				}),
 			],
-			submitErrors: ["Conversation busy right now", null],
+			guideErrors: ["Conversation busy right now", null],
 		});
 
 		page.render(
@@ -304,32 +324,105 @@ describe("running command notices", () => {
 
 		const field = document.querySelector("[data-watchdog-guidance]");
 		assert.ok(field instanceof HTMLTextAreaElement, "guidance textarea shown when caller has Send");
+		assert.equal(field.maxLength, GUIDANCE_MAX, "guidance textarea enforces GUIDANCE_MAX");
 		await page.user.type(field, "Run with --detach instead");
 
-		// First attempt: submit fails -> interrupt is NOT called, guidance stays, error is shown.
+		// First attempt: guide fails -> interrupt is NOT called, guidance stays, error is shown.
 		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
 		await page.screen.findByText(/Conversation busy right now/);
-		assert.equal(field.value, "Run with --detach instead", "text kept after send failure");
+		assert.equal(field.value, "Run with --detach instead", "text kept after guide failure");
 		const afterFirst = await standInCalls(session);
 		assert.equal(afterFirst.length, 1);
-		assert.equal(afterFirst[0]?.kind, "submit");
-		const firstRequestId = afterFirst[0].send.requestId;
-		assert.deepEqual(afterFirst[0].send, {
-			parts: ["Run with --detach instead"],
-			whenBusy: "steer",
-			to: "agent",
+		assert.equal(afterFirst[0]?.kind, "guide");
+		const firstRequestId = afterFirst[0].guidance.requestId;
+		assert.deepEqual(afterFirst[0].guidance, {
+			task: 9,
+			text: "Run with --detach instead",
 			requestId: firstRequestId,
 		});
 
-		// Second attempt: retries with the exact same requestId, then calls interrupt.
+		// Second attempt: retries guide with the exact same requestId, then calls interrupt.
 		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
 
 		const allCalls = await standInCalls(session);
 		assert.equal(allCalls.length, 3);
-		assert.equal(allCalls[1]?.kind, "submit");
-		assert.equal(allCalls[1].send.requestId, firstRequestId, "retry reuses exact requestId");
+		assert.equal(allCalls[1]?.kind, "guide");
+		assert.equal(allCalls[1].guidance.requestId, firstRequestId, "retry reuses exact requestId");
 		assert.deepEqual(allCalls[2], { kind: "interrupt", task: 9 });
+	});
+
+	it("does not interrupt when guide answers { sent: false }, keeps text, and says nothing was sent", async (t) => {
+		const page = await componentPage();
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		await configureStandIn({
+			session,
+			commands: [cmd({ task: 16, startedAt: ts(NOW - 3 * 60_000) })],
+			guideResult: false,
+		});
+
+		page.render(
+			<WatchdogClock value={() => NOW}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await page.loaded();
+
+		await page.user.click(await page.screen.findByRole("button", { name: "Interrupt" }));
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") !== null));
+		const field = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(field instanceof HTMLTextAreaElement);
+		await page.user.type(field, "Try a different flag");
+		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
+
+		await page.screen.findByText("The command had already ended. Your message was not sent.");
+		assert.equal(field.value, "Try a different flag", "text kept when guide answered sent: false");
+		assert.ok(document.querySelector("[data-watchdog-confirm]") === null, "Interrupt button dropped");
+		const calls = await standInCalls(session);
+		assert.equal(calls.length, 1, "interrupt must not be called when guide answered sent: false");
+		assert.equal(calls[0]?.kind, "guide");
+	});
+
+	it("says the message was sent when guide answers { sent: true } and interrupt answers { interrupted: false }", async (t) => {
+		const page = await componentPage();
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		await configureStandIn({
+			session,
+			commands: [cmd({ task: 17, startedAt: ts(NOW - 3 * 60_000) })],
+			guideResult: true,
+			interruptResult: false,
+		});
+
+		page.render(
+			<WatchdogClock value={() => NOW}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await page.loaded();
+
+		await page.user.click(await page.screen.findByRole("button", { name: "Interrupt" }));
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") !== null));
+		const field = document.querySelector("[data-watchdog-guidance]");
+		assert.ok(field instanceof HTMLTextAreaElement);
+		await page.user.type(field, "Skip the slow suite");
+		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
+
+		await page.screen.findByText("The command had already ended. Your message was sent to the agent.");
+		assert.ok(document.querySelector("[data-watchdog-confirm]") === null, "Interrupt button dropped");
+		const calls = await standInCalls(session);
+		assert.equal(calls.length, 2);
+		assert.equal(calls[0]?.kind, "guide");
+		assert.deepEqual(calls[1], { kind: "interrupt", task: 17 });
 	});
 
 	it("says the command had already ended when interrupt answers { interrupted: false }", async (t) => {
@@ -378,7 +471,6 @@ describe("running command notices", () => {
 				}),
 			],
 			commandsTicks: ["read", "stop"],
-			conversationTicks: ["read", "stop"],
 		});
 
 		const side: SessionSide = { area: "a", open: noop as SessionSide["open"] };
@@ -403,7 +495,7 @@ describe("running command notices", () => {
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
 
 		// Lose stop tick live: row and Inspect stay, Interrupt and Keep waiting disappear.
-		await setStandInTicks(session, { commandsTicks: ["read"] });
+		await setStandInTicks(session, ["read"]);
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-interrupt]") === null));
 		assert.ok(document.querySelector("[data-watchdog-keep-waiting]") === null, "no Keep waiting without stop");
 		assert.ok(document.querySelector("[data-watchdog-warning='21']") !== null, "warning row still visible");
@@ -562,13 +654,13 @@ describe("running command notices", () => {
 		assert.ok(afterResume instanceof HTMLTextAreaElement, "guidance textarea survives switch to quiet line");
 		assert.equal(afterResume.value, "Check the lockfile first and retry", "typed text preserved when resuming");
 
-		// Confirming interrupt still sends the preserved steer before interrupting.
+		// Confirming interrupt still sends the preserved guidance before interrupting.
 		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
 		const calls = await standInCalls(session);
 		assert.equal(calls.length, 2);
-		assert.equal(calls[0]?.kind, "submit");
-		assert.deepEqual(calls[0].send.parts, ["Check the lockfile first and retry"]);
+		assert.equal(calls[0]?.kind, "guide");
+		assert.equal(calls[0].guidance.text, "Check the lockfile first and retry");
 		assert.deepEqual(calls[1], { kind: "interrupt", task: 61 });
 	});
 

@@ -13,7 +13,8 @@ Under the composer, for the agent's `bash` commands (also those its scripts run)
 
 Interrupting stops only that command and its processes. The agent keeps the output so far and the results of its other
 calls, reads that a person interrupted the command, and goes on in the same run. You can tell it what to do instead: that
-goes to it as your own message. Whoever may press Stop in the session may interrupt; the message needs Send.
+goes to it as your own message, in this run only. If the command ended first, nothing is sent and you are told. Whoever may
+press Stop in the session may interrupt; the message needs Send.
 
 ## Settings
 
@@ -36,6 +37,9 @@ agent's prompt says so. A timeout the agent gives always wins.
   command of the conversation asked about is accepted. The interrupt is stored first: the hook that writes the command's
   result then tells it from a Stop.
 - `settings-worker.ts` fills in the default timeout before a command runs.
+
+After the plugin itself is reloaded, a running command that had printed something is measured from the reload: Durable
+keeps no time of its output.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 // ComponentServer setup (`// roam-test: server session-watchdog/test/notice-stand-in-server.ts`):
 // builds a tiny temporary test plugin outside plugins/session-watchdog/ so Pi Roam never sees nested plugins, and
-// intercepts WorkerRunnerWraps for configured sessions to run an in-process worker serving Commands & AgentConversation.
+// intercepts WorkerRunnerWraps for configured sessions to run an in-process worker serving Commands.
 
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,7 +15,7 @@ const STAND_IN_PLUGIN_JSON = JSON.stringify(
 		name: "chrisbyboston.session-watchdog-stand-in",
 		version: "0.1.0",
 		title: "Session Watchdog Stand-in",
-		description: "Test stand-in serving Commands and AgentConversation for Session Watchdog browser tests.",
+		description: "Test stand-in serving Commands for Session Watchdog browser tests.",
 		requires: ["pi.sessions"],
 	},
 	null,
@@ -39,11 +39,9 @@ import {
 	type SessionId,
 } from "@earendil-works/pi-roam/v1";
 import { WorkerRunnerWraps } from "@earendil-works/pi-roam/v1/server";
-import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { Commands, RunningCommand } from "./contract.ts";
 import {
 	CommandsTick,
-	ConversationTick,
 	type RecordedCall,
 	type StandInConfig,
 	StandInControl,
@@ -57,18 +55,17 @@ const BoxState = standInPlugin.local("box-state", {
 	members: {
 		running: arr(RunningCommand),
 		commandsTicks: arr(CommandsTick),
-		conversationTicks: arr(ConversationTick),
 	},
 });
 
 type SessionBox = {
 	commands: RunningCommand[];
-	commandsTicks: readonly ("read" | "stop")[];
-	conversationTicks: readonly ("read" | "send" | "stop" | "configure")[];
+	commandsTicks: readonly ("read" | "send" | "stop")[];
+	guideResult: boolean;
+	guideErrors: (string | null)[];
 	interruptResult: boolean;
 	interruptError: string | null;
 	keepWaitingError: string | null;
-	submitErrors: (string | null)[];
 	calls: RecordedCall[];
 	host: Host<PiRoamPrincipal> | undefined;
 	listeners: Set<() => void>;
@@ -105,23 +102,23 @@ export default defineFacet((host) => {
 				const existing = boxes.get(config.session);
 				const box: SessionBox = existing ?? {
 					commands: [],
-					commandsTicks: ["read", "stop"],
-					conversationTicks: ["read", "send", "stop"],
+					commandsTicks: ["read", "send", "stop"],
+					guideResult: true,
+					guideErrors: [],
 					interruptResult: true,
 					interruptError: null,
 					keepWaitingError: null,
-					submitErrors: [],
 					calls: [],
 					host: undefined,
 					listeners: new Set(),
 				};
 				box.commands = [...config.commands];
-				box.commandsTicks = config.commandsTicks ?? ["read", "stop"];
-				box.conversationTicks = config.conversationTicks ?? ["read", "send", "stop"];
+				box.commandsTicks = config.commandsTicks ?? ["read", "send", "stop"];
+				box.guideResult = config.guideResult ?? true;
+				box.guideErrors = [...(config.guideErrors ?? [])];
 				box.interruptResult = config.interruptResult ?? true;
 				box.interruptError = config.interruptError ?? null;
 				box.keepWaitingError = config.keepWaitingError ?? null;
-				box.submitErrors = [...(config.submitErrors ?? [])];
 				box.calls = [];
 				boxes.set(config.session, box);
 				notify(box);
@@ -134,11 +131,10 @@ export default defineFacet((host) => {
 				notify(box);
 				return null;
 			},
-			setTicks: async ({ session, commandsTicks, conversationTicks }) => {
+			setTicks: async ({ session, commandsTicks }) => {
 				const box = boxes.get(session);
 				if (box === undefined) return null;
-				if (commandsTicks !== undefined) box.commandsTicks = [...commandsTicks];
-				if (conversationTicks !== undefined) box.conversationTicks = [...conversationTicks];
+				box.commandsTicks = [...commandsTicks];
 				notify(box);
 				return null;
 			},
@@ -229,14 +225,6 @@ function standInWorkerFacet(box: SessionBox) {
 				box.listeners.add(push);
 				return { value: [...box.commandsTicks], detach: () => void box.listeners.delete(push) };
 			}),
-			conversationTicks: self.follow(async (observer) => {
-				const push = () => {
-					const next = [...box.conversationTicks];
-					observer.advance({ kind: "value", value: next, ops: [["r", next]], retired: false }, BACKGROUND_CONTEXT);
-				};
-				box.listeners.add(push);
-				return { value: [...box.conversationTicks], detach: () => void box.listeners.delete(push) };
-			}),
 		}));
 
 		workerHost.serve(
@@ -245,6 +233,12 @@ function standInWorkerFacet(box: SessionBox) {
 				const state = self.get(BoxState, {});
 				return {
 					running: () => state.running,
+					guide: async (guidance) => {
+						box.calls.push({ kind: "guide", guidance });
+						const nextError = box.guideErrors.shift();
+						if (nextError !== undefined && nextError !== null) throw new Error(nextError);
+						return { sent: box.guideResult };
+					},
 					interrupt: async ({ task }) => {
 						box.calls.push({ kind: "interrupt", task });
 						if (box.interruptError !== null) throw new Error(box.interruptError);
@@ -261,33 +255,6 @@ function standInWorkerFacet(box: SessionBox) {
 				admit: (_params, _principal, self) => {
 					const state = self.get(BoxState, {});
 					return self.derive([state.commandsTicks], ([ticks]) => allow({ granted: [...ticks] }));
-				},
-			},
-		);
-
-		workerHost.serve(
-			AgentConversation,
-			() => ({
-				view: () => constant(null),
-				returned: () => constant([]),
-				entries: async () => ({ items: [], more: false }),
-				image: async () => new Uint8Array(),
-				submit: async (send) => {
-					box.calls.push({ kind: "submit", send });
-					const nextError = box.submitErrors.shift();
-					if (nextError !== undefined && nextError !== null) throw new Error(nextError);
-					return null;
-				},
-				withdraw: async () => "gone" as const,
-				take: async () => false,
-				abort: async () => null,
-				compact: async () => null,
-				cancelCompaction: async () => null,
-			}),
-			{
-				admit: (_params, _principal, self) => {
-					const state = self.get(BoxState, {});
-					return self.derive([state.conversationTicks], ([ticks]) => allow({ granted: [...ticks] }));
 				},
 			},
 		);

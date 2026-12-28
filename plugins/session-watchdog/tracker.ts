@@ -170,6 +170,8 @@ export function reduceTracker(
 		if (existing === undefined) {
 			const startedAtKnown = known?.startedAt !== undefined;
 			const startedAt = known?.startedAt ?? now;
+			// LiveDoc slots carry no output timestamps, so after a facet reload mid-command a command that already
+			// printed starts its silence clock from when it is first observed here.
 			const lastOutputAt = slotHasOutput ? Math.max(startedAt, now) : startedAt;
 			const command =
 				slotCommand !== undefined && slotCommand !== ""

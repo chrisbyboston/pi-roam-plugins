@@ -113,9 +113,9 @@
 	font-weight: var(--semantic-font-weight-ui-selected);
 }
 
-/* Overflow count from the fourth visible command onward. */
-.more {
-	padding-inline: var(--semantic-dimension-space-padding-small);
+/* Overflow toggle button for folded running lines (from the fourth printing command onward). */
+.moreButton {
+	align-self: flex-start;
 	font: var(--semantic-typography-ui-tertiary);
 	color: var(--semantic-color-text-secondary);
 }

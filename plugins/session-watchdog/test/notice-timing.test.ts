@@ -36,21 +36,29 @@ describe("command-timing", () => {
 		);
 	});
 
-	it("orders visible commands oldest first and folds from the fourth on", () => {
+	it("orders visible commands oldest first, always shows quiet commands, and folds only running lines", () => {
 		const running = [
 			cmd({ task: 4, startedAt: ts(NOW - 90_000) }),
 			cmd({ task: 1, startedAt: ts(NOW - 300_000) }),
 			cmd({ task: 5, startedAt: ts(NOW - 10_000) }), // fresh, hidden
 			cmd({ task: 3, startedAt: ts(NOW - 180_000) }),
 			cmd({ task: 2, startedAt: ts(NOW - 180_000) }), // same start as 3, smaller task wins
-			cmd({ task: 6, startedAt: ts(NOW - 20_000), quietSince: ts(NOW - 10_000) }), // quiet before 60 s
+			cmd({ task: 6, startedAt: ts(NOW - 20_000), quietSince: ts(NOW - 10_000) }), // quiet 4th command: never folded
 		];
-		const { shown, more } = visibleCommands(running, NOW);
+		const folded = visibleCommands(running, NOW);
 		assert.deepEqual(
-			shown.map((c) => c.task),
-			[1, 2, 3],
+			folded.shown.map((c) => c.task),
+			[1, 2, 3, 6],
 		);
-		assert.equal(more, 2);
+		assert.equal(folded.more, 1);
+
+		const expanded = visibleCommands(running, NOW, true);
+		assert.deepEqual(
+			expanded.shown.map((c) => c.task),
+			[1, 2, 3, 4, 6],
+		);
+		assert.equal(expanded.more, 0);
+		assert.equal(expanded.canFold, true);
 	});
 
 	it("breaks durations into seconds below a minute, minutes below an hour, then hours", () => {

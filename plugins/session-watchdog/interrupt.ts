@@ -1,6 +1,6 @@
-// Interrupting one running command of a conversation without stopping the run.
+// Interrupting and guiding one running command of a conversation without stopping the run.
 // Trust boundary: `abortTask` takes any task id of the whole session, so only a task listed in THIS conversation's
-// `LiveDoc` as a running `COMMAND_TOOL` call (model or nested) may be aborted; anything else does nothing.
+// `LiveDoc` as a running `COMMAND_TOOL` call (model or nested) may be aborted or guided; anything else does nothing.
 // The interrupt is recorded durably in `InterruptsDoc` before `abortTask` so `afterTool` tells our interrupt from a
 // whole-run Stop, also when the worker restarts in between.
 
@@ -10,11 +10,14 @@ import {
 	type Context,
 	epochNow,
 	forbidden,
+	invalid,
+	type PiRoamPrincipal,
 	reportError,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationId } from "@earendil-works/pi-roam/v1/harness";
+import { type ConversationKey, conversationId, type InputAuthor, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ConversationId,
+	ConversationIdle,
 	defineDoc,
 	type HookApi,
 	LiveDoc,
@@ -65,6 +68,12 @@ export type CommandTiming = {
 	readonly lastOutputAt?: number;
 };
 
+/** Minimal task lookup needed by `applyInterruptDiagnostic` to check whether the run itself is being aborted. */
+export type TaskLookup = (
+	id: TaskId,
+	context: Context,
+) => Promise<{ readonly abortRequested: boolean; readonly state: { readonly status: string } } | undefined>;
+
 /** Formats a nonnegative millisecond duration in plain English ("less than a second", "12 seconds", "3 minutes 5 seconds"). */
 export function formatDuration(ms: number): string {
 	const clamped = Math.max(0, ms);
@@ -109,6 +118,7 @@ export async function interruptCommand(
 	actor: string,
 	timing: CommandTiming | undefined,
 	context: Context,
+	beforeAbort?: () => Promise<void>,
 ): Promise<{ interrupted: boolean }> {
 	await open.ready(context);
 	context.abortSignal?.throwIfAborted();
@@ -122,7 +132,7 @@ export async function interruptCommand(
 	if (findRunningCommandSlot(live, task) === undefined) return { interrupted: false };
 
 	// Once past readiness and the initial check, finish the commit + abort even if the caller disconnects.
-	const interrupting = runInterrupt(open, id, task, actor, timing, BACKGROUND_CONTEXT);
+	const interrupting = runInterrupt(open, id, task, actor, timing, BACKGROUND_CONTEXT, beforeAbort);
 	interrupting.catch((error: unknown) => {
 		if (context.abortSignal?.aborted === true) {
 			reportError("session-watchdog: interrupt", error, BACKGROUND_CONTEXT);
@@ -139,14 +149,16 @@ async function runInterrupt(
 	actor: string,
 	timing: CommandTiming | undefined,
 	context: Context,
+	beforeAbort?: () => Promise<void>,
 ): Promise<{ interrupted: boolean }> {
 	let target: TaskId | undefined;
 	await open.durable.commit(async (tx) => {
 		const live = await tx.doc(LiveDoc, id);
 		const slot = findRunningCommandSlot(live, task);
-		if (slot === undefined || slot.taskId === undefined) return;
-		const record = await tx.task(slot.taskId);
+		if (slot === undefined || slot.taskId === undefined || live.run === undefined) return;
+		const [record, runRecord] = await Promise.all([tx.task(slot.taskId), tx.task(live.run.taskId)]);
 		if (record === undefined || record.conversationId !== id || record.state.status === "terminal") return;
+		if (runRecord === undefined || runRecord.state.status === "terminal" || runRecord.abortRequested) return;
 
 		const interrupts = await tx.doc(InterruptsDoc, id);
 		const alreadyRecorded = interrupts.items.some((item) => item.task === slot.taskId);
@@ -173,8 +185,74 @@ async function runInterrupt(
 	}, context);
 
 	if (target === undefined) return { interrupted: false };
+	if (beforeAbort !== undefined) await beforeAbort();
 	const outcome = await open.durable.abortTask(target, context);
 	return { interrupted: outcome === "marked" };
+}
+
+/**
+ * Sends a person's guidance message as a steer into the run currently executing `task`, never starting a new run.
+ * Retries with the same `requestId` for the same person send once and answer `{ sent: true }` even if `task` ended since.
+ */
+export async function guideCommand(
+	open: OpenHarness,
+	conversation: ConversationKey,
+	args: { readonly task: number; readonly text: string; readonly requestId: string },
+	principal: PiRoamPrincipal | undefined,
+	context: Context,
+): Promise<{ sent: boolean }> {
+	const author = personAuthorOf(principal);
+	const text = args.text.trim();
+	if (text === "") throw invalid("args", "session-watchdog: guidance must not be blank");
+
+	await open.ready(context);
+	context.abortSignal?.throwIfAborted();
+	if (open.closing) throw workEnded();
+
+	const id = conversationId(conversation);
+	const target = await open.durable.conversation(id, context);
+	if (target === undefined) return { sent: false };
+
+	// A conversation with no LiveDoc has never started a run, so no command runs and no prior guide exists.
+	if ((await open.durable.snapshot(LiveDoc, id, context)) === undefined) return { sent: false };
+
+	const request = `${watchdogPlugin.name}:guide:${author.person}:${args.requestId}`;
+	const draft = {
+		...inputDraft(author, text, []),
+		requestId: request,
+		whenBusy: "steer" as const,
+		whenIdle: "reject" as const,
+	};
+
+	return open.durable.commit(async (tx) => {
+		// Retry of a guide already admitted: report sent without writing again, even if the command/run has ended since.
+		if ((await tx.submissionByRequest(id, request)) !== undefined) return { sent: true };
+
+		const live = await tx.doc(LiveDoc, id);
+		const slot = findRunningCommandSlot(live, args.task);
+		if (slot === undefined || slot.taskId === undefined || live.run === undefined) return { sent: false };
+
+		const [taskRecord, runRecord] = await Promise.all([tx.task(slot.taskId), tx.task(live.run.taskId)]);
+		if (
+			taskRecord === undefined ||
+			taskRecord.conversationId !== id ||
+			taskRecord.state.status === "terminal" ||
+			taskRecord.abortRequested
+		) {
+			return { sent: false };
+		}
+		if (runRecord === undefined || runRecord.state.status === "terminal" || runRecord.abortRequested) {
+			return { sent: false };
+		}
+
+		try {
+			await target.admit(tx, draft);
+			return { sent: true };
+		} catch (error) {
+			if (error instanceof ConversationIdle) return { sent: false };
+			throw error;
+		}
+	}, context);
 }
 
 /**
@@ -185,6 +263,7 @@ export async function applyInterruptDiagnostic(
 	call: ToolHookCall,
 	result: ToolExecutionResult,
 	api: HookApi,
+	getTask: TaskLookup,
 	context: Context,
 ): Promise<ToolExecutionResult | undefined> {
 	if (call.name !== COMMAND_TOOL) return undefined;
@@ -196,6 +275,14 @@ export async function applyInterruptDiagnostic(
 	const record = interrupts?.items.find((item) => item.task === api.taskId);
 	if (record === undefined) return undefined;
 
+	// Durable's `Conversation.abort()` marks the run's generation task (`LiveDoc.run.taskId`) and every non-background
+	// descendant tool task in one atomic commit, so a whole-run Stop marks the generation task no later than its tools.
+	// Emit "your run goes on" only while that run task is still live and not abort-marked.
+	const live = await api.snapshot(LiveDoc, api.conversationId, context);
+	if (live?.run === undefined) return undefined;
+	const runTask = await getTask(live.run.taskId, context);
+	if (runTask === undefined || runTask.abortRequested || runTask.state.status === "terminal") return undefined;
+
 	const replaced: ToolDiagnostic = {
 		severity: "error",
 		code: "interrupted",
@@ -206,6 +293,14 @@ export async function applyInterruptDiagnostic(
 		isError: result.isError ?? true,
 		diagnostics: diagnostics.with(index, replaced),
 	};
+}
+
+/** Caller as a signed-in person (matches `authorOf` in `plugins/sessions/agent-conversation.ts`); refuses anyone else. */
+function personAuthorOf(principal: PiRoamPrincipal | undefined): Extract<InputAuthor, { kind: "person" }> {
+	if (principal?.kind !== "person") {
+		throw forbidden(`session-watchdog: a ${principal?.kind ?? "unknown"} cannot guide a command`);
+	}
+	return { kind: "person", person: principal.person, name: principal.name };
 }
 
 /** Refusal when the session's work has ended (archived or removed). */
