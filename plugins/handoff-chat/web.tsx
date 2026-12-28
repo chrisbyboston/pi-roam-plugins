@@ -1,14 +1,12 @@
 // Web facet for Handoff Chat & Sidequests:
-// - Registers the Handoff button (`order: 20`, right beside Fork) with `AnswerActions`.
-// - Registers `SidequestPane` (stacked vertical columns inside one Coding side pane) and
-//   `SidequestHeaderItem` (read-only origin link + Promote for placed frames) on `SessionParts`.
-// - Registers `SidequestRailTree` on `CodingRailSections` to nest unpromoted sidequests under their
-//   parent session rows like a directory tree.
-// - Registers `Promote sidequest` on `CodingRailActions`.
+// - the button under every finished answer, beside Fork (`AnswerActions`);
+// - a sidequest's tab beside the chat it came from, and its origin in another app's frame (`SessionParts`);
+// - the sidequests below their chats in Coding's sidebar (`CodingRailSections`), and Promote in a row's menu
+//   (`CodingRailActions`).
 
-import { defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
-import { CallSplitIcon, MoveUpIcon, useHeld } from "@earendil-works/pi-roam/v1/web";
-import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
+import { type Context, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import { ArrowUpwardIcon, SubdirectoryArrowRightIcon, useHeld } from "@earendil-works/pi-roam/v1/web";
+import { CodingRailActions, CodingRailSections, type RailModel } from "@earendil-works/pi-roam/v1/web/coding";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect } from "react";
 import { answerAction } from "../answer-actions/contract.web.ts";
@@ -18,26 +16,26 @@ import { HandoffButton } from "./handoff-button.tsx";
 import { messages } from "./messages.ts";
 import { handoffChatPlugin } from "./plugin.ts";
 import { SidequestHeaderItem } from "./sidequest-header.tsx";
-import { SidequestPaneView, sidequestRoute } from "./sidequest-pane.tsx";
-import { isPromotableRailRow, SidequestRailTree } from "./sidequest-rail.tsx";
+import { SidequestPaneView, SidequestTabName, sidequestRoute } from "./sidequest-pane.tsx";
+import { isPromotableRailRow, SidequestRail } from "./sidequest-rail.tsx";
 import { getCachedSidequest } from "./sidequest-store.ts";
 
 const EMPTY_PARAMS = {};
 const NO_READ = [] as const;
 
-let latestPromote:
-	| ((args: { readonly session: SessionId }, ctx: { readonly abortSignal?: AbortSignal }) => Promise<unknown>)
-	| undefined;
+/** A menu item's `run` is no component: the rail's section, mounted for the app's life, holds the service for it. */
+let promote: ((session: SessionId, ctx: Context) => Promise<unknown>) | undefined;
 
-function SidequestRailHost() {
+function SidequestRailHost({ model }: { readonly model: RailModel }) {
 	const hold = useHeld(SidequestView, EMPTY_PARAMS, NO_READ);
+	const held = hold.kind === "ready" ? hold.held : undefined;
 	useEffect(() => {
-		latestPromote = hold.kind === "ready" ? (args, ctx) => hold.held.plain.promote(args, ctx) : undefined;
+		promote = held === undefined ? undefined : (session, ctx) => held.plain.promote({ session }, ctx);
 		return () => {
-			latestPromote = undefined;
+			promote = undefined;
 		};
-	}, [hold]);
-	return <SidequestRailTree />;
+	}, [held]);
+	return <SidequestRail model={model} />;
 }
 
 export default defineFacet((_host, self) => {
@@ -49,12 +47,14 @@ export default defineFacet((_host, self) => {
 	self.contribute(SessionParts, [
 		sidePart({
 			token: SidequestPane,
-			title: messages.message("sidequests"),
-			icon: CallSplitIcon,
+			title: messages.message("sidequest"),
+			icon: SubdirectoryArrowRightIcon,
 			component: SidequestPaneView,
 			route: sidequestRoute,
 			opens: "open",
-			tabs: "one",
+			tabs: "each",
+			tabName: SidequestTabName,
+			// A draft waits for its session, and a chat keeps where it was scrolled, behind another tab too.
 			keepMounted: true,
 		}),
 		{
@@ -75,12 +75,12 @@ export default defineFacet((_host, self) => {
 		{
 			id: handoffChatPlugin.id("promote"),
 			title: messages.message("promote"),
-			icon: MoveUpIcon,
+			icon: ArrowUpwardIcon,
 			order: 74,
 			appliesTo: (row) => isPromotableRailRow(row, getCachedSidequest),
 			run: async (row, ctx) => {
-				if (latestPromote === undefined) throw new Error("handoff-chat: sidequest service is not ready");
-				await latestPromote({ session: row.workspace as SessionId }, ctx);
+				if (promote === undefined) throw new Error("handoff-chat: sidequest service is not ready");
+				await promote(row.workspace as unknown as SessionId, ctx);
 			},
 		},
 	]);

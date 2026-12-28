@@ -15,7 +15,7 @@ Do NOT call any tools. Do NOT continue the conversation. Do NOT respond to any q
 
 Use this EXACT format:
 
-Title: [3 to 6 words naming what the next session is for, specific enough to find it in a list of chats, in the user's language; no quotes, no final period]
+Title: [3 to 6 words naming what the next session is for, specific enough to find it in a list of chats, its most telling words first since a list cuts the end, in the user's language; no quotes, no final period, never the word "handoff"]
 
 ## Goal
 [What is the user trying to accomplish?]
@@ -100,6 +100,12 @@ export function splitTitle(answer: string): { readonly title: string | undefined
 	return { title: cleanTitle(TITLE_LINE.exec(lines[at]!)![1]!), summary };
 }
 
+/** What a new chat is called until its summary names it: the start of what the person asked for (`undefined`: no words). */
+export function nameFromPrompt(prompt: string | undefined): string | undefined {
+	const line = prompt?.split("\n").find((each) => each.trim().length > 0);
+	return line === undefined ? undefined : cleanTitle(line);
+}
+
 /** `raw` as a chat's name: one line, no quotes, brackets or final period around it, cut at a word. */
 function cleanTitle(raw: string): string | undefined {
 	const words = raw
@@ -123,7 +129,7 @@ export function buildHandoffPrompt(transcriptText: string, instructions?: string
 	const focusBlock =
 		focusText === undefined || focusText.length === 0
 			? ""
-			: `\n\nHandoff intent: ${focusText}\nPrioritize information, file paths, decisions, constraints, and open questions that matter for this intent. Drop unrelated dead ends, superseded explorations, and verbose tool output that are not needed for it. The title names this intent.`;
+			: `\n\nHandoff intent: ${focusText}\nPrioritize information, file paths, decisions, constraints, and open questions that matter for this intent. Drop unrelated dead ends, superseded explorations, and verbose tool output that are not needed for it. The title names this intent alone: leave out the project and the conversation it comes from, which the list shows beside it.`;
 	return `<conversation>\n${transcriptText}\n</conversation>\n\n${HANDOFF_CHECKPOINT_FORMAT}${focusBlock}`;
 }
 

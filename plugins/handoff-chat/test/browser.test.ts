@@ -1,26 +1,27 @@
-// Headless Chromium with a real model:
-// - Clicking Handoff under an answer opens a vertical sidequest pane IMMEDIATELY (no popover, no blocking wait).
-// - User picks a model/thinking level, types the first prompt, and hits Send.
-// - Summarization runs inside that sidequest column while the main chat stays open and interactive.
-// - Once ready, the sidequest column shows the live chat renamed by summary title, answering on the picked model.
-// - Clicking Handoff INSIDE Sidequest 1 opens Sidequest 2 immediately to its right in the horizontal strip!
-// - Closing a column hides it without deleting it; the answer chip reopens it.
-// - Unpromoted sidequests nest in the sidebar directory tree under their parent; promoting moves them out
-//   while preserving their read-only origin breadcrumb.
+// The whole app in headless Chromium, with real models: what a person does with a sidequest, from the button under an
+// answer to a chat of its own. Full pages, since each rule here is about more than one part of the app: the tabs, the
+// sidebar, the title bar, the caret going from one chat's composer to another's, and a page loaded again.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, callerKeyOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import { openPage } from "@earendil-works/pi-roam/v1/testing";
+import { type OpenedPage, openPage } from "@earendil-works/pi-roam/v1/testing";
 import { answered, chatNames, makeChat, ownerOf, piOf, plugins, readChat, wordsOf } from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
 
 const OTHER_MODEL = process.env.PLUGINS_SUBAGENT_MODEL?.replace(/:.*/, "") ?? "anthropic/claude-haiku-4-5";
+const ctx = BACKGROUND_CONTEXT;
 
-test("browser e2e: instant sidequest pane, summarize-on-send, infinite nesting, sidebar tree, chip reopen, and promote", async () => {
-	const ctx = BACKGROUND_CONTEXT;
+/** A page expression: the elements `selector` matches that a person sees. */
+const seen = (selector: string) =>
+	`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))`;
+/** A page expression: the one sidequest or draft in sight. */
+const DRAFT = `${seen("[data-sidequest-draft]")}[0]`;
+const SHOWN = `${seen("[data-sidequest]")}[0]`;
+
+async function chatPage() {
 	const opened = await openPage(
 		{
 			plugins: plugins("answer-actions", "fork-chat", "handoff-chat"),
@@ -29,131 +30,193 @@ test("browser e2e: instant sidequest pane, summarize-on-send, infinite nesting, 
 		},
 		ctx,
 	);
+	const { server, browser } = opened;
+	const [model, other] = await realModels(server, [MODEL, OTHER_MODEL], ctx);
+	const source = await makeChat(server, "Harbour plans", model!, [
+		{ user: "Two things: move sign-in to OAuth, and pick a colour for the docs site." },
+		{ assistant: "OAuth: the client id is orchid-3318 and the redirect is still missing. Docs: we chose teal." },
+		{ user: "Later question" },
+		{ assistant: "Later answer" },
+	]);
+	const elsewhere = await makeChat(server, "Another chat", model!, [{ user: "Hello" }, { assistant: "Over here." }]);
+	const at = `/w/${await piOf(server)}/${source}?app=pi.coding.app`;
+	const open = async () => {
+		await opened.open(at);
+		await browser.wait(`document.querySelectorAll("[data-handoff-chat]").length >= 2`);
+	};
+	await open();
+	return { opened, server, browser, source, elsewhere, other: other!, open };
+}
+
+const session = (page: OpenedPage) => page.browser.evaluate<SessionId>(`${SHOWN}.getAttribute("data-sidequest")`);
+const tabs = (page: OpenedPage) =>
+	page.browser.evaluate<string[]>(`[...document.querySelectorAll("[data-pane-tab]")].map((tab) => tab.innerText.trim())`);
+/** Types where the caret is, wherever that is: no focusing by the test. */
+const typeHere = (page: OpenedPage, text: string) => page.browser.call("Input.insertText", { text });
+/** The rows the sidebar shows, a sidequest's under its chat's: "Harbour plans", "> Its name". */
+const rail = (page: OpenedPage) =>
+	page.browser.evaluate<string[]>(`${seen("[data-coding-item-of=session], [data-coding-pinned-item], [data-sidequest-node]")}
+		.map((row) => (row.matches("[data-sidequest-node]") ? "> " : "") + row.querySelector("[data-coding-row-name]").textContent)`);
+
+/** Picks `item` from the ⋯ menu of the row `row` matches. */
+async function pick({ browser }: OpenedPage, row: string, item: string) {
+	const { x, y, height } = await browser.box(`${row} [data-coding-row]`);
+	await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + 20, y: y + height / 2 });
+	await browser.click(`${row} button[aria-label^="Actions"]`);
+	await browser.wait(`${seen("[role=menuitem]")}.some((el) => el.textContent === ${JSON.stringify(item)})`);
+	await browser.evaluate(`${seen("[role=menuitem]")}.find((el) => el.textContent === ${JSON.stringify(item)}).click()`);
+	await browser.wait(`${seen("[role=menuitem]")}.length === 0`);
+}
+
+test("a sidequest: started where the caret goes with it, on the model picked, a tab of its own that starts others", async () => {
+	const page = await chatPage();
+	const { opened, server, browser, source, other } = page;
 	try {
-		const { server, browser } = opened;
-		const [model, other] = await realModels(server, [MODEL, OTHER_MODEL], ctx);
-		const source = await makeChat(server, "Handoff UI", model!, [
-			{ user: "Two things: move sign-in to OAuth, and pick a colour for the docs site." },
-			{ assistant: "OAuth: the client id is orchid-3318 and the redirect is still missing. Docs: we chose teal." },
-			{ user: "Later question" },
-			{ assistant: "Later answer" },
-		]);
-		await opened.open(`/w/${await piOf(server)}/${source}?app=pi.coding.app`);
-
-		try {
-			await browser.wait(`document.querySelectorAll("[data-fork-chat]").length === 2`);
-			await browser.wait(`document.querySelectorAll("[data-handoff-chat]").length === 2`);
-		} catch (error) {
-			console.error("pageErrors:", server.pageErrors, "serverErrors:", server.errors);
-			throw error;
-		}
-
-		// 1. Click Handoff under the FIRST answer -> instant vertical pane (NO popover!).
+		// The chat's composer has the caret, as while writing; the button leaves it there, and the draft takes it.
+		await browser.evaluate(`document.querySelector("[data-composer] [role=textbox]").focus()`);
 		await browser.click("[data-handoff-chat]");
-		await browser.wait(`document.querySelector("[data-sidequest-draft]") !== null`);
-		assert.equal(
-			await browser.evaluate<boolean>(`document.querySelector("[data-handoff-popover]") !== null`),
-			false,
-			"no blocking popover opens",
-		);
-		assert.equal(
-			await browser.evaluate<boolean>(`document.querySelector("[data-coding-session]") !== null`),
-			true,
-			"main chat stays open beside the sidequest",
-		);
+		await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+		assert.match(await browser.evaluate(`${DRAFT}.innerText`), /From Harbour plans[\s\S]*OAuth: the client id is orchid-3318/);
+		assert.deepEqual(await tabs(opened), ["Chat", "New sidequest"]);
 
-		// 2. Pick another model and thinking level inside the draft column, then type & send.
-		await browser.wait(`document.querySelector("[data-handoff-model] [data-providers-model-trigger]") !== null`);
 		await browser.click("[data-handoff-model] [data-providers-model-trigger]");
-		await browser.wait(`document.querySelector('[data-providers-models] [data-providers-model="${other!.model}"]') !== null`);
-		await browser.click(`[data-providers-models] [data-providers-model="${other!.model}"]`);
+		await browser.wait(`document.querySelector('[data-providers-models] [data-providers-model="${other.model}"]') !== null`);
+		await browser.click(`[data-providers-models] [data-providers-model="${other.model}"]`);
 		await browser.wait(`document.querySelector("[data-providers-models]") === null`);
 		await browser.click("[data-handoff-model] [data-providers-thinking]");
 		await browser.wait(`document.querySelector('[data-providers-level="off"]') !== null`);
 		await browser.click('[data-providers-level="off"]');
 		await browser.wait(`document.querySelector("[data-handoff-model] [data-providers-thinking]").textContent === "off"`);
-		await browser.wait(`document.activeElement === document.querySelector("[data-handoff-intent]")`);
 
-		await browser.type("[data-handoff-intent]", "Reply with only the OAuth client id. Use no tools.");
-		await browser.click("[data-handoff-submit]");
-
-		// Summarizing status appears inside the sidequest pane while main chat stays live.
-		await browser.wait(`document.querySelector("[data-handoff-status]") !== null`);
-		assert.equal(
-			await browser.evaluate<boolean>(`document.querySelector("[data-coding-session]") !== null`),
-			true,
-			"main chat stays mounted while sidequest summarizes",
-		);
-
-		// 3. Wait for Sidequest 1 to finish summarizing and become a live session column.
-		await browser.wait(`document.querySelector('[data-sidequest-kind="session"]') !== null`);
-		const sq1 = await browser.evaluate<SessionId>(
-			`document.querySelector('[data-sidequest-kind="session"]').getAttribute("data-sidequest-column")`,
-		);
-		assert.notEqual(sq1, source);
-		await browser.wait(`document.body.innerText.includes("Context handed off")`);
-		assert.match(await answered(server, sq1), /orchid-3318/);
-
-		// Check model & thinking level picked were applied.
+		await browser.evaluate(`${DRAFT}.querySelector("[role=textbox]").focus()`);
+		await typeHere(opened, "Reply with only the OAuth client id. Use no tools.");
+		await browser.enter();
+		// What was sent shows at once, where the chat then has it; the chat it came from stays beside it.
+		await browser.wait(`document.querySelector("[data-sidequest-sent] article") !== null`);
+		const messageTop = (within: string) => browser.evaluate<number>(`Math.round(document.querySelector("${within} article").getBoundingClientRect().top)`);
+		const before = await messageTop("[data-sidequest-sent]");
+		await browser.wait(`${SHOWN}?.querySelector("article") != null`);
+		assert.equal(await messageTop("[data-sidequest]"), before, "the message stays where it is as the chat takes over");
+		const first = await session(opened);
+		const name = await browser.evaluate<string>(`document.querySelector('[data-sidequest-node="${first}"] [data-coding-row-name]').textContent`);
+		await browser.wait(`${SHOWN}.querySelector("[data-composer]") !== null && ${SHOWN}.contains(document.activeElement)`);
+		assert.deepEqual(await tabs(opened), ["Chat", name], "the draft's tab became the sidequest's");
+		assert.match(await answered(server, first), /orchid-3318/);
+		assert.match(wordsOf(await readChat(server, first))[0]!, /orchid-3318/);
 		const callerKey = callerKeyOf({ kind: "person", person: await ownerOf(server) });
 		const ran = await server.host.root(async (root) => {
-			const thing = (await root.get(SessionAccess, { session: sq1, callerKey })).answer.value!.agentThing as never;
-			return (await root.get(AgentKind.contract, { workspace: sq1, thing })).model.value;
+			const thing = (await root.get(SessionAccess, { session: first, callerKey })).answer.value!.agentThing as never;
+			return (await root.get(AgentKind.contract, { workspace: first, thing })).model.value;
 		}, ctx);
-		assert.deepEqual(ran, { ...other!, thinking: "off" });
-		const [summary] = wordsOf(await readChat(server, sq1));
-		assert.match(summary!, /orchid-3318/);
+		assert.deepEqual(ran, { ...other, thinking: "off" });
 
-		// 4. Spawned-sidequest chip appears under the parent answer, and SQ1 is nested in the sidebar tree!
-		await browser.wait(`document.querySelector("[data-sidequest-chip]") !== null`);
-		await browser.wait(
-			`document.querySelector('[data-coding-section="pi.coding.places"] [data-sidequest-tree="${source}"] [data-sidequest-node="${sq1}"]') !== null`,
+		// A sidequest of the sidequest, the caret in the first one's composer.
+		await browser.wait(`${SHOWN}.querySelector("[data-handoff-chat]") !== null`);
+		await browser.click(`[data-sidequest="${first}"] [data-handoff-chat]`);
+		await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+		await typeHere(opened, "Confirm the client id once more. Use no tools.");
+		await browser.enter();
+		await browser.wait(`${SHOWN} !== undefined && ${SHOWN}.getAttribute("data-sidequest") !== "${first}"`);
+		const second = await session(opened);
+		assert.match(await answered(server, second), /orchid-3318/);
+		assert.equal((await tabs(opened)).length, 3);
+		await browser.wait(`document.querySelector('[data-sidequest-node="${first}"] [data-sidequest-node="${second}"]') !== null`);
+
+		// Its origin goes back to the tab of the first.
+		await browser.click(`[data-sidequest="${second}"] [data-sidequest-origin="live"]`);
+		await browser.wait(`${SHOWN}?.getAttribute("data-sidequest") === "${first}"`);
+		// On its own screen the title bar says where it came from, down to the answer.
+		await browser.click(`[data-sidequest="${first}"] [data-sidequest-open-full]`);
+		await browser.wait(`document.querySelector('[data-coding-session="${first}"]') !== null`);
+		await browser.wait(`document.querySelector('[data-sidequest-origin="live"]') !== null`);
+		assert.match(
+			await browser.evaluate(`document.querySelector('[data-sidequest-origin="live"]').getAttribute("href")`),
+			new RegExp(`${source}.*~entry`),
 		);
-		const sq1FlatHidden = await browser.evaluate<boolean>(
-			`document.querySelector('[data-coding-section="pi.coding.places"] [data-coding-item="${sq1}"]')?.getAttribute("data-sidequest-hidden") === "true"`,
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	} finally {
+		await opened.close(ctx);
+	}
+});
+
+test("a sidequest goes on when its page doesn't, and its row has all that a chat's has", async () => {
+	const page = await chatPage();
+	const { opened, server, browser, source, elsewhere, open } = page;
+	try {
+		const start = async (words: string) => {
+			await browser.click("[data-handoff-chat]");
+			await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+			await typeHere(opened, words);
+			await browser.enter();
+			await browser.wait(`document.querySelector("[data-sidequest-sent]") !== null`);
+		};
+		const chats = (await chatNames(server)).length;
+		const settled = `document.querySelector("[data-sidequest-draft]") === null && ${SHOWN} !== undefined`;
+
+		// The page loaded again while the chat is summed up: the same sidequest, once.
+		await start("Reply with one word: ready. Use no tools.");
+		await browser.reload();
+		await browser.wait(settled);
+		const first = await session(opened);
+		assert.equal((await chatNames(server)).length, chats + 1);
+
+		// Gone to another chat meanwhile, and back.
+		await start("Reply with one word: done. Use no tools.");
+		await browser.click(`[data-coding-row="${elsewhere}"]`);
+		await browser.wait(`document.querySelector('[data-coding-session="${elsewhere}"]') !== null`);
+		await browser.wait(`document.querySelectorAll("[data-sidequest-node]").length === 2`);
+		await browser.click(`[data-coding-row="${source}"]`);
+		await browser.wait(settled);
+		const second = await browser.evaluate<SessionId>(
+			`[...document.querySelectorAll("[data-sidequest-node]")].map((el) => el.getAttribute("data-sidequest-node")).find((id) => id !== "${first}")`,
 		);
-		assert.equal(sq1FlatHidden, true, "unpromoted sidequest is hidden from the flat list and nested under parent");
+		assert.equal((await chatNames(server)).length, chats + 2);
+		await Promise.all([answered(server, first), answered(server, second)]);
 
-		// 5. Infinite nesting: click Handoff INSIDE Sidequest 1 -> Sidequest 2 opens immediately to its right!
-		await browser.wait(`document.querySelector('[data-transcript-session="${sq1}"] [data-handoff-chat]') !== null`);
-		await browser.click(`[data-transcript-session="${sq1}"] [data-handoff-chat]`);
-		await browser.wait(`document.querySelectorAll("[data-sidequest-column]").length === 2`);
-		const columnKinds = await browser.evaluate<string[]>(
-			`[...document.querySelectorAll("[data-sidequest-column]")].map((el) => el.getAttribute("data-sidequest-kind"))`,
-		);
-		assert.deepEqual(columnKinds, ["session", "draft"], "Sidequest 2 opens immediately to the right of Sidequest 1");
+		const node = (id: string) => `[data-sidequest-node="${id}"]`;
+		const nameOf = (id: string) => browser.evaluate<string>(`document.querySelector('${node(id)} [data-coding-row-name]').textContent`);
+		const [one, two] = [await nameOf(first), await nameOf(second)];
+		const shows = async (what: string, rows: string[]) => {
+			await browser.wait(`document.querySelector("[data-coding-rail]") !== null`);
+			for (const end = Date.now() + 10_000; Date.now() < end; ) if (JSON.stringify(await rail(opened)) === JSON.stringify(rows)) return;
+			assert.deepEqual(await rail(opened), rows, what);
+		};
+		await shows("below their chat, and nowhere else", ["Harbour plans", `> ${one}`, `> ${two}`, "Another chat"]);
 
-		await browser.type('[data-sidequest-kind="draft"] [data-handoff-intent]', "Confirm the client id once more. Use no tools.");
-		await browser.click('[data-sidequest-kind="draft"] [data-handoff-submit]');
-		await browser.wait(`document.querySelectorAll('[data-sidequest-kind="session"]').length === 2`);
-		const sq2 = await browser.evaluate<SessionId>(
-			`document.querySelectorAll('[data-sidequest-kind="session"]')[1].getAttribute("data-sidequest-column")`,
-		);
-		assert.notEqual(sq2, sq1);
-		assert.match(await answered(server, sq2), /orchid-3318/);
+		// Folded away, also after the page is loaded again.
+		await browser.click(`[data-sidequest-fold="${source}"]`);
+		await shows("folded", ["Harbour plans", "Another chat"]);
+		await open();
+		await shows("still folded", ["Harbour plans", "Another chat"]);
+		await browser.click(`[data-sidequest-fold="${source}"]`);
 
-		// Breadcrumb on Sidequest 2 links through both ancestors.
-		const crumbsText = await browser.evaluate<string>(
-			`document.querySelector('[data-sidequest-header="${sq2}"] [data-sidequest-breadcrumbs]').textContent`,
-		);
-		assert.match(crumbsText, /Handoff UI/);
+		// A pinned chat takes them along.
+		await pick(opened, `[data-coding-item="${source}"]`, "Pin");
+		await shows("pinned", ["Harbour plans", `> ${one}`, `> ${two}`, "Another chat"]);
+		assert.equal(await browser.evaluate(`document.querySelector('[data-coding-pinned-item="${source}"] ${node(first)}') !== null`), true);
+		await pick(opened, `[data-coding-pinned-item="${source}"]`, "Unpin");
 
-		// 6. Closing a column only hides it; clicking the parent answer's chip reopens it.
-		await browser.click(`[data-sidequest-header="${sq2}"] [data-sidequest-close]`);
-		await browser.wait(`document.querySelectorAll('[data-sidequest-kind="session"]').length === 1`);
-		assert.ok((await chatNames(server)).length === 3, "closing pane never deletes the chat");
-		await browser.click(`[data-transcript-session="${sq1}"] [data-sidequest-chip]`);
-		await browser.wait(`document.querySelectorAll('[data-sidequest-kind="session"]').length === 2`);
+		// Pressed from another chat, a row opens beside the chat it came from. Its tab closed, the same press opens it again.
+		await browser.click(`[data-coding-row="${elsewhere}"]`);
+		await browser.wait(`document.querySelector('[data-coding-session="${elsewhere}"]') !== null`);
+		for (let time = 0; time < 2; time += 1) {
+			await browser.click(`${node(second)} [data-coding-row]`);
+			await browser.wait(`document.querySelector('[data-coding-session="${source}"]') !== null && ${SHOWN}?.getAttribute("data-sidequest") === "${second}"`);
+			await browser.click(`[data-pane-tab$="/${second}"] button:not([role=tab])`);
+			await browser.wait(`document.querySelector('[data-sidequest="${second}"]') === null`);
+		}
 
-		// 7. Promoting SQ1 reveals it at the flat level while keeping its origin breadcrumb read-only.
-		await browser.click(`[data-sidequest-header="${sq1}"] [data-sidequest-promote]`);
-		await browser.wait(`document.querySelector("[data-sidequest-promote-popover]") !== null`);
-		await browser.click("[data-sidequest-promote-submit]");
-		await browser.wait(`document.querySelector('[data-sidequest-header="${sq1}"] [data-sidequest-promoted]') !== null`);
-		await browser.wait(
-			`document.querySelector('[data-coding-section="pi.coding.places"] [data-coding-item="${sq1}"]')?.getAttribute("data-sidequest-hidden") !== "true"`,
-		);
+		// Archived from its row, it is gone there and under the answer.
+		await browser.wait(`document.querySelector("[data-sidequest-chip]").textContent === "2 sidequests"`);
+		await pick(opened, node(first), "Archive");
+		await browser.wait(`document.querySelector("[data-sidequest-chip]")?.textContent === "1 sidequest"`);
+		await shows("archived", ["Harbour plans", `> ${two}`, "Another chat"]);
 
+		// Promoted, it is a chat among the others.
+		await pick(opened, node(second), "Promote sidequest");
+		await browser.wait(`document.querySelector("[data-sidequest-node]") === null`);
+		assert.deepEqual((await rail(opened)).toSorted(), ["Another chat", "Harbour plans", two].toSorted());
 		assert.deepEqual(server.errors, []);
 		assert.deepEqual(server.pageErrors, []);
 	} finally {

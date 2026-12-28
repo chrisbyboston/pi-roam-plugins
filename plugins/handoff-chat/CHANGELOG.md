@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0]
+
+Sidequests use Pi Roam's own tabs, composer and sidebar rows in place of copies of them.
+
+- Each sidequest is a tab beside the chat, to drag, split and resize like any other. The strip of columns cut every sidequest but the last in half, and put three rows of headers above it.
+- The caret goes to the new sidequest when it opens. It stayed behind, and what you typed went nowhere or into the other chat.
+- A draft has Pi's composer and quotes the answer it starts from. Reopened from the same answer, it has what you wrote. The message stays in place as the chat takes over.
+- Sidequests in the sidebar have the ⋯ menu (rename, move, archive, delete, share, pin), status marks and unread state they lacked, fold under their chat, and follow it into Pinned.
+- A sidequest on its own screen says where it came from, in the title bar. Nothing did.
+- The summary goes on when the page is closed or loaded again, and the tab picks it up.
+- A sidequest is called by your message until it has a title, not "… (handoff 1)".
+- The list and the count under an answer follow archives, restores, renames and moves. A tab once closed opens again from its row. The button works in a chat shown without tabs.
+- Fixed: a handoff cut off after its summary lost your first message when tried again.
+- Fixed: a failed handoff could delete a sidequest someone had already written in, or leave one behind with no record of it.
+- Fixed: a sidequest could be promoted while it was still being made, and then deleted.
+- Fixed: Promote moved a chat for people who may not move it (Pi Roam asks Share on the chat too).
+- Fixed: deleting a chat failed for good if one of its sidequests had been moved and archived.
+- Your message to start with may be 50,000 characters long, up from 4,000.
+- Tabs left open by 0.4.0 are gone; their sidequests are in the sidebar.
+
 ## [0.4.0]
 
 - Replaced the blocking handoff popover with an instant vertical **Sidequests** pane to the right of your chat (stacked horizontal columns on desktop; single pane with prev/next switcher on a phone).

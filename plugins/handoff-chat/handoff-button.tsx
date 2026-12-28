@@ -1,83 +1,65 @@
-// Answer action button (`order: 20`, right beside Fork) for Handoff Chat & Sidequests:
-// - Clicking the Handoff icon immediately opens a new draft sidequest column to the right (no popover, no wait).
-// - When one or more live sidequests were spawned from this exact answer, renders a compact chip right beside
-//   the icon so you can reopen/focus any closed sidequest pane in one click.
+// Under every finished answer (`order: 20`, right beside Fork): start a sidequest from here, and the sidequests
+// started from here already, to open again.
 
 import { IconButton, Popover, Tooltip } from "@earendil-works/elanor-react";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { SubdirectoryArrowRightIcon, useNarrowViewport, useWorkspace } from "@earendil-works/pi-roam/v1/web";
+import type { SessionId, ViewId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	SubdirectoryArrowRightIcon,
+	useHost,
+	useLinks,
+	useMessages,
+	useNarrowViewport,
+} from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { AnswerActionProps } from "../answer-actions/contract.web.ts";
+import { askFocus } from "./ask-focus.ts";
 import type { SidequestRow } from "./contract.ts";
 import { SidequestPane } from "./contract.web.ts";
+import { draftFor } from "./drafts.ts";
+import { messages } from "./messages.ts";
 import styles from "./sidequest.module.css";
-import { openDraftColumn, openSessionColumn, useSidequestList, useSidequestStrip } from "./sidequest-store.ts";
+import { useSidequestList } from "./sidequest-store.ts";
 
-const INFO_READ = ["info"] as const;
 const MAIN_READ = ["main"] as const;
+export const CODING_APP = "pi.coding.app" as ViewId;
 
 /** Keep focus in the composer when pressing an action button (matches Copy, Quote, and Fork). */
 const keepFocus = (event: { preventDefault(): void }): void => event.preventDefault();
 
-export function HandoffButton({ session, conversation, timestamp }: AnswerActionProps) {
+export function HandoffButton({ session, conversation, timestamp, answer }: AnswerActionProps) {
+	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
+	const host = useHost();
+	const links = useLinks();
 	const side = useSessionSide();
-	const strip = useSidequestStrip();
-	const wsHold = useWorkspace(session, INFO_READ);
 	const { rows } = useSidequestList();
-
-	const parentName =
-		wsHold.kind === "ready" && wsHold.held.data.info.present ? wsHold.held.data.info.name : undefined;
-
 	if (session === undefined || timestamp === undefined) return null;
-
-	const openNewDraft = () => {
-		if (strip !== undefined) {
-			strip.openDraft({
-				parentSession: session,
-				parentConversation: conversation,
-				parentTimestamp: timestamp,
-				parentName,
-			});
-			return;
-		}
-		openDraftColumn(session, {
-			parentSession: session,
-			parentConversation: conversation,
-			parentTimestamp: timestamp,
-			parentName,
-		});
-		side?.open(SidequestPane, undefined);
+	const here = rows.filter((row) => row.parentSession === session && row.parentTimestamp === timestamp);
+	const source = { session, conversation, timestamp, markdown: answer.markdown };
+	const open = (id: string) => {
+		if (side !== undefined) side.open(SidequestPane, id);
+		// Where a chat shows without tabs beside it, it opens in the coding app, which has them.
+		else
+			links.open(
+				{ kind: "workspace", workspace: session as unknown as WorkspaceId },
+				{ kind: "app", app: CODING_APP, piece: ["~side", SidequestPane.part, id] },
+			);
 	};
-
-	const openExisting = (row: SidequestRow) => {
-		if (strip !== undefined) {
-			strip.openSidequest(row);
-			return;
-		}
-		openSessionColumn(session, row.session, {
-			parentSession: row.parentSession,
-			parentConversation: row.parentConversation,
-			parentEntryId: row.parentEntryId,
-		});
-		side?.open(SidequestPane, row.session);
-	};
-
-	// Fast filter before resolving the main conversation key.
-	const candidates = rows.filter((row) => row.parentSession === session && row.parentTimestamp === timestamp);
-
 	return (
 		<>
 			<Tooltip.Root disabled={narrow}>
 				<Tooltip.Trigger
 					render={
 						<IconButton
-							aria-label="Open sidequest"
+							aria-label={t("open")}
 							data-handoff-chat=""
-							onClick={openNewDraft}
+							onClick={() => {
+								const id = draftFor(host, source);
+								open(id);
+								askFocus(id);
+							}}
 							onMouseDown={keepFocus}
 							onPointerDown={keepFocus}
 						>
@@ -87,104 +69,81 @@ export function HandoffButton({ session, conversation, timestamp }: AnswerAction
 				/>
 				<Tooltip.Portal>
 					<Tooltip.Positioner>
-						<Tooltip.Popup>Open sidequest beside chat</Tooltip.Popup>
+						<Tooltip.Popup>{t("open")}</Tooltip.Popup>
 					</Tooltip.Positioner>
 				</Tooltip.Portal>
 			</Tooltip.Root>
-			{candidates.length === 0 ? null : conversation !== undefined ? (
-				<SpawnedChip
-					onOpen={openExisting}
-					rows={candidates.filter((row) => row.parentConversation === conversation)}
-				/>
+			{here.length === 0 ? null : conversation === undefined ? (
+				<StartedInMain onOpen={open} rows={here} session={session} />
 			) : (
-				<MainSpawnedChip candidates={candidates} onOpen={openExisting} session={session} />
+				<StartedHere onOpen={open} rows={here.filter((row) => row.parentConversation === conversation)} />
 			)}
 		</>
 	);
 }
 
-function MainSpawnedChip({
-	session,
-	candidates,
-	onOpen,
-}: {
-	readonly session: SessionId;
-	readonly candidates: readonly SidequestRow[];
-	readonly onOpen: (row: SidequestRow) => void;
-}) {
-	const agentHold = useSessionAgent(session, MAIN_READ);
-	const mainKey: ConversationKey | undefined = agentHold.kind === "ready" ? agentHold.held.data.main : undefined;
-	const spawned = useMemo(
-		() => (mainKey === undefined ? [] : candidates.filter((row) => row.parentConversation === mainKey)),
-		[candidates, mainKey],
-	);
-	return <SpawnedChip onOpen={onOpen} rows={spawned} />;
+type StartedProps = { readonly rows: readonly SidequestRow[]; readonly onOpen: (session: string) => void };
+
+/** Those of `rows` started in `session`'s main conversation: a subagent may have answered at the same time. */
+function StartedInMain({ session, rows, onOpen }: StartedProps & { readonly session: SessionId }) {
+	const agent = useSessionAgent(session, MAIN_READ);
+	const main = agent.kind === "ready" ? agent.held.data.main : undefined;
+	return <StartedHere onOpen={onOpen} rows={rows.filter((row) => row.parentConversation === main)} />;
 }
 
-function SpawnedChip({
-	rows,
-	onOpen,
-}: {
-	readonly rows: readonly SidequestRow[];
-	readonly onOpen: (row: SidequestRow) => void;
-}) {
+/** "1 sidequest", "3 sidequests": the one opens at once, several by their names. */
+function StartedHere({ rows, onOpen }: StartedProps) {
+	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
+	const only = rows.length === 1 ? rows[0] : undefined;
 	if (rows.length === 0) return null;
-	if (rows.length === 1) {
-		const single = rows[0]!;
+	if (only !== undefined)
 		return (
 			<button
-				aria-label={`Open sidequest: ${single.name}`}
-				className={styles.answerChip}
+				aria-label={t("openNamed", only.name)}
+				className={styles.chip}
 				data-sidequest-chip=""
-				onClick={() => onOpen(single)}
+				onClick={() => onOpen(only.session)}
 				onMouseDown={keepFocus}
 				onPointerDown={keepFocus}
-				title={single.name}
+				title={only.name}
 				type="button"
 			>
-				<span aria-hidden>↳</span>
-				<span>1</span>
+				{t("count", 1)}
 			</button>
 		);
-	}
 	return (
 		<Popover.Root onOpenChange={setOpen} open={open}>
 			<Popover.Trigger
 				render={
 					<button
-						aria-label={`${rows.length} sidequests from this answer`}
-						className={styles.answerChip}
+						className={styles.chip}
 						data-sidequest-chip=""
 						onMouseDown={keepFocus}
 						onPointerDown={keepFocus}
 						type="button"
 					>
-						<span aria-hidden>↳</span>
-						<span>{rows.length}</span>
+						{t("count", rows.length)}
 					</button>
 				}
 			/>
 			<Popover.Portal>
 				<Popover.Positioner align="start" side="top" sideOffset={6}>
-					<Popover.Popup aria-label="Sidequests from this answer" className={styles.popover}>
-						<span className={styles.caption}>Sidequests from this answer</span>
-						<div className={styles.chipList}>
-							{rows.map((row) => (
-								<button
-									className={styles.chipItem}
-									key={row.session}
-									onClick={() => {
-										setOpen(false);
-										onOpen(row);
-									}}
-									type="button"
-								>
-									<span className={styles.treeName}>{row.name}</span>
-									{row.promoted ? <span className={styles.promotedBadge}>Promoted</span> : null}
-								</button>
-							))}
-						</div>
+					<Popover.Popup aria-label={t("fromThisAnswer")} className={styles.started}>
+						{rows.map((row) => (
+							<button
+								className={styles.startedItem}
+								data-sidequest-chip-item={row.session}
+								key={row.session}
+								onClick={() => {
+									setOpen(false);
+									onOpen(row.session);
+								}}
+								type="button"
+							>
+								{row.name}
+							</button>
+						))}
 					</Popover.Popup>
 				</Popover.Positioner>
 			</Popover.Portal>

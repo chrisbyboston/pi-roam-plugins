@@ -16,6 +16,7 @@ import {
 	deny,
 	invalid,
 	type PiRoamPrincipal,
+	type PluginName,
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -118,7 +119,7 @@ export default defineFacet((host) => {
 						{
 							text: prompt,
 							requestId: `handoff:${helper.id}:${Date.now()}`,
-							author: { kind: "plugin", plugin: "chrisbyboston.handoff-chat", name: "handoff" },
+							author: { kind: "plugin", plugin: "chrisbyboston.handoff-chat" as PluginName, name: "handoff" },
 						},
 						ctx,
 					);
@@ -145,18 +146,12 @@ export default defineFacet((host) => {
 					return { chars: handoffText.length, title: title ?? null };
 				},
 
-				hasCommittedWork: async (_args, ctx) => {
+				progress: async (_args, ctx) => {
 					const opened = await open(ctx);
-					const mainKey = await keyOf(undefined, ctx);
-					const main = await conversationOf(opened, mainKey, ctx);
+					const main = await conversationOf(opened, await keyOf(undefined, ctx), ctx);
 					const page = await main.entries({ order: "ascending" }, 10, undefined, ctx);
-					return page.items.some(
-						(entry) =>
-							entry.kind === "pi.reset" ||
-							entry.kind === "pi.harness.input" ||
-							entry.kind === "pi.user" ||
-							entry.kind === "pi.assistant",
-					);
+					const has = (...kinds: string[]) => page.items.some((entry) => kinds.includes(entry.kind));
+					return { summarized: has("pi.reset"), worked: has("pi.harness.input", "pi.user", "pi.assistant") };
 				},
 			};
 		},

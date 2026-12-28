@@ -1,5 +1,4 @@
-// Headless Chromium with a real model: Handoff pressed under a subagent's answer opens the sidequest column
-// immediately with the subagent's model and folder, and summarizes the subagent's conversation (not the main one).
+// Headless Chromium with a real model: Handoff pressed under a subagent's answer opens a sidequest's tab with the subagent's model and folder, and summarizes the subagent's conversation (not the main one).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,14 +17,15 @@ test("browser e2e: Handoff in a subagent's pane opens a sidequest summarizing th
 		}
 		await browser.click(`${pane} [data-handoff-chat]`);
 		await browser.wait(`document.querySelector("[data-sidequest-draft]") !== null`);
-		// The draft column offers the subagent's model to start with, not the session's.
+		// The draft offers the subagent's model to start with, not the session's.
 		await browser.wait(
 			`document.querySelector("[data-handoff-model] [data-providers-thinking]")?.textContent.startsWith("${setup.model.thinking}")`,
 		);
-		await browser.click("[data-handoff-submit]");
-		await browser.wait(`document.querySelector('[data-sidequest-kind="session"]') !== null`);
+		// Without a message: the sidequest waits, on the summary alone.
+		await browser.click("[data-handoff-summarize]");
+		await browser.wait(`document.querySelector("[data-sidequest]") !== null`);
 		const made = await browser.evaluate<typeof session>(
-			`document.querySelector('[data-sidequest-kind="session"]').getAttribute("data-sidequest-column")`,
+			`document.querySelector("[data-sidequest]").getAttribute("data-sidequest")`,
 		);
 		assert.notEqual(made, session, "Handoff opened a new sidequest chat");
 

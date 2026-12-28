@@ -1,30 +1,43 @@
 # Handoff Chat
 
-Adds a handoff icon (`SubdirectoryArrowRightIcon`) beside **Copy** and **Fork** under every finished answer (registered on `chrisbyboston.answer-actions`, `order: 20`) to open **sidequests** right beside your chat.
+Adds a button (`↳`) beside **Copy** and **Fork** under every finished answer that starts a **sidequest** from there: a new chat beside yours, which begins with a summary of the chat up to that answer.
 
-## How it works
+## Using it
 
-1. **Instant sidequest pane (no blocking popover):** clicking the handoff icon immediately opens a new vertical sidequest column to the right inside the **Sidequests** side pane (`pi.coding` `SessionParts` entry, `keepMounted: true`). On a phone, one column shows at a time with a prev/next switcher.
-2. **Summarize on send:** type your first prompt (and optionally pick another model or thinking level) directly in the new column. When you press Send, Handoff Chat runs the intent-guided summarization right inside that column while your main chat and sibling sidequests remain free.
-3. **Infinite vertical nesting:** every live sidequest column scopes `answer-actions` to its own session (`data-transcript-session`), so clicking Handoff inside Sidequest 1 opens Sidequest 2 immediately to its right in the horizontally scrolling strip — forever.
-4. **Durable parent & root lineage:** every sidequest records its immediate parent (`parentSession`, `parentConversation`, `parentEntryId`, `parentTimestamp`, `parentSnippet`) and original root (`rootSession`, `rootConversation`, `rootEntryId`, `depth`) in a server-side Chord table (`version: 1`). Breadcrumbs jump to the exact parent response (`~c/<conversation>/~entry/<entry>`) or scroll straight to an open column.
-5. **Sidebar directory tree & sharing inheritance:** unpromoted sidequests live in the same parent workspace as their parent (inheriting `shared`/Private and project permissions) and are nested like a collapsible directory tree under their parent row in Coding's sidebar. Closing a column only hides it; the compact `↳ N` chip under the spawning answer reopens it.
-6. **Promote with read-only origin link:** promoting a sidequest (from the column header, placed session header, or sidebar row menu) lets you rename it and move it to any workspace you can create sessions in. Promotion surfaces it as a standalone chat while keeping its origin link read-only.
-7. **Cascading archive & delete:** archiving or deleting a parent session cascades to all unpromoted descendant sidequests, stopping strictly at any promoted node (so promoted chats and their subtrees stay alive, showing `Archived` or `Deleted` on their read-only origin link). Moving a parent workspace never cascades.
+1. **Press `↳` and write.** A tab opens beside your chat with the caret in it, quoting the answer you started from. Pick another model or thinking level below the text if you like.
+2. **Send.** Pi sums up the chat to that answer, with your message in mind, and starts on it. Your chat stays as it is, and you can go on in it, go to another chat or close the page meanwhile. *Start without a message* makes the summary and waits for you.
+3. **Go deeper.** An answer in a sidequest has the same button. Each sidequest is a tab: drag one to the edge of a pane to have them side by side, as many as fit.
+4. **Find it again.** Sidequests are listed under their chat in Coding's sidebar, with the menu, status and time every chat has. A press opens one beside its chat; ⌘-click or *Open as a full chat* gives it the whole screen, where the title bar links back to the answer it came from. Under that answer, *2 sidequests* opens them too.
+5. **Promote it** (its tab, or its row's menu) to make it a chat of its own, renamed or placed elsewhere if you like. It keeps the link to where it came from.
+
+A sidequest goes with its chat: archiving or deleting the chat does the same to its sidequests and theirs, but stops at a promoted one. Moving a chat takes nothing along. A sidequest you move to another workspace is listed there, and still goes with its chat unless you promote it.
 
 ## Details
 
-- Reads Durable's active fork-aware context up to and including that answer (`conversation.context(ctx, { at })`) without disturbing the original session.
-- Serializes messages using Pi Roam's compaction style (stripping system messages and thinking blocks) into the structured checkpoint format (`Goal`, `Constraints & Preferences`, `Progress`, `Key Decisions`, `Next Steps`, `Critical Context`), prioritizing what matters for your first prompt.
-- Runs summarization in an unregistered, tool-less ownerless helper conversation on the **new** session's worker (thinking capped at `low`), writes a native `pi.reset` marker (`"Context handed off"`), renames from the summary's title unless renamed manually, and sends your first prompt.
-- Client retries and double-clicks sharing a `clientRequestId` are deduplicated idempotently per signed-in person.
-- All lineage reads/writes enforce per-caller `SessionAccess` / `Gives` authorization; unauthorized callers never see private sidequest titles, snippets, or existence.
-- Purely a person-facing UI workflow: exposes no tools or prompt context to agents or subagents. (Handing off a subagent's answer when you click the icon inside a subagent pane still inherits that subagent's model and folder.)
+- A sidequest is a session in its parent's workspace, as private as its parent. It is called by the start of your message until the summary's title names it.
+- The summary is written by the sidequest's model, with thinking at `low` at most and no tools, in Pi Roam's compaction format, from what the agent has in context at that answer. It is the new chat's first entry ("Context handed off").
+- Under a subagent's answer the sidequest starts from the subagent's conversation, on its model and in its folder.
+- A handoff runs on the server and needs no page. A page loaded again picks its own up: one press makes one sidequest, also over a restart, which finishes a half-made one when you come back to it. A refused message goes back into the composer, with why.
+- What you write before sending is kept per answer, on this device.
+- Sidequests are listed only to those who may read them. Promoting into another workspace asks what Pi Roam asks for any move: Move at both, and Share on the chat.
+- Agents get no tools and no prompt from this plugin.
 
-## Verification
+## How it is built
+
+| File | What |
+| --- | --- |
+| `handoff-button.tsx`, `drafts.ts` | the button; a sidequest not started yet |
+| `sidequest-pane.tsx` | the tab (`SessionParts`, one per sidequest), drawn with Pi Roam's own transcript and composer |
+| `sidequest-rail.tsx` | the rows in the sidebar, drawn with the rail's own `RailRowView` |
+| `server.ts`, `handoff-orchestrator.ts`, `worker.ts` | making a sidequest: the session, its lineage, the summary, the first message |
+| `store.ts`, `lineage.ts`, `cascade.ts` | the lineage kept on the server, and what follows it: archive, delete, moves, renames |
+
+The sidebar has no slot below a chat's row, so the rows are drawn into an element put after it, found by the rail's `data-coding-item` marks. `test/browser.test.ts` fails if a Pi Roam update drops those.
+
+## Checks
 
 ```sh
-./plugins/handoff-chat/spec/check.sh  # TLA+ model check + 3 refuted mutants
-./scripts/check                       # unit, property-based, server E2E, Chromium E2E
-./scripts/eval-handoff                # summary quality evals on real models
+./plugins/handoff-chat/spec/check.sh  # the TLA+ spec and its three mutants
+./scripts/check                       # everything: unit, property, server and Chromium tests
+./scripts/eval-handoff                # how good the summaries are, on real models
 ```

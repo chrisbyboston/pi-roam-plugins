@@ -71,6 +71,7 @@ FinishHandoff(s) ==
     /\ UNCHANGED <<parent, promoted, reqMap, failed>>
 
 \* Summarization fails: CleanupOn removes session & request mapping; otherwise leaves orphan.
+\* Once the summary is in (or someone wrote in it) a failure removes nothing: the retry is a FinishHandoff.
 FailHandoff(r, s) ==
     /\ state[s] = "summarizing"
     /\ s \in reqMap[r]

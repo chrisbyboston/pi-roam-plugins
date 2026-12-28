@@ -1,4 +1,4 @@
-// Seeded property-based tests for pure Sidequest lineage and horizontal column-strip invariants.
+// Seeded property-based tests for pure Sidequest lineage and sidebar nesting invariants.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,12 +7,9 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	ancestorsOf,
-	type ColumnRef,
-	insertColumnAfter,
 	type LineageEdge,
 	lineageFieldsForChild,
 	makeSnippet,
-	removeColumn,
 	sidebarNesting,
 	unpromotedDescendants,
 } from "../lineage.ts";
@@ -171,12 +168,14 @@ test("property: sidebarNesting never hides promoted rows or orphans unpromoted r
 			if (rng() < 0.6) present.add(edge.session);
 		}
 
-		const { hidden, childrenByParent, portalParents } = sidebarNesting(edges, present);
-		const bySession = new Map(edges.map((e) => [e.session, e]));
+		// Some were moved to another workspace than their parent's.
+		const rows = edges.map((edge) => ({ ...edge, beside: rng() < 0.85 }));
+		const { hidden, childrenByParent, portalParents } = sidebarNesting(rows, present);
+		const bySession = new Map(rows.map((e) => [e.session, e]));
 
-		for (const edge of edges) {
-			if (edge.promoted) {
-				assert.equal(hidden.has(edge.session), false, "promoted rows are never hidden");
+		for (const edge of rows) {
+			if (edge.promoted || !edge.beside) {
+				assert.equal(hidden.has(edge.session), false, "promoted and moved rows are never hidden");
 			}
 			if (hidden.has(edge.session)) {
 				// Must reach a visible ancestor without crossing a promoted edge.
@@ -188,7 +187,7 @@ test("property: sidebarNesting never hides promoted rows or orphans unpromoted r
 						break;
 					}
 					const up = bySession.get(parent);
-					if (up === undefined || up.promoted) break;
+					if (up === undefined || up.promoted || !up.beside) break;
 					parent = up.parentSession;
 				}
 				assert.equal(found, true, `hidden node ${edge.session} must have a visible ancestor`);
@@ -213,77 +212,32 @@ test("property: sidebarNesting never hides promoted rows or orphans unpromoted r
 	}
 });
 
-test("property: insertColumnAfter places child immediately after parent with zero duplicates, removeColumn restores focus", () => {
-	const rng = makeRng(0x51de0001);
-	for (let trial = 0; trial < 80; trial += 1) {
-		let columns: readonly ColumnRef[] = [];
-		let focusedId: string | undefined;
-		const sessions = new Set<SessionId>();
-
-		for (let step = 0; step < 30; step += 1) {
-			const op = rng();
-			if (op < 0.7) {
-				const existingSessions = [...sessions];
-				const afterSession =
-					existingSessions.length > 0 && rng() < 0.75
-						? existingSessions[Math.floor(rng() * existingSessions.length)]!
-						: null;
-				const isDraft = rng() < 0.3;
-				const col: ColumnRef = isDraft
-					? { kind: "draft", id: `d${step}`, parentSession: afterSession ?? sid("root") }
-					: {
-							kind: "session",
-							id: `col-${step}`,
-							session: rng() < 0.2 && existingSessions.length > 0
-								? existingSessions[Math.floor(rng() * existingSessions.length)]!
-								: sid(`sq-${step}`),
-							parentSession: afterSession ?? sid("root"),
-						};
-				const beforeSessions = columns.filter((c) => c.kind === "session").map((c) => c.session);
-				const res = insertColumnAfter(columns, afterSession, col);
-				const afterSessions = res.columns.filter((c) => c.kind === "session").map((c) => c.session);
-
-				// No duplicate session columns or duplicate ids.
-				assert.equal(new Set(afterSessions).size, afterSessions.length, "no duplicate session columns");
-				assert.equal(new Set(res.columns.map((c) => c.id)).size, res.columns.length, "no duplicate column ids");
-
-				if (col.kind === "session" && beforeSessions.includes(col.session)) {
-					assert.deepEqual(res.columns, columns, "reopening an open session does not duplicate or reorder");
-				} else if (afterSession !== null && columns.some((c) => c.kind === "session" && c.session === afterSession)) {
-					const pIdx = columns.findIndex((c) => c.kind === "session" && c.session === afterSession);
-					assert.equal(res.columns[pIdx + 1]?.id, col.id, "child inserts immediately after parent column");
-				}
-
-				columns = res.columns;
-				focusedId = res.focusedId;
-				if (col.kind === "session") sessions.add(col.session);
-				assert.ok(columns.some((c) => c.id === focusedId), "focusedId always points to an open column");
-			} else if (columns.length > 0) {
-				const victim = columns[Math.floor(rng() * columns.length)]!;
-				const victimIdx = columns.findIndex((c) => c.id === victim.id);
-				const res = removeColumn(columns, focusedId, victim.id);
-				assert.equal(res.columns.length, columns.length - 1);
-				assert.equal(res.columns.some((c) => c.id === victim.id), false);
-				if (res.columns.length === 0) {
-					assert.equal(res.focusedId, undefined);
-				} else {
-					assert.ok(res.columns.some((c) => c.id === res.focusedId));
-					if (focusedId === victim.id) {
-						const expected = res.columns[victimIdx - 1] ?? res.columns[victimIdx];
-						assert.equal(res.focusedId, expected?.id, "closing focused column restores left neighbor, else right");
-					}
-				}
-				columns = res.columns;
-				focusedId = res.focusedId;
-				if (victim.kind === "session") sessions.delete(victim.session);
-			}
-		}
-	}
-});
-
 test("makeSnippet collapses whitespace and respects maxLength", () => {
 	assert.equal(makeSnippet("  hello\n\n\tworld  ", 20), "hello world");
 	const long = makeSnippet("word ".repeat(60), 40);
 	assert.ok(long.length <= 40);
 	assert.ok(long.endsWith("…"));
+});
+
+test("makeSnippet leaves out what only Markdown draws: marks, links' addresses, code blocks and tables", () => {
+	const answer = [
+		"## Retry **with backoff**",
+		"",
+		"See [the `docs`](https://example.com/a_b):",
+		"",
+		"| Response | Retry? |",
+		"| --- | :-: |",
+		"| 5xx | Yes |",
+		"",
+		"```ts",
+		"const x = 1;",
+		"```",
+		"1. First, `Retry-After`",
+	].join("\n");
+	assert.equal(makeSnippet(answer), "Retry with backoff See the docs: First, Retry-After");
+	// An answer cut off in a code block, and a line of dashes: no text of theirs, and no time lost on them.
+	assert.equal(makeSnippet("Before\n```\nopen"), "Before");
+	const started = performance.now();
+	makeSnippet(`${"- ".repeat(50_000)}x`);
+	assert.ok(performance.now() - started < 1_000);
 });

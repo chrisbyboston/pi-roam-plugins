@@ -1,564 +1,318 @@
-/* Styles for Handoff Chat's stacked sidequest columns, answer chips, promote popover, and nested sidebar tree.
- * Uses Elanor semantic tokens only (matches Pi Roam's rail.module.css in both light and dark modes). */
+/* Sidequests: their tab, their rows in Coding's sidebar, what stands under an answer, Promote. Pi Roam lays out the
+ * tabs, the transcript, the composer and the rows; these rules only place what is this plugin's. Elanor's tokens only. */
 
-/* Let the sidequest strip fill the full Coding side pane height with zero outer padding,
- * matching Pi Roam's `.areaView:has([data-main-foot])` so the composer pins flush to the bottom. */
-[data-coding-view]:has([data-sidequest-pane]),
-[data-coding-view]:has([data-sidequest-empty]) {
-	height: 100%;
-	min-height: 0;
+/* ---- The tab ---- */
+
+/* A chat fills its tab to the edges, as the coding app's own conversation does; other views keep the area's inset. */
+[data-coding-view]:has(> .pane) {
 	padding: 0;
 	overflow: hidden;
 }
 
-.stripShell {
-	flex: 1 1 0;
-	display: flex;
-	flex-direction: column;
-	height: 100%;
-	min-height: 0;
-	min-width: 0;
-	background: var(--semantic-color-background-canvas);
-	color: var(--semantic-color-text-primary);
-}
-
-.strip {
-	display: flex;
-	flex-direction: row;
-	flex: 1 1 auto;
-	min-height: 0;
-	min-width: 0;
-	overflow-x: auto;
-	overflow-y: hidden;
-	scroll-snap-type: x proximity;
-}
-
-.stripSingle {
-	overflow-x: hidden;
-}
-
-.column {
-	display: flex;
-	flex-direction: column;
-	flex: 1 0 min(100%, 420px);
-	min-width: min(100%, 400px);
-	max-width: 100%;
-	height: 100%;
-	min-height: 0;
-	border-inline-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
-	background: var(--semantic-color-background-canvas);
-	scroll-snap-align: start;
-}
-
-.column:last-child {
-	border-inline-end: none;
-}
-
-.stripMany .column {
-	flex: 0 0 clamp(400px, 48%, 560px);
-}
-
-.columnFocused {
-	box-shadow: inset 0 2px 0 var(--semantic-color-background-fill-primary-information);
-}
-
-.columnHeader {
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small, 8px);
-	padding: 6px 8px 6px 12px;
-	min-height: 40px;
-	flex: 0 0 auto;
-	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-secondary);
-	background: var(--semantic-color-background-canvas);
-}
-
-.breadcrumbs {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
-}
-
-.crumbSeg {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	flex: 0 1 auto;
-	min-width: 0;
-	max-width: 45%;
-}
-
-.crumbLink,
-.crumbButton {
-	display: block;
-	min-width: 0;
-	max-width: 140px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: inherit;
-	text-decoration: none;
-	background: transparent;
-	border: none;
-	padding: 2px 4px;
-	border-radius: var(--semantic-dimension-radius-small);
-	font: inherit;
-	cursor: pointer;
-}
-
-.crumbLink:hover,
-.crumbButton:hover {
-	color: var(--semantic-color-text-primary);
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-}
-
-.crumbCurrent {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: var(--semantic-typography-ui-secondary);
-	font-weight: var(--semantic-font-weight-ui-selected);
-	color: var(--semantic-color-text-primary);
-}
-
-.crumbSep {
-	flex: 0 0 auto;
-	opacity: 0.5;
-}
-
-.headerActions {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	flex: 0 0 auto;
-}
-
-.promotedBadge {
-	display: inline-flex;
-	align-items: center;
-	font: var(--semantic-typography-ui-tertiary);
-	font-weight: var(--semantic-font-weight-ui-emphasis);
-	padding: 2px 6px;
-	border-radius: var(--semantic-dimension-radius-full);
-	color: var(--semantic-color-text-secondary);
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	white-space: nowrap;
-}
-
-.columnBody {
-	display: flex;
-	flex-direction: column;
-	flex: 1 1 0;
-	min-height: 0;
-	min-width: 0;
-	height: 100%;
-	position: relative;
-}
-
+.pane,
 .conversation {
-	flex: 1 1 0;
 	display: flex;
+	flex: 1;
 	flex-direction: column;
 	min-inline-size: 0;
 	min-block-size: 0;
 	block-size: 100%;
 }
 
-.draftBody {
+.head {
 	display: flex;
-	flex-direction: column;
-	flex: 1 1 auto;
-	min-height: 0;
-	padding: var(--semantic-dimension-space-padding-medium);
-	gap: var(--semantic-dimension-space-gap-medium);
-	overflow-y: auto;
-}
-
-.draftLead {
-	font: var(--semantic-typography-ui-secondary);
-	color: var(--semantic-color-text-secondary);
-	line-height: 1.45;
-}
-
-.draftForm {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
-	margin-top: auto;
-}
-
-.draftBubble {
-	align-self: flex-end;
-	max-width: 88%;
-	padding: 10px 12px;
-	border-radius: var(--semantic-dimension-radius-medium);
-	background: var(--semantic-color-background-surface);
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-primary);
-	line-height: 1.45;
-	white-space: pre-wrap;
-	word-break: break-word;
-}
-
-.statusBar {
-	display: flex;
+	flex: none;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
-	padding: 8px 12px;
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
-	background: var(--semantic-color-background-surface);
-	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-secondary);
+	min-block-size: var(--semantic-dimension-size-large);
+	padding-inline: var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-medium);
 }
 
-.columnRail {
+.headOrigin {
 	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex: 0 0 auto;
-	padding: 6px 10px;
-	overflow-x: auto;
-	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-secondary);
-	background: var(--semantic-color-background-canvas);
+	flex: 1;
+	min-inline-size: 0;
 }
 
-.columnPill {
-	flex: 0 1 auto;
-	max-width: 180px;
+.headActions {
+	display: flex;
+	flex: none;
+	align-items: center;
+}
+
+.origin,
+.originLink {
 	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	padding: 3px 8px;
-	border-radius: var(--semantic-dimension-radius-full);
-	border: none;
-	background: transparent;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
-	cursor: pointer;
 }
 
-.columnPill:hover {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	color: var(--semantic-color-text-primary);
-}
-
-.columnPillActive {
-	background: var(--semantic-color-background-fill-ghost-neutral-active);
-	color: var(--semantic-color-text-primary);
-	font-weight: var(--semantic-font-weight-ui-selected);
-}
-
-.workingMark {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: 0 0 auto;
-	line-height: 1;
-}
-
-.draftFooter {
-	display: flex;
-	align-items: flex-end;
-	justify-content: space-between;
-	gap: var(--semantic-dimension-space-gap-small);
-	flex-wrap: wrap;
-}
-
-.modelSlot {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	min-width: 0;
-	flex: 1 1 180px;
-}
-
-.caption {
-	font: var(--semantic-typography-ui-tertiary);
-	font-weight: var(--semantic-font-weight-ui-emphasis);
-	color: var(--semantic-color-text-secondary);
-}
-
-.quiet {
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
-}
-
-.errorText {
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-negative);
-}
-
-.phoneSwitcher {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--semantic-dimension-space-gap-small);
-	padding: 4px 8px;
-	border-block-end: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-secondary);
-	background: var(--semantic-color-background-surface);
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
-}
-
-.emptyPane {
-	flex: 1 1 0;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	height: 100%;
-	padding: var(--semantic-dimension-space-padding-large);
-	text-align: center;
-	gap: var(--semantic-dimension-space-gap-small);
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
-}
-
-/* Answer action spawned-sidequests chip */
-.answerChip {
-	display: inline-flex;
-	align-items: center;
-	gap: 3px;
-	height: 22px;
-	padding: 0 6px;
-	border-radius: var(--semantic-dimension-radius-full);
-	border: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
-	background: transparent;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
-	font-weight: var(--semantic-font-weight-ui-emphasis);
-	cursor: pointer;
-	line-height: 1;
-}
-
-.answerChip:hover {
-	color: var(--semantic-color-text-primary);
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-}
-
-.chipList {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 220px;
-}
-
-.chipItem {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--semantic-dimension-space-gap-small);
-	width: 100%;
-	padding: 6px 8px;
-	border: none;
+.originLink {
 	border-radius: var(--semantic-dimension-radius-small);
-	background: transparent;
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-secondary);
-	text-align: left;
-	cursor: pointer;
-}
-
-.chipItem:hover {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-}
-
-/* Popover card surface */
-.popover {
-	width: min(320px, calc(100vw - 24px));
-	padding: 12px;
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	background: var(--semantic-color-background-canvas);
-	color: var(--semantic-color-text-primary);
-	border: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
-	border-radius: var(--semantic-dimension-radius-medium);
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-}
-
-.select {
-	width: 100%;
-	min-height: var(--semantic-dimension-size-medium, 32px);
-	padding: 0 10px;
-	font: var(--semantic-typography-ui-secondary);
-	color: var(--semantic-color-text-primary);
-	background: var(--semantic-color-background-surface);
-	border: var(--semantic-dimension-border-width-default, 1px) solid var(--semantic-color-border-primary);
-	border-radius: var(--semantic-dimension-radius-small);
-	outline: none;
-}
-
-.select:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-halo, 2px) solid var(--semantic-color-focus-halo);
-	outline-offset: 0;
-}
-
-.popoverActions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 6px;
-}
-
-/* Placed session header chip */
-.headerBar {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
-	min-width: 0;
-}
-
-/* Sidebar directory tree (nested under parent session row).
- * Matches Pi Roam's native rail.module.css: no guide lines between rows — indentation alone
- * (`--rail-row-start`, `--rail-depth`, `--rail-step`) expresses nesting while fills span full width. */
-[data-sidequest-hidden="true"] {
-	display: none !important;
-}
-
-/* When an expanded session shows sidequests directly beneath it, hide Coding's "No things" ghost line. */
-[data-coding-item-of="session"]:has(> [data-sidequest-tree]) [data-coding-empty-note] {
-	display: none !important;
-}
-
-.treeRoot {
-	display: flex;
-	flex-direction: column;
-	gap: 0;
-	margin: 0;
-	padding: 0;
-}
-
-.treeItem {
-	display: flex;
-	flex-direction: column;
-}
-
-.treeRow {
-	position: relative;
-	display: grid;
-	grid-template-columns: var(--semantic-dimension-size-icon) minmax(0, 1fr) auto;
-	align-items: center;
-	column-gap: var(--semantic-dimension-space-control-gap-large);
-	min-inline-size: 0;
-	min-block-size: var(--semantic-dimension-size-medium);
-	/* Align the branch icon straight under the parent session's name (`rail-depth`), matching sibling
-	 * item icons (Session defaults, Inherited, etc.) while deeper sidequests step by `--rail-step`. */
-	padding-inline-start: calc(var(--rail-row-start, 8px) + (var(--rail-depth, 0) + var(--sq-depth, 1) - 1) * var(--rail-step, 24px));
-	padding-inline-end: var(--rail-row-end, 8px);
-	border-radius: var(--semantic-dimension-radius-small);
-	font: var(--semantic-typography-ui-secondary);
-	color: var(--semantic-color-text-primary);
-}
-
-@media (width < 48rem) {
-	.treeRow {
-		min-block-size: var(--semantic-dimension-size-large);
-	}
-}
-
-@media (hover: hover) {
-	.treeRow:hover {
-		background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	}
-}
-
-.treeRowActive {
-	background: var(--semantic-color-background-fill-ghost-neutral-active);
-	color: var(--semantic-color-text-primary);
-	font-weight: var(--semantic-font-weight-ui-selected);
-}
-
-.treeToggle {
-	position: relative;
-	z-index: 1;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	justify-self: center;
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
-	padding: 0;
-	border: none;
-	border-radius: var(--semantic-dimension-radius-small);
-	background: transparent;
-	color: var(--semantic-color-icon-secondary);
-	cursor: pointer;
-}
-
-.treeToggle > svg {
-	inline-size: 100%;
-	block-size: 100%;
-}
-
-.treeToggle:hover {
-	color: var(--semantic-color-icon-primary);
-}
-
-.treeLead {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	justify-self: center;
-	inline-size: var(--semantic-dimension-size-icon-small, 14px);
-	block-size: var(--semantic-dimension-size-icon-small, 14px);
-	color: var(--semantic-color-icon-secondary);
-	opacity: 0.72;
-}
-
-.treeLead > svg {
-	inline-size: 100%;
-	block-size: 100%;
-}
-
-.treeLink {
-	position: static;
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	min-inline-size: 0;
 	text-decoration: none;
-	color: inherit;
-	overflow: hidden;
 }
 
-/* Whole row is clickable (matches coding/rail.module.css `.line .link::after`). */
-.treeLink::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
+.originLink:hover {
+	color: var(--semantic-color-text-primary);
+	text-decoration: underline;
 }
 
-.treeLink:focus-visible {
-	outline: none;
-}
-
-.treeRow:has(.treeLink:focus-visible) {
+.originLink:focus-visible,
+.chip:focus-visible,
+.startedItem:focus-visible,
+.fold:focus-visible,
+.select:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 	outline-offset: 0;
 }
 
-.treeName {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+/* What a draft shows above its composer, at the foot, where the eye already is to write. */
+.draft {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: flex-end;
+	min-block-size: 0;
+	overflow-y: auto;
 }
 
-.treeEnd {
+.draft > * {
+	flex: none;
+}
+
+/* Sent, it stands at the top, where the chat will have it. */
+.pane[data-sidequest-sent] .draft {
+	justify-content: flex-start;
+}
+
+.intro {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block: var(--semantic-dimension-space-padding-x-large);
+}
+
+.quote {
+	display: -webkit-box;
+	margin: 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-large);
+	border-inline-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	line-clamp: 3;
+}
+
+.explain {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.summarizeOnly {
+	align-self: flex-start;
+	margin-inline-start: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+}
+
+/* The marker and the message stand where the chat will have them, below its "Start of conversation". */
+.sent {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block: 5.25rem var(--semantic-dimension-space-padding-x-large);
+}
+
+.summing {
 	display: inline-flex;
 	align-items: center;
-	justify-content: flex-end;
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
+	gap: var(--semantic-dimension-space-gap-small);
 	font-variant-numeric: tabular-nums;
+}
+
+.waits {
+	opacity: 0.5;
+}
+
+.gone {
+	margin: auto;
+	max-inline-size: 24rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: center;
+}
+
+/* The title bar's origin, where the sidequest is the whole screen. */
+.titleOrigin {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	/* Short, so a session's tabs keep the row they share with it; the whole name is in its tooltip. */
+	max-inline-size: 9rem;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.titleOrigin > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+/* ---- Under an answer ---- */
+
+.chip {
+	padding: 0 var(--semantic-dimension-space-padding-small);
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
 	white-space: nowrap;
+	cursor: pointer;
+}
+
+.chip:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.started,
+.popover {
+	display: flex;
+	flex-direction: column;
+	inline-size: min(20rem, calc(100vw - 24px));
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+}
+
+.started {
+	padding: var(--semantic-dimension-space-padding-small);
+}
+
+.startedItem {
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: inherit;
+	font: var(--semantic-typography-ui-secondary);
+	overflow: hidden;
+	text-align: start;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.startedItem:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+/* ---- Promote ---- */
+
+.popover {
+	padding: var(--semantic-dimension-space-padding-large);
+}
+
+.promoteForm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.select {
+	inline-size: 100%;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding: 0 var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.promoteActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.errorText {
+	color: var(--semantic-color-text-negative);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* ---- The sidebar ---- */
+
+/* One step in from the row above, on the rail's own indent: `--rail-depth` can't be read and set on one element. */
+.children {
+	--sidequest-parent-depth: var(--rail-depth, 0);
+	position: relative;
+}
+
+.childRows {
+	--rail-depth: calc(var(--sidequest-parent-depth) + 1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* The fold of the row above, in the column left of its name, which a chat's row leaves empty. */
+.fold {
+	--fold-row: var(--semantic-dimension-size-medium);
+	position: absolute;
+	z-index: 1;
+	inset-block-start: calc(-1 * var(--fold-row));
+	inset-inline-start: max(
+		0px,
+		calc(var(--rail-row-start, 0px) + var(--sidequest-parent-depth) * var(--rail-step, 0px) - var(--rail-step, 0px))
+	);
+	display: grid;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--fold-row);
+	padding: 0;
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-icon-secondary);
+	cursor: pointer;
+}
+
+.fold:hover {
+	color: var(--semantic-color-icon-primary);
+}
+
+.fold > svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.fold[aria-expanded="false"] > svg {
+	transform: rotate(-90deg);
+}
+
+@media (width < 48rem) {
+	.fold {
+		--fold-row: var(--semantic-dimension-size-large);
+	}
+}
+
+/* The one whose tab is looked at: its name as bright as the open chat's, whose row alone is filled. */
+[data-sidequest-shown] > div [data-coding-row-name] {
+	color: var(--semantic-color-text-primary);
 }

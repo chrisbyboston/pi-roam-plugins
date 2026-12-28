@@ -1,37 +1,29 @@
-// Compact popover to promote a sidequest into a standalone chat (optional rename + destination workspace).
-// Promotion keeps the origin lineage link read-only while freeing the chat from its parent's archive/delete cascade.
+// Promote: a sidequest becomes a chat of its own, renamed or placed elsewhere as the person likes. It keeps the link to
+// the answer it started from, and no longer goes when that chat is archived or deleted.
 
 import { Button, IconButton, Input, Popover, Tooltip } from "@earendil-works/elanor-react";
 import { BACKGROUND_CONTEXT, type SessionId, withCancel, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { MoveUpIcon, useAction, useHeld, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
+import { ArrowUpwardIcon, useAction, useHeld, useMessages, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { type FormEvent, useEffect, useState } from "react";
-import { type SidequestRow, SidequestView } from "./contract.ts";
+import { type DestinationRow, type SidequestRow, SidequestView } from "./contract.ts";
+import { messages } from "./messages.ts";
 import styles from "./sidequest.module.css";
 
 const EMPTY_PARAMS = {};
 const NO_READ = [] as const;
-
-type Destination = {
-	readonly workspace: WorkspaceId;
-	readonly name: string;
-	readonly kind: string;
-	readonly isRoot: boolean;
-	readonly depth: number;
-};
 
 export function PromoteButton({
 	session,
 	currentName,
 	currentWorkspace,
 	onPromoted,
-	label = "Promote",
 }: {
 	readonly session: SessionId;
 	readonly currentName: string;
 	readonly currentWorkspace: WorkspaceId;
 	readonly onPromoted?: (row: SidequestRow) => void;
-	readonly label?: string;
 }) {
+	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
 	const hold = useHeld(SidequestView, EMPTY_PARAMS, NO_READ);
 	const service = hold.kind === "ready" ? hold.held : undefined;
@@ -39,7 +31,7 @@ export function PromoteButton({
 	const [open, setOpen] = useState(false);
 	const [name, setName] = useState(currentName);
 	const [workspace, setWorkspace] = useState<WorkspaceId>(currentWorkspace);
-	const [destinations, setDestinations] = useState<readonly Destination[]>([]);
+	const [destinations, setDestinations] = useState<readonly DestinationRow[]>([]);
 
 	useEffect(() => {
 		if (!open || service === undefined) return;
@@ -90,8 +82,8 @@ export function PromoteButton({
 					render={
 						<Popover.Trigger
 							render={
-								<IconButton aria-label={label} data-sidequest-promote="" density="compact" hierarchy="tertiary">
-									<MoveUpIcon />
+								<IconButton aria-label={t("promoteTitle")} data-sidequest-promote="" density="compact" hierarchy="tertiary">
+									<ArrowUpwardIcon />
 								</IconButton>
 							}
 						/>
@@ -99,55 +91,47 @@ export function PromoteButton({
 				/>
 				<Tooltip.Portal>
 					<Tooltip.Positioner>
-						<Tooltip.Popup>Promote to standalone chat</Tooltip.Popup>
+						<Tooltip.Popup>{t("promoteTitle")}</Tooltip.Popup>
 					</Tooltip.Positioner>
 				</Tooltip.Portal>
 			</Tooltip.Root>
 			<Popover.Portal>
 				<Popover.Positioner align="end" side="bottom" sideOffset={4}>
-					<Popover.Popup aria-label="Promote sidequest" className={styles.popover} data-sidequest-promote-popover="">
-						<form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-							<label className={styles.caption} htmlFor={`promote-name-${session}`}>
-								Chat name
+					<Popover.Popup aria-label={t("promoteTitle")} className={styles.popover} data-sidequest-promote-popover="">
+						<form className={styles.promoteForm} onSubmit={submit}>
+							<label className={styles.field}>
+								{t("promoteName")}
+								<Input
+									autoFocus
+									data-sidequest-promote-name=""
+									disabled={action.pending}
+									onValueChange={(value: string) => setName(value)}
+									value={name}
+								/>
 							</label>
-							<Input
-								autoFocus
-								data-sidequest-promote-name=""
-								disabled={action.pending}
-								id={`promote-name-${session}`}
-								onValueChange={(value: string) => setName(value)}
-								value={name}
-							/>
-							<label className={styles.caption} htmlFor={`promote-dest-${session}`}>
-								Place in
-							</label>
-							<select
-								className={styles.select}
-								data-sidequest-promote-dest=""
-								disabled={action.pending || destinations.length === 0}
-								id={`promote-dest-${session}`}
-								onChange={(event) => setWorkspace(event.target.value as WorkspaceId)}
-								value={workspace}
-							>
-								{destinations.length === 0 ? (
-									<option value={currentWorkspace}>Current workspace</option>
-								) : (
-									destinations.map((dest) => (
+							<label className={styles.field}>
+								{t("promotePlace")}
+								<select
+									className={styles.select}
+									data-sidequest-promote-dest=""
+									disabled={action.pending || destinations.length === 0}
+									onChange={(event) => setWorkspace(event.target.value as WorkspaceId)}
+									value={workspace}
+								>
+									{destinations.map((dest) => (
 										<option key={dest.workspace} value={dest.workspace}>
-											{`${"  ".repeat(dest.depth)}${dest.name}`}
+											{`${"\u2003".repeat(dest.depth)}${dest.name}`}
 										</option>
-									))
-								)}
-							</select>
-							<span className={styles.quiet}>
-								Moves out of the sidequest tree and keeps its origin link read-only.
-							</span>
-							{action.error !== undefined ? (
+									))}
+								</select>
+							</label>
+							<span className={styles.explain}>{t("promoteExplain")}</span>
+							{action.error === undefined ? null : (
 								<span className={styles.errorText} role="alert">
 									{action.error}
 								</span>
-							) : null}
-							<div className={styles.popoverActions}>
+							)}
+							<div className={styles.promoteActions}>
 								<Button
 									density="compact"
 									disabled={action.pending}
@@ -155,7 +139,7 @@ export function PromoteButton({
 									onClick={() => setOpen(false)}
 									type="button"
 								>
-									Cancel
+									{t("cancel")}
 								</Button>
 								<Button
 									data-sidequest-promote-submit=""
@@ -164,7 +148,7 @@ export function PromoteButton({
 									pending={action.pending}
 									type="submit"
 								>
-									Promote
+									{t("promoteSubmit")}
 								</Button>
 							</div>
 						</form>

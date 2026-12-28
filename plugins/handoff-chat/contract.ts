@@ -22,6 +22,7 @@ import {
 	Server,
 	Session,
 	SessionId,
+	type Static,
 	str,
 	union,
 	WorkspaceId,
@@ -29,12 +30,13 @@ import {
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { handoffChatPlugin } from "./plugin.ts";
 
-export const MAX_INSTRUCTIONS_LENGTH = 4_000;
+export const MAX_INSTRUCTIONS_LENGTH = 50_000;
 export const MAX_TRANSCRIPT_LENGTH = 500_000;
 export const MAX_SNIPPET_LENGTH = 160;
 export const MAX_NAME_LENGTH = 200;
 export const MAX_CLIENT_REQUEST_ID_LENGTH = 120;
 
+/** A row says `summarizing` only while its handoff runs in this server; one a restart cut off is `ready` to use as it is. */
 export const SidequestStatus = oneOf("summarizing", "ready");
 export const SessionStateKind = oneOf("live", "archived", "deleted", "unavailable");
 
@@ -72,8 +74,8 @@ export const HandoffWorker = handoffChatPlugin.remote("worker", {
 	methods: {
 		readContextUpTo: method(ReadContextInput, ReadContextResult),
 		runHandoff: method(RunHandoffInput, RunHandoffResult),
-		/** Positive check whether the main conversation already holds a handoff reset, input, or answer. */
-		hasCommittedWork: method(obj({}), bool()),
+		/** How far the main conversation got: `summarized` (the handoff's reset is in), `worked` (a message or an answer is). */
+		progress: method(obj({}), obj({ summarized: bool(), worked: bool() })),
 	},
 });
 
@@ -94,32 +96,14 @@ export const SidequestRow = obj({
 	promotedAt: union([int({ min: 0 }), nul()]),
 	status: SidequestStatus,
 	createdAt: int({ min: 0 }),
+	/** Whether it is in the same workspace as its parent: moved elsewhere, it is listed where it was moved to. */
+	beside: bool(),
 	parentState: SessionStateKind,
 	parentName: union([str(), nul()]),
 	canPromote: bool(),
 });
 
-export type SidequestRow = {
-	readonly session: SessionId;
-	readonly name: string;
-	readonly parentWorkspace: WorkspaceId;
-	readonly parentSession: SessionId;
-	readonly parentConversation: ConversationKey;
-	readonly parentEntryId: EntryId;
-	readonly parentTimestamp: number;
-	readonly parentSnippet?: string | undefined;
-	readonly rootSession: SessionId;
-	readonly rootConversation: ConversationKey;
-	readonly rootEntryId: EntryId;
-	readonly depth: number;
-	readonly promoted: boolean;
-	readonly promotedAt: number | null;
-	readonly status: "summarizing" | "ready";
-	readonly createdAt: number;
-	readonly parentState: "live" | "archived" | "deleted" | "unavailable";
-	readonly parentName: string | null;
-	readonly canPromote: boolean;
-};
+export type SidequestRow = Static<typeof SidequestRow>;
 
 export const LineageNode = obj({
 	session: SessionId,
@@ -135,6 +119,8 @@ export const LineageNode = obj({
 	status: opt(SidequestStatus),
 	depth: int({ min: 0 }),
 });
+
+export type LineageNode = Static<typeof LineageNode>;
 
 export const LineageResult = obj({
 	session: SessionId,
@@ -154,6 +140,8 @@ export const DestinationRow = obj({
 	isRoot: bool(),
 	depth: int({ min: 0 }),
 });
+
+export type DestinationRow = Static<typeof DestinationRow>;
 
 export const PromoteRequest = obj({
 	session: SessionId,
@@ -181,11 +169,15 @@ export const HandoffRequest = obj({
 	clientRequestId: opt(str({ min: 1, max: MAX_CLIENT_REQUEST_ID_LENGTH })),
 });
 
+export type HandoffRequest = Static<typeof HandoffRequest>;
+
 export const HandoffResult = obj({
 	session: SessionId,
 	name: str(),
 	sidequest: opt(SidequestRow),
 });
+
+export type HandoffResult = Static<typeof HandoffResult>;
 
 /** Server-side object invoked by a signed-in person to hand off a chat at an answer's timestamp. */
 export const HandoffService = handoffChatPlugin.remote("service", {

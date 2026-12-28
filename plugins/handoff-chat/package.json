@@ -1,8 +1,8 @@
 {
 	"name": "@chrisbyboston/pi-roam-handoff-chat",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"type": "module",
-	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to open an instant sidequest pane to the right, summarize on send, track lineage infinitely, and promote sidequests.",
+	"description": "Adds a button beside Copy and Fork under each finished answer that starts a sidequest there: a chat in a tab beside yours, opening with a summary up to that answer. Sidequests nest under their chat in the sidebar and can be promoted to chats of their own.",
 	"license": "MIT",
 	"exports": {
 		"./contract": "./contract.ts",

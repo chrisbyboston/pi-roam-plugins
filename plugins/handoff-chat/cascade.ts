@@ -25,7 +25,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { unpromotedDescendants } from "./lineage.ts";
 import { handoffChatPlugin } from "./plugin.ts";
-import { onSidequestChange, SidequestStore } from "./store.ts";
+import { onSidequestChange, type SidequestRecord, SidequestStore } from "./store.ts";
 
 /** Process-wide FIFO mutex serializing promotion decisions against destructive archive/delete cascades. */
 let lineageLockTail: Promise<void> = Promise.resolve();
@@ -232,6 +232,33 @@ export async function removeUnpromotedDescendants(
 	});
 }
 
+/**
+ * Keeps the directory true to what people do in the sidebar: a sidequest moved or renamed there is written to its row
+ * (a later delete looks for an archived one where the row says), and any session of the directory archived, restored,
+ * moved or renamed makes the open pages read the directory again.
+ */
+async function followPlaces(
+	server: Ctx<PiRoamPrincipal>,
+	store: Reference<typeof SidequestStore>,
+	rows: readonly SidequestRecord[],
+	seen: Map<SessionId, string>,
+): Promise<void> {
+	const records = new Map(rows.map((row) => [row.session, row]));
+	const sessions = new Set(rows.flatMap((row) => [row.session, row.parentSession]));
+	let changed = false;
+	for (const session of sessions) {
+		const probe = await probeLiveSession(server, session);
+		const now = probe.live ? `${probe.parent}/${probe.name}` : "";
+		const before = seen.get(session);
+		seen.set(session, now);
+		if (before !== undefined && before !== now) changed = true;
+		if (probe.live && probe.parent !== null && records.has(session))
+			await store.syncPlace({ session, parentWorkspace: probe.parent, name: probe.name }, server);
+	}
+	for (const session of seen.keys()) if (!sessions.has(session)) seen.delete(session);
+	if (changed) await store.touch({}, server);
+}
+
 const RETRY_DELAY_MS = 2_000;
 
 /** Host-lifetime watcher that cascades archive transitions across all unpromoted sidequests. */
@@ -243,6 +270,8 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 				readonly release: () => Promise<void>;
 			};
 			const watches = new Map<WorkspaceId, WatchEntry>();
+			/** Each session of the directory as the last look found it (`""`: not live), to notice what changed since. */
+			const seen = new Map<SessionId, string>();
 			let running = false;
 			let pending = false;
 			let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -345,6 +374,8 @@ export function registerArchiveCascade(host: FacetHost<PiRoamPrincipal>): void {
 						for (const row of rows) {
 							if (!row.promoted) parents.add(row.parentSession);
 						}
+
+						await followPlaces(server, store, rows, seen);
 
 						const workspacesToWatch = new Set<WorkspaceId>();
 						for (const row of rows) {

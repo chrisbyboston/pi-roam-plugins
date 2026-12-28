@@ -153,10 +153,10 @@ export const SidequestStore = handoffChatPlugin.local("sidequest-store", {
 			}),
 			union([SidequestRecord, nul()]),
 		),
-		updateParentWorkspace: method(
-			obj({ session: SessionId, parentWorkspace: WorkspaceId }),
-			union([SidequestRecord, nul()]),
-		),
+		/** Where the session is and what it is called now: moves and renames happen outside this plugin. */
+		syncPlace: method(obj({ session: SessionId, parentWorkspace: WorkspaceId, name: str() }), nul()),
+		/** Tells every open directory to read again: something it shows changed that no lineage row holds. */
+		touch: method(obj({}), nul()),
 		remove: method(obj({ session: SessionId }), nul()),
 		watchedStates: method(obj({}), arr(WatchedParentRow)),
 		setWatchedState: method(obj({ session: SessionId, state: WatchedParentState }), nul()),
@@ -205,7 +205,7 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		const readAll = async (tx: Tx): Promise<SidequestRecord[]> => {
 			const rows: SidequestRecord[] = [];
-			let after: Parameters<typeof tx.page>[3] extends infer O ? (O extends { after?: infer A } ? A : never) : never;
+			let after: string | undefined;
 			for (;;) {
 				const page = await tx.page(
 					sidequests,
@@ -222,7 +222,7 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		const readAllWatched = async (tx: Tx): Promise<{ session: SessionId; state: "live" | "archived" }[]> => {
 			const rows: { session: SessionId; state: "live" | "archived" }[] = [];
-			let after: Parameters<typeof tx.page>[3] extends infer O ? (O extends { after?: infer A } ? A : never) : never;
+			let after: string | undefined;
 			for (;;) {
 				const page = await tx.page(
 					watched,
@@ -302,20 +302,24 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 				if (updated !== null) notifyChange();
 				return updated;
 			},
-			updateParentWorkspace: async ({ session, parentWorkspace }, ctx) => {
-				const updated = await self.tx(async (tx) => {
+			syncPlace: async ({ session, parentWorkspace, name }, ctx) => {
+				const changed = await self.tx(async (tx) => {
 					const existing = await tx.get(sidequests, { session });
-					if (existing === undefined || existing.parentWorkspace === parentWorkspace) {
-						return existing === undefined ? null : toRecord(existing as unknown as Record<string, unknown>);
-					}
-					const next: SidequestRecord = { ...toRecord(existing as unknown as Record<string, unknown>), parentWorkspace };
-					tx.put(sidequests, toTableRow(next));
+					if (existing === undefined) return false;
+					if (existing.parentWorkspace === parentWorkspace && existing.name === name) return false;
+					const row = toRecord(existing as unknown as Record<string, unknown>);
+					tx.put(sidequests, toTableRow({ ...row, parentWorkspace, name }));
 					await bump(tx);
-					return next;
+					return true;
 				}, ctx);
-				if (updated !== null) notifyChange();
-				return updated;
+				if (changed) notifyChange();
+				return null;
 			},
+			touch: (_args, ctx) =>
+				self.tx(async (tx) => {
+					await bump(tx);
+					return null;
+				}, ctx),
 			remove: async ({ session }, ctx) => {
 				const changed = await self.tx(async (tx) => {
 					const existing = await tx.get(sidequests, { session });

@@ -9,8 +9,10 @@
 //   and `promote` (keeping the origin link read-only).
 // - Registers `SessionRemoved` delete cascade and host-lifetime archive cascade.
 
+import type { EntryId } from "@earendil-works/pi-durable";
 import {
 	allow,
+	BACKGROUND_CONTEXT,
 	callerKeyOf,
 	constant,
 	type Ctx,
@@ -31,9 +33,10 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { type AgentThingId, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { setupOf } from "../answer-actions/contract.server.ts";
 import {
 	probeLiveSession,
@@ -53,7 +56,7 @@ import {
 import { runHandoff } from "./handoff-orchestrator.ts";
 import { ancestorsOf, lineageFieldsForChild } from "./lineage.ts";
 import { handoffChatPlugin } from "./plugin.ts";
-import { nextHandoffName } from "./prompt.ts";
+import { nameFromPrompt, nextHandoffName } from "./prompt.ts";
 import { type SidequestRecord, SidequestStore, serveSidequestStore } from "./store.ts";
 
 /** Local server-only helper so `SessionRemoved` can obtain `ServerRuntime` cleanly inside a served object. */
@@ -90,6 +93,50 @@ const inFlightRequests = new Map<
 	string,
 	Promise<{ readonly session: SessionId; readonly name: string; readonly sidequest?: SidequestRow }>
 >();
+
+/** The sidequests whose handoff runs in this server right now: only they show as summarizing. */
+const summarizing = new Set<SessionId>();
+
+/**
+ * Sends the person's first message to `session`. Its request id is the handoff's own, so sending it again after an
+ * interrupted handoff never asks twice.
+ */
+async function sendFirstMessage(
+	server: Ctx<PiRoamPrincipal>,
+	session: SessionId,
+	text: string,
+	person: PersonId,
+	name: string,
+): Promise<void> {
+	const control = await server.get(SessionControl, { session });
+	try {
+		await control.send({ text, author: { kind: "person", person, name }, requestId: "handoff" }, server);
+	} finally {
+		control.release();
+	}
+}
+
+/** Removes `session` from `workspace`, the workspace it is in. */
+async function removeSessionFrom(server: Ctx<PiRoamPrincipal>, workspace: WorkspaceId, session: SessionId): Promise<void> {
+	const parent = await server.get(Workspace, { workspace });
+	try {
+		const move = withTicks(parent, "move");
+		if (move === undefined) throw new Error(`handoff-chat: missing move tick to clean up abandoned sidequest ${session}`);
+		await move.removeWorkspace({ workspace: session }, server);
+	} finally {
+		parent.release();
+	}
+}
+
+/** How far `session`'s main conversation got (see `HandoffWorker.progress`). */
+async function progressOf(server: Ctx<PiRoamPrincipal>, session: SessionId) {
+	const worker = await server.get(HandoffWorker, { session });
+	try {
+		return await worker.progress({}, server);
+	} finally {
+		worker.release();
+	}
+}
 
 async function canReadSession(
 	server: Ctx<PiRoamPrincipal>,
@@ -133,6 +180,11 @@ async function canPromoteSession(
 	}
 }
 
+/** What a row says of its handoff: `summarizing` only while it runs, never for one a restart cut off. */
+function statusOf(record: SidequestRecord): SidequestRecord["status"] {
+	return record.status === "summarizing" && summarizing.has(record.session) ? "summarizing" : "ready";
+}
+
 async function resolveSidequestRow(
 	server: Ctx<PiRoamPrincipal>,
 	callerCtx: Ctx<PiRoamPrincipal>,
@@ -146,10 +198,10 @@ async function resolveSidequestRow(
 	const promoteAllowed =
 		canPromote ?? (await canPromoteSession(server, record.session, parentWorkspace, callerKey));
 	const parentProbe = await probeSessionStateForCaller(server, callerCtx, record.parentSession);
-	const parentAccess = parentProbe.state === "live" ? await canReadSession(server, record.parentSession, callerKey) : { readable: false };
-	const parentState =
-		parentProbe.state === "live" ? (parentAccess.readable ? "live" : "unavailable") : parentProbe.state;
-	const parentName = parentState === "live" ? parentProbe.name : null;
+	const parentReadable =
+		parentProbe.state === "live" && (await canReadSession(server, record.parentSession, callerKey)).readable;
+	const parentState = parentProbe.state === "live" && !parentReadable ? "unavailable" : parentProbe.state;
+	const parentName = parentProbe.state === "live" && parentReadable ? parentProbe.name : null;
 	return {
 		session: record.session,
 		name: selfProbe.live ? selfProbe.name : record.name,
@@ -165,8 +217,9 @@ async function resolveSidequestRow(
 		depth: record.depth,
 		promoted: record.promoted,
 		promotedAt: record.promotedAt,
-		status: record.status,
+		status: statusOf(record),
 		createdAt: record.createdAt,
+		beside: selfProbe.live && parentProbe.state === "live" && selfProbe.parent === parentProbe.parent,
 		parentState,
 		parentName,
 		canPromote: promoteAllowed,
@@ -226,7 +279,7 @@ async function buildChainFor(
 					}
 				: {}),
 			promoted: edge.promoted,
-			status: edge.status,
+			status: statusOf(edge),
 			depth: edge.depth,
 		});
 	}
@@ -234,11 +287,13 @@ async function buildChainFor(
 }
 
 const peopleOnly = (_params: object, principal: PiRoamPrincipal) =>
-	constant(
-		principal.kind === "person"
-			? allow({ person: principal.person })
-			: deny("handoff-chat: signed-in people only"),
-	);
+	constant(principal.kind === "person" ? allow({}) : deny("handoff-chat: signed-in people only"));
+
+/** The person `principal` is: `peopleOnly` admitted no one else. */
+function personOf(principal: PiRoamPrincipal): PersonId {
+	if (principal.kind !== "person") throw forbidden("handoff-chat: signed-in people only");
+	return principal.person;
+}
 
 export default defineFacet((host, self) => {
 	serveSidequestStore(host);
@@ -273,7 +328,8 @@ export default defineFacet((host, self) => {
 
 	host.serve(
 		HandoffService,
-		(_params, principal, { person }, facetSelf) => {
+		(_params, principal, _admitted, facetSelf) => {
+			const person = personOf(principal);
 			const runtime = facetSelf.registry(ServerRuntime);
 			return {
 				handoff: async (
@@ -281,22 +337,26 @@ export default defineFacet((host, self) => {
 					ctx,
 				) => {
 					const firstMessage = start === true ? instructions?.trim() : undefined;
+					const personName = principal.kind === "person" ? principal.name : "";
 					const requestKey =
 						clientRequestId !== undefined && clientRequestId.length > 0 ? `${person}:${clientRequestId}` : undefined;
 
+					// Not the call's own context: a page that closes, reloads or goes elsewhere lets go of its call, and the
+					// sidequest is made all the same. Asked again, the page finds it by its request.
 					const run = async () => {
 						return runtime.value.host.root(async (server) => {
 							const callerKey = callerKeyOf({ kind: "person", person });
 
 							// 1. Verify caller can read the source session's agent thing.
 							const accessRef = await server.get(SessionAccess, { session, callerKey });
-							let agentThingId;
+							let agentThingId: AgentThingId;
 							try {
 								const access = accessRef.answer.value;
 								if (access === null || !access.ticks.includes("read")) {
 									throw forbidden("handoff-chat: you do not have access to read this session");
 								}
-								agentThingId = access.agentThing;
+								// The one thing of its kind in a session.
+								agentThingId = access.agentThing as AgentThingId;
 							} finally {
 								accessRef.release();
 							}
@@ -313,20 +373,17 @@ export default defineFacet((host, self) => {
 										}
 										// Interrupted `summarizing` row with no live in-flight request: inspect the session directly.
 										// Require positive evidence before removing any session or lineage record:
-										// - live + committed work (`pi.reset`, input, or answer) -> heal to `ready`
+										// - live + summarized -> send the first message if it never went, then heal to `ready`
+										// - live + someone wrote in it already -> theirs now: heal to `ready`
 										// - live + confirmed empty -> delete empty workspace, then remove lineage row
 										// - archived or parent unavailable/uncertain -> preserve session & record, reject loudly
 										// - parent live + session neither live nor archived -> already deleted, clear stale row
 										const live = await probeLiveSession(server, existing.session);
 										if (live.live) {
-											let committed = false;
-											const worker = await server.get(HandoffWorker, { session: existing.session });
-											try {
-												committed = await worker.hasCommittedWork({}, server);
-											} finally {
-												worker.release();
-											}
-											if (committed) {
+											const { summarized, worked } = await progressOf(server, existing.session);
+											if (summarized || worked) {
+												if (summarized && firstMessage !== undefined && firstMessage.length > 0)
+													await sendFirstMessage(server, existing.session, firstMessage, person, personName);
 												const healed =
 													(await store.markReady({ session: existing.session, name: live.name }, server)) ?? existing;
 												const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);
@@ -337,18 +394,7 @@ export default defineFacet((host, self) => {
 													`handoff-chat: cannot remove abandoned sidequest ${existing.session} without parent workspace`,
 												);
 											}
-											const parentCleanup = await server.get(Workspace, { workspace: live.parent });
-											try {
-												const move = withTicks(parentCleanup, "move");
-												if (move === undefined) {
-													throw new Error(
-														`handoff-chat: missing move tick to clean up abandoned sidequest ${existing.session}`,
-													);
-												}
-												await move.removeWorkspace({ workspace: existing.session }, server);
-											} finally {
-												parentCleanup.release();
-											}
+											await removeSessionFrom(server, live.parent, existing.session);
 											await store.remove({ session: existing.session }, server);
 										} else {
 											// Require authoritative deletion evidence from `SessionRemoved`, never caller-scoped
@@ -428,7 +474,7 @@ export default defineFacet((host, self) => {
 													} finally {
 														parentRef.release();
 													}
-													const nextName = nextHandoffName(sourceName, siblingNames);
+													const nextName = nameFromPrompt(firstMessage) ?? nextHandoffName(sourceName, siblingNames);
 
 													const things = await server.get(Things, {});
 													try {
@@ -444,7 +490,7 @@ export default defineFacet((host, self) => {
 																	location: location === null ? null : { kind: "folder", location },
 																	nameFromFirstMessage: false,
 																},
-																by: { kind: "person", person: person as PersonId },
+																by: { kind: "person", person: person },
 															},
 															server,
 														);
@@ -454,20 +500,21 @@ export default defineFacet((host, self) => {
 													}
 												}),
 											onCreated: async (newSession, madeAs, context) => {
-												const sourceConv = (context.conversation ?? conversation ?? "main") as typeof parentEdge extends undefined ? string : string;
-												const cutoff = context.cutoff as NonNullable<typeof context.cutoff>;
+												// The orchestrator, a pure helper, carries the worker's own ids as plain values.
+												const sourceConversation = (context.conversation ?? conversation) as ConversationKey;
+												const cutoff = context.cutoff as EntryId;
 												const lineage = lineageFieldsForChild({
 													parentEdge,
 													sourceSession: session,
-													sourceConversation: sourceConv as SidequestRecord["parentConversation"],
+													sourceConversation,
 													cutoff,
 												});
-												madeRecord = {
+												const made: SidequestRecord = {
 													session: newSession,
 													name: madeAs,
 													parentWorkspace: parentId,
 													parentSession: session,
-													parentConversation: sourceConv as SidequestRecord["parentConversation"],
+													parentConversation: sourceConversation,
 													parentEntryId: cutoff,
 													parentTimestamp: timestamp,
 													parentSnippet: context.snippet ?? "",
@@ -482,7 +529,9 @@ export default defineFacet((host, self) => {
 													clientRequestId: clientRequestId ?? "",
 													createdBy: person,
 												};
-												await store.put(madeRecord, server);
+												madeRecord = made;
+												summarizing.add(newSession);
+												await store.put(made, server);
 											},
 											runHandoff: async (newSession, transcriptText) => {
 												const targetWorker = await server.get(HandoffWorker, { session: newSession });
@@ -515,53 +564,41 @@ export default defineFacet((host, self) => {
 											...(firstMessage === undefined || firstMessage.length === 0
 												? {}
 												: {
-														startSession: async (newSession: SessionId) => {
-															const control = await server.get(SessionControl, { session: newSession });
-															try {
-																const name = principal.kind === "person" ? principal.name : "";
-																await control.send(
-																	{
-																		text: firstMessage,
-																		author: { kind: "person", person: person as PersonId, name },
-																		requestId: "handoff",
-																	},
-																	server,
-																);
-															} finally {
-																control.release();
-															}
-														},
+														startSession: (newSession: SessionId) =>
+															sendFirstMessage(server, newSession, firstMessage, person, personName),
 													}),
 											onReady: async (newSession, name) => {
 												const updated = await store.markReady({ session: newSession, name }, server);
 												if (updated !== null) madeRecord = updated;
 											},
 											removeSession: async (newSession) => {
+												// A summary written, or a message someone sent meanwhile, is kept: a retry goes on from it.
+												const { summarized, worked } = await progressOf(server, newSession);
+												if (summarized || worked) return;
+												// The session first: were it refused, the row stays, for a retry to find what is left.
+												await removeSessionFrom(server, parentId, newSession);
 												await store.remove({ session: newSession }, server);
-												const parentCleanup = await server.get(Workspace, { workspace: parentId });
-												try {
-													const move = withTicks(parentCleanup, "move");
-													if (move !== undefined) {
-														await move.removeWorkspace({ workspace: newSession }, server);
-													}
-												} finally {
-													parentCleanup.release();
-												}
 											},
 										},
 										{ session, timestamp, conversation },
 									);
+									if (madeRecord !== undefined) summarizing.delete(madeRecord.session);
 									const finalRecord = madeRecord ?? (await store.get({ session: result.session }, server));
 									if (finalRecord === null) return result;
 									const sidequest = await resolveSidequestRow(server, ctx, finalRecord, callerKey, true);
 									return { ...result, sidequest };
 								} finally {
 									sourceWorker.release();
+									// A handoff that ended without marking its row ready stops showing as summarizing.
+									if (madeRecord !== undefined) {
+										summarizing.delete(madeRecord.session);
+										if (madeRecord.status !== "ready") await store.touch({}, server);
+									}
 								}
 							} finally {
 								store.release();
 							}
-						}, ctx);
+						}, BACKGROUND_CONTEXT);
 					};
 
 					if (requestKey === undefined) return run();
@@ -580,7 +617,8 @@ export default defineFacet((host, self) => {
 
 	host.serve(
 		SidequestView,
-		(_params, _principal, { person }, facetSelf) => {
+		(_params, principal, _admitted, facetSelf) => {
+			const person = personOf(principal);
 			const runtime = facetSelf.registry(ServerRuntime);
 			const storeRef = facetSelf.get(SidequestStore, {});
 			const meta = facetSelf.liveQuery(storeRef.meta.one, { slot: "meta" }, { first: 1 });
@@ -721,8 +759,13 @@ export default defineFacet((host, self) => {
 								if (existing === null) {
 									throw invalid("args", "handoff-chat: this session is not a sidequest");
 								}
+								if (statusOf(existing) === "summarizing") {
+									throw invalid("args", "This sidequest is still being prepared. Promote it once it has started.");
+								}
 
-								const sessionRef = await server.get(Workspace, { workspace: session });
+								// Renamed and moved as the person, so Pi Roam's own rules decide at the commit (a move also asks
+								// Share on the session and Move at both places).
+								const sessionRef = await ctx.get(Workspace, { workspace: session });
 								let currentParent: WorkspaceId;
 								let currentName: string;
 								try {
@@ -743,40 +786,22 @@ export default defineFacet((host, self) => {
 										if (rename === undefined) {
 											throw forbidden("handoff-chat: you do not have permission to rename this sidequest");
 										}
-										await rename.setName({ name: nextName }, server);
+										await rename.setName({ name: nextName }, ctx);
 										currentName = nextName;
 									}
 								} finally {
 									sessionRef.release();
 								}
 
-								let targetWorkspace = workspace ?? currentParent;
+								const targetWorkspace = workspace ?? currentParent;
 								if (targetWorkspace !== currentParent) {
-									const fromGives = await server.get(Gives, { workspace: currentParent, callerKey });
-									try {
-										const fromAnswer = fromGives.answers.value[currentParent];
-										if (fromAnswer === undefined || !fromAnswer.ticks.includes("move")) {
-											throw forbidden("handoff-chat: you do not have permission to move this sidequest out of its workspace");
-										}
-									} finally {
-										fromGives.release();
-									}
-									const toGives = await server.get(Gives, { workspace: targetWorkspace, callerKey });
-									try {
-										const toAnswer = toGives.answers.value[targetWorkspace];
-										if (toAnswer === undefined || !toAnswer.makes?.includes(SessionWorkspace.name)) {
-											throw forbidden("handoff-chat: you do not have permission to place a session in that workspace");
-										}
-									} finally {
-										toGives.release();
-									}
-									const fromRef = await server.get(Workspace, { workspace: currentParent });
+									const fromRef = await ctx.get(Workspace, { workspace: currentParent });
 									try {
 										const move = withTicks(fromRef, "move");
 										if (move === undefined) {
-											throw forbidden("handoff-chat: cannot move this sidequest");
+											throw forbidden("handoff-chat: you do not have permission to move this sidequest out of its workspace");
 										}
-										await move.moveWorkspace({ workspace: session, to: targetWorkspace }, server);
+										await move.moveWorkspace({ workspace: session, to: targetWorkspace }, ctx);
 									} finally {
 										fromRef.release();
 									}

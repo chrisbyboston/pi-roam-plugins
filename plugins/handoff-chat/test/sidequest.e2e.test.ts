@@ -22,13 +22,14 @@ import {
 	type TypedPath,
 	Workspace,
 	type WorkspaceId,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { addTo, ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { addTo, answered, ownerOf, piOf, plugins, readChat, wordsOf } from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
 import { HandoffService, SidequestView } from "../contract.ts";
 import { archiveUnpromotedDescendants, probeSessionStateForCaller, withLineageLock } from "../cascade.ts";
@@ -697,16 +698,17 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 		const { SidequestStore } = await import("../store.ts");
 		const store = await root.get(SidequestStore, {});
 		try {
-			// Point parentWorkspace to an invalid workspace ID so deletion fails.
-			await store.updateParentWorkspace({ session: failSq.session, parentWorkspace: "00000000-0000-4000-8000-000000000999" as WorkspaceId }, root);
 			const { removeUnpromotedDescendants } = await import("../cascade.ts");
-			// First archive it so `removeUnpromotedDescendants` tries its recorded (bad) parentWorkspace.
+			// Archived, so that `removeUnpromotedDescendants` has only its recorded parentWorkspace to go by.
 			const pRef = await root.get(Workspace, { workspace: projectA });
 			try {
 				await withTicks(pRef, "move")!.archiveWorkspace({ workspace: failSq.session, archived: true }, root);
 			} finally {
 				pRef.release();
 			}
+			// Point it to an invalid workspace ID so deletion fails.
+			const name = failSq.name;
+			await store.syncPlace({ session: failSq.session, parentWorkspace: "00000000-0000-4000-8000-000000000999" as WorkspaceId, name }, root);
 			await assert.rejects(() => removeUnpromotedDescendants(root, store, raceRoot), /deletion\(s\) failed/);
 			assert.notEqual(
 				await store.get({ session: failSq.session }, root),
@@ -714,7 +716,7 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 				"failed deletion must retain lineage row for retry",
 			);
 			// Restore real parentWorkspace and verify retry cleans it up cleanly.
-			await store.updateParentWorkspace({ session: failSq.session, parentWorkspace: projectA }, root);
+			await store.syncPlace({ session: failSq.session, parentWorkspace: projectA, name }, root);
 			await removeUnpromotedDescendants(root, store, raceRoot);
 			assert.equal(await store.get({ session: failSq.session }, root), null);
 		} finally {
@@ -724,4 +726,138 @@ test("sidequest e2e: interrupted summarizing row is never returned as false succ
 
 	await withLineageLock(async () => {});
 	assert.deepEqual(server.errors, []);
+});
+
+/** The directory's row and version of `session`, as the owner sees them. */
+async function directory() {
+	return (await viewAs(owner)).root(async (c) => {
+		const view = await c.get(SidequestView, {});
+		return { version: view.version.value, rows: await view.list({}, c) };
+	}, ctx);
+}
+
+/** Waits until `done` holds of the directory. */
+async function untilDirectory(what: string, done: (now: Awaited<ReturnType<typeof directory>>) => boolean) {
+	for (const end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+		const now = await directory();
+		if (done(now)) return now;
+	}
+	throw new Error(`the directory never showed: ${what}`);
+}
+
+test("sidequest e2e: a retry after a restart between the summary and the first message sends that message, once", async () => {
+	const at = 1_700_005_000_000;
+	const source = await makeSession("Cut Off", projectA, true, at, "The harbour code is quay-7.");
+	const args = { session: source, timestamp: at, clientRequestId: "cut-off", instructions: "Reply with only the harbour code.", start: true };
+	const made = await handOffAs(owner, args);
+	// As the restart leaves it: the summary is in, the row still says summarizing, and nothing was sent.
+	const cut = await makeSession("Cut Off (half)", projectA, true, at + 1, "never answered");
+	await server.host.root(async (root) => {
+		const { SidequestStore } = await import("../store.ts");
+		const store = await root.get(SidequestStore, {});
+		const row = (await store.get({ session: made.session }, root))!;
+		await store.put({ ...row, session: cut, status: "summarizing", clientRequestId: "cut-off-half" }, root);
+	}, ctx);
+	await addTo(server, cut, [{ summary: "## Critical Context\nThe harbour code is quay-7." }]);
+
+	const shown = (await directory()).rows.find((row) => row.session === cut);
+	assert.equal(shown?.status, "ready", "a handoff nothing runs any more never shows as summarizing");
+	const retry = { ...args, clientRequestId: "cut-off-half" };
+	const healed = await handOffAs(owner, retry);
+	assert.equal(healed.session, cut);
+	assert.equal((await handOffAs(owner, retry)).session, cut);
+	assert.match(await answered(server, cut), /quay-7/);
+	const sent = wordsOf(await readChat(server, cut)).filter((words) => words.includes("Reply with only the harbour code."));
+	assert.equal(sent.length, 1, "sent once, however often it is asked for");
+});
+
+test("sidequest e2e: a page that lets go of its call leaves the sidequest going", async () => {
+	const at = 1_700_005_050_000;
+	const source = await makeSession("Let Go", projectA, true, at, "The anchor is iron.");
+	const { context, cancel } = withCancel(ctx);
+	const client = await viewAs(owner);
+	const call = client.root(
+		async (c) =>
+			(await c.get(HandoffService, {})).handoff(
+				{ session: source, timestamp: at, clientRequestId: "let-go", instructions: "Reply with only the anchor's metal.", start: true },
+				c,
+			),
+		context,
+	);
+	const now = await untilDirectory("a sidequest summarizing", ({ rows }) => rows.some((row) => row.parentSession === source));
+	cancel();
+	await assert.rejects(call);
+	const made = now.rows.find((row) => row.parentSession === source)!;
+	assert.equal(made.status, "summarizing", "let go while it was being made");
+	assert.match(await answered(server, made.session), /iron/i);
+	await untilDirectory("it ready", ({ rows }) => rows.some((row) => row.session === made.session && row.status === "ready"));
+});
+
+test("sidequest e2e: it is called by what was asked until its summary names it, and can't be promoted before", async () => {
+	const at = 1_700_005_100_000;
+	const source = await makeSession("Naming", projectA, true, at, "The mast is spruce.");
+	const running = handOffAs(owner, { session: source, timestamp: at, clientRequestId: "naming", instructions: "Which wood is the mast?\nOne word.", start: true });
+	const now = await untilDirectory("a sidequest summarizing", ({ rows }) => rows.some((row) => row.parentSession === source));
+	const row = now.rows.find((each) => each.parentSession === source)!;
+	assert.equal(row.status, "summarizing");
+	assert.equal(row.name, "Which wood is the mast?");
+	await assert.rejects(
+		(await viewAs(owner)).root(async (c) => (await c.get(SidequestView, {})).promote({ session: row.session }, c), ctx),
+		/still being prepared/,
+	);
+	assert.equal((await running).sidequest?.status, "ready");
+});
+
+test("sidequest e2e: archived, renamed and moved in the sidebar, the directory follows, and a moved one still goes with its chat", async () => {
+	const at = 1_700_005_200_000;
+	const source = await makeSession("Followed", projectA, true, at, "The keel is oak.");
+	const kept = await handOffAs(owner, { session: source, timestamp: at, clientRequestId: "followed-1" });
+	const moved = await handOffAs(owner, { session: source, timestamp: at, clientRequestId: "followed-2" });
+	const rowOf = (now: Awaited<ReturnType<typeof directory>>, session: SessionId) => now.rows.find((row) => row.session === session);
+	const start = await untilDirectory("both", (now) => rowOf(now, kept.session) !== undefined && rowOf(now, moved.session) !== undefined);
+	assert.equal(rowOf(start, moved.session)!.beside, true);
+
+	await server.host.root(async (root) => {
+		const ref = await root.get(Workspace, { workspace: kept.session as unknown as WorkspaceId });
+		await withTicks(ref, "rename")!.setName({ name: "Renamed by hand" }, root);
+	}, ctx);
+	const renamed = await untilDirectory("a new version for the rename", ({ version }) => version > start.version);
+	assert.equal(rowOf(renamed, kept.session)!.name, "Renamed by hand");
+
+	await moveAsOwner(moved.session as unknown as WorkspaceId, projectA, projectB);
+	const after = await untilDirectory("the move", (now) => rowOf(now, moved.session)?.parentWorkspace === projectB);
+	assert.equal(rowOf(after, moved.session)!.beside, false, "listed where it was moved to");
+
+	await archiveAsOwner(kept.session as unknown as WorkspaceId, projectA, true);
+	const archived = await untilDirectory("a new version for the archive", ({ version }) => version > after.version);
+	assert.equal(rowOf(archived, kept.session), undefined);
+
+	// Archived where it was moved to, it is deleted with the chat it came from.
+	await archiveAsOwner(moved.session as unknown as WorkspaceId, projectB, true);
+	await removeAsOwner(source as unknown as WorkspaceId, projectA);
+	await waitForState(moved.session, "deleted");
+	await waitForState(kept.session, "deleted");
+	assert.deepEqual(server.errors, []);
+});
+
+test("sidequest e2e: promoting into another workspace asks what Pi Roam asks of a move: Share on the session too", async () => {
+	const at = 1_700_005_300_000;
+	const editor = "00000000-0000-4000-8000-000000000003" as PersonId;
+	const source = await makeSession("Asks", projectA, true, at, "The sail is canvas.");
+	const made = await handOffAs(owner, { session: source, timestamp: at, clientRequestId: "asks" });
+	await server.host.root(async (root) => {
+		for (const workspace of [projectA, projectB]) {
+			const ref = await root.get(Workspace, { workspace });
+			await withTicks(ref, "share")!.setRole({ party: { kind: "person", person: editor }, role: "editor" }, root);
+		}
+	}, ctx);
+	const promoteAs = async (person: PersonId) =>
+		(await viewAs(person)).root(
+			async (c) => (await c.get(SidequestView, {})).promote({ session: made.session, workspace: projectB }, c),
+			ctx,
+		);
+	await assert.rejects(promoteAs(editor));
+	assert.equal(await parentOf(made.session), projectA, "an Editor may not take it elsewhere");
+	assert.equal((await directory()).rows.find((row) => row.session === made.session)?.promoted, false);
+	assert.equal((await promoteAs(owner)).workspace, projectB);
 });

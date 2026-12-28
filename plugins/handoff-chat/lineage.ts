@@ -1,4 +1,4 @@
-// Pure lineage graph and horizontal column-strip helpers for Sidequests.
+// Pure lineage graph helpers for Sidequests.
 // Extracted from server and React facets so invariants are directly unit- and property-tested.
 
 import type { EntryId } from "@earendil-works/pi-durable";
@@ -111,11 +111,14 @@ export function unpromotedDescendants<T extends Pick<LineageEdge, "session" | "p
  * of session ids directly rendered in that section (`presentInDom`).
  *
  * A sidequest is hidden from the flat list and nested under its nearest visible ancestor when walking
- * up its unpromoted parents reaches a session in `presentInDom`. Promoted rows are never hidden, and
+ * up its unpromoted parents reaches a session in `presentInDom`. Promoted rows, and those moved to another workspace
+ * than their parent's (not `beside` it), are never hidden, and
  * unpromoted rows whose parent chain does not reach a visible row remain shown at the flat level so
  * nothing ever vanishes from the sidebar.
  */
-export function sidebarNesting<T extends Pick<LineageEdge, "session" | "parentSession" | "promoted" | "createdAt">>(
+export function sidebarNesting<
+	T extends Pick<LineageEdge, "session" | "parentSession" | "promoted" | "createdAt"> & { readonly beside: boolean },
+>(
 	records: readonly T[],
 	presentInDom: ReadonlySet<SessionId>,
 ): {
@@ -136,7 +139,7 @@ export function sidebarNesting<T extends Pick<LineageEdge, "session" | "parentSe
 			seen.add(parent);
 			if (presentInDom.has(parent)) return true;
 			const parentRow = bySession.get(parent);
-			if (parentRow === undefined || parentRow.promoted) return false;
+			if (parentRow === undefined || parentRow.promoted || !parentRow.beside) return false;
 			parent = parentRow.parentSession;
 		}
 		return false;
@@ -145,8 +148,7 @@ export function sidebarNesting<T extends Pick<LineageEdge, "session" | "parentSe
 	const hidden = new Set<SessionId>();
 	const childrenByParent = new Map<SessionId, T[]>();
 	for (const row of records) {
-		if (row.promoted) continue;
-		if (!reachesVisibleRoot(row)) continue;
+		if (row.promoted || !row.beside || !reachesVisibleRoot(row)) continue;
 		hidden.add(row.session);
 		let bucket = childrenByParent.get(row.parentSession);
 		if (bucket === undefined) {
@@ -162,60 +164,19 @@ export function sidebarNesting<T extends Pick<LineageEdge, "session" | "parentSe
 	return { hidden, childrenByParent, portalParents };
 }
 
-/** A column entry shown inside the horizontal sidequest strip. */
-export type ColumnRef =
-	| { readonly kind: "draft"; readonly id: string; readonly parentSession: SessionId }
-	| { readonly kind: "session"; readonly id: string; readonly session: SessionId; readonly parentSession: SessionId };
-
 /**
- * Insert `column` into `columns`:
- * - If a session column for the same `session` is already open, return the existing list unchanged (no duplicates).
- * - If `afterSession` matches an open session column (and is not the root host session), insert immediately after it.
- * - Otherwise append to the right end of the strip.
+ * An answer's opening words on one line, for the draft that starts from it and the origin link's tooltip: its Markdown
+ * marks, code blocks and tables left out, since neither place draws them.
  */
-export function insertColumnAfter<T extends ColumnRef>(
-	columns: readonly T[],
-	afterSession: SessionId | null,
-	column: T,
-): { readonly columns: readonly T[]; readonly focusedId: string } {
-	if (column.kind === "session") {
-		const existing = columns.find((col) => col.kind === "session" && col.session === column.session);
-		if (existing !== undefined) {
-			return { columns, focusedId: existing.id };
-		}
-	}
-	if (columns.some((col) => col.id === column.id)) {
-		return { columns, focusedId: column.id };
-	}
-	if (afterSession !== null) {
-		const parentIndex = columns.findIndex((col) => col.kind === "session" && col.session === afterSession);
-		if (parentIndex !== -1) {
-			const next = [...columns.slice(0, parentIndex + 1), column, ...columns.slice(parentIndex + 1)];
-			return { columns: next, focusedId: column.id };
-		}
-	}
-	return { columns: [...columns, column], focusedId: column.id };
-}
-
-/** Remove `columnId` from `columns` and pick the next focused column (left neighbor, else right neighbor, else undefined). */
-export function removeColumn<T extends Pick<ColumnRef, "id">>(
-	columns: readonly T[],
-	focusedId: string | undefined,
-	columnId: string,
-): { readonly columns: readonly T[]; readonly focusedId: string | undefined } {
-	const idx = columns.findIndex((col) => col.id === columnId);
-	if (idx === -1) return { columns, focusedId };
-	const next = [...columns.slice(0, idx), ...columns.slice(idx + 1)];
-	if (focusedId !== columnId) {
-		return { columns: next, focusedId: next.some((col) => col.id === focusedId) ? focusedId : next.at(-1)?.id };
-	}
-	const fallback = next[idx - 1] ?? next[idx] ?? undefined;
-	return { columns: next, focusedId: fallback?.id };
-}
-
-/** Collapse assistant response text into a single-line excerpt for origin breadcrumbs/tooltips. */
 export function makeSnippet(text: string, maxLength = 160): string {
-	const compact = text.replace(/\s+/g, " ").trim();
+	const compact = text
+		.replace(/```[\s\S]*?(```|$)/g, " ")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/^[ \t]*\|.*$/gm, " ")
+		.replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+		.replace(/\*\*|__|`/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
 	if (compact.length <= maxLength) return compact;
 	return `${compact.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }

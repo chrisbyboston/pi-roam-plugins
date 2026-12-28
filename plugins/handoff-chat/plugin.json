@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.handoff-chat",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"title": "Handoff Chat",
-	"description": "Adds a handoff icon beside Copy and Fork under each finished answer to open an instant sidequest pane to the right, summarize on send, nest sidequests infinitely in a directory tree, and promote any sidequest with its origin link preserved.",
+	"description": "Adds a button beside Copy and Fork under each finished answer that starts a sidequest there: a chat in a tab beside yours, opening with a summary up to that answer. Sidequests nest under their chat in the sidebar and can be promoted to chats of their own.",
 	"requires": ["pi.sessions", "pi.coding", "pi.providers", "pi.transcript", "pi.harness", "chrisbyboston.answer-actions"]
 }

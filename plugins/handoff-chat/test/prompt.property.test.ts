@@ -6,6 +6,7 @@ import {
 	extractAssistantText,
 	HANDOFF_CHECKPOINT_FORMAT,
 	MAX_TITLE_LENGTH,
+	nameFromPrompt,
 	nextHandoffName,
 	splitTitle,
 	summaryThinkingLevelOf,
@@ -147,4 +148,12 @@ test("property: a title is one short line cut at a word, and no summary text is 
 		// Cut inside a word only where the word alone is most of the title.
 		else assert.ok(whole[title.length] === " " || title.lastIndexOf(" ") <= MAX_TITLE_LENGTH / 2, `${title}|${whole}`);
 	}
+});
+
+test("nameFromPrompt: the first line with words, as short as a title; none where nothing was asked", () => {
+	assert.equal(nameFromPrompt("\n  Which codes should we alert on?  \nA short list."), "Which codes should we alert on?");
+	assert.equal(nameFromPrompt("word ".repeat(40))!.length <= MAX_TITLE_LENGTH, true);
+	assert.equal(nameFromPrompt(undefined), undefined);
+	assert.equal(nameFromPrompt(" \n "), undefined);
+	assert.equal(nameFromPrompt("---"), undefined);
 });
