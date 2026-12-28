@@ -257,8 +257,8 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 			};
 
 			/**
-			 * Keeps `grant` as `account`'s sign-in, with its MCP server, if `current` still holds as it commits; else
-			 * leaves nothing of it. Answers whether it is kept.
+			 * Keeps `grant` as `account`'s sign-in, with its MCP server, if `current` still holds as it commits and the
+			 * server still exists; else leaves nothing of it. Answers whether it is kept.
 			 */
 			const publish = async (
 				account: AccountId,
@@ -278,16 +278,46 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					{ workspace: row.home, name: SERVER_NAME, input, by, key },
 					ctx,
 				);
+				// Read now: a deletion told while it was made left the account naming none, and this attempt made it anew.
+				const named = kept(account)?.server === server;
 				let done = false;
 				try {
-					const value = new TextEncoder().encode(JSON.stringify(grant));
-					const token = await secrets.put({ thing: account, value }, ctx);
-					const to = { server, grant: token, account: identity, version: row.version + 1 };
-					done = await change(account, to, ctx, current);
+					// Name the server before the vault write so `serverGone` aborts a deletion during a first sign-in.
+					if (await change(account, { server }, ctx, current)) {
+						const value = new TextEncoder().encode(JSON.stringify(grant));
+						const token = await secrets.put({ thing: account, value }, ctx);
+						const to = {
+							server,
+							grant: token,
+							account: identity,
+							version: (kept(account)?.version ?? row.version) + 1,
+						};
+						done = await change(account, to, ctx, (now) => current() && now.server === server);
+						// Catch a server deletion committed before `serverGone` ran.
+						if (done && (await things.nameOf({ thing: server }, ctx)) === null) {
+							await change(
+								account,
+								{
+									server: null,
+									grant: "",
+									account: null,
+									version: (kept(account)?.version ?? row.version) + 1,
+								},
+								ctx,
+								(now) => now.server === server,
+							);
+							done = false;
+						}
+					}
 				} finally {
-					if (!done && kept(account)?.server !== server) await things.remove({ thing: server }, ctx);
+					if (!done) {
+						if (!named)
+							await change(account, { server: null }, ctx, (now) => now.server === server && now.grant === "");
+						// One the account doesn't name is nobody's: its deletion wouldn't find it.
+						if (kept(account)?.server !== server) await things.remove({ thing: server }, ctx);
+					}
+					await keepOnly(account, ctx);
 				}
-				await keepOnly(account, ctx);
 				return done;
 			};
 
@@ -450,14 +480,22 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					});
 				},
 				serverGone: async ({ account, server }, ctx) => {
-					const row = kept(account);
-					if (row?.server !== server) return null;
-					abortAttempt(account);
-					const held = await heldBy(account, ctx);
-					const to = { server: null, grant: "", account: null, version: row.version + 1 };
-					if (!(await change(account, to, ctx, (now) => now.server === server))) return null;
-					await keepOnly(account, ctx);
-					await endAtSlack(account, held);
+					// Repeat until the grant read before `keepOnly` is the exact grant cleared: a concurrent `freshToken`
+					// inside `inLine` may rotate `grant` while `heldBy` reads the vault. Slack lets the one it replaced work
+					// until it expires, so every one read ends there, also when a sign-out or the account's end came first.
+					const read: (Held | undefined)[] = [];
+					for (;;) {
+						const row = kept(account);
+						if (row?.server !== server) break;
+						abortAttempt(account);
+						read.push(await heldBy(account, ctx));
+						const to = { server: null, grant: "", account: null, version: row.version + 1 };
+						if (await change(account, to, ctx, (now) => now.server === server && now.grant === row.grant)) {
+							await keepOnly(account, ctx);
+							break;
+						}
+					}
+					for (const held of read) await endAtSlack(account, held);
 					return null;
 				},
 				token: async ({ account }) => freshToken(account),

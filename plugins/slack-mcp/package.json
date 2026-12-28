@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-slack-mcp",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"type": "module",
 	"description": "Connects agents to Slack's hosted MCP server as you, using a Slack app's OAuth credentials and tokens kept in Pi's vault, a different Slack account for each project if you like. Nothing runs locally, and sign-ins survive restarts.",
 	"license": "MIT",
