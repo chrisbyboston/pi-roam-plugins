@@ -1,4 +1,5 @@
 import {
+	ArchivedPlace,
 	allow,
 	BACKGROUND_CONTEXT,
 	type Ctx,
@@ -8,6 +9,7 @@ import {
 	eq,
 	type FacetHost,
 	forbidden,
+	type Host,
 	invalid,
 	method,
 	nul,
@@ -24,7 +26,7 @@ import {
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind, type AgentThingId, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { evidence } from "./evidence.ts";
+import { toJson } from "./evidence.ts";
 import { Diagnostics, Inspector, InspectWorker } from "./inspect-contract.ts";
 import { sessionEvalPlugin as plugin } from "./plugin.ts";
 
@@ -54,6 +56,30 @@ async function access(server: Server, person: PersonId, source: SessionId) {
 	if (!role.answer.value?.ticks.includes("configure"))
 		throw forbidden("Session Inspector needs Editor on the source session.");
 	return role;
+}
+
+const isArchived = async (server: Server, source: SessionId) =>
+	(await (await server.get(Things, {})).archivedOf({ workspaces: [source] }, server)).some((row) => row.archived);
+
+/**
+ * Who may read an archived session's record: whoever could restore it and read it then. An archived session gives
+ * nobody a role, so its parent's says it (Move there, which Restore needs), where an archive list would show it.
+ */
+async function archivedAccess(host: Host<PiRoamPrincipal>, person: PersonId, source: SessionId, server: Server) {
+	const parent = await host
+		.root(
+			async (as) => {
+				const place = await as.get(ArchivedPlace, { workspace: source });
+				return place.parent.value;
+			},
+			server,
+			{ principal: { kind: "person", person, name: "" } },
+		)
+		.catch(() => undefined);
+	const callerKey = callerKeyOf({ kind: "person", person });
+	const gives = parent && (await server.get(Gives, { workspace: parent, callerKey })).answers.value[parent];
+	if (!gives || !gives.ticks.includes("move"))
+		throw forbidden("The source session is archived, and you can't restore it here. Ask someone who can.");
 }
 
 async function privateChat(server: Server, person: PersonId, session: SessionId) {
@@ -124,42 +150,35 @@ export function serveInspector(host: FacetHost<PiRoamPrincipal>) {
 						if (!link || !(await privateChat(server, link.person, inspector)))
 							throw forbidden("No active private inspection here.");
 						const { person, source } = link;
+						if (await isArchived(server, source)) {
+							await archivedAccess(runtime.value.host, person, source, server);
+							return { archived: source };
+						}
 						const role = await access(server, person, source);
-						const agentThing = role.answer.value!.agentThing as AgentThingId;
-						const agent = await server.get(AgentKind.contract, { workspace: source, thing: agentThing });
-						const conversation = asked.conversation ?? agent.main.value;
-						const conversations =
-							asked.view === "agent" || conversation !== agent.main.value
-								? await agent.conversations.watch(server)
-								: undefined;
-						await conversations?.stop();
-						if (
-							conversation !== agent.main.value &&
-							!conversations?.value.rows.some((row) => row.conversation === conversation)
-						)
-							throw invalid("args", "Choose a conversation listed in the agent view.");
-						let result: string;
+						let json: string;
 						if (asked.view === "agent") {
-							const settings = await agent.settings.watch(server);
-							await settings.stop();
-							result = evidence(
-								{
-									main: agent.main.value,
-									model: agent.model.value,
-									location: agent.location.value,
-									conversations: conversations?.value.rows,
-									settings: settings.value.rows,
-								},
-								asked.offset,
-							);
+							const agentThing = role.answer.value!.agentThing as AgentThingId;
+							const agent = await server.get(AgentKind.contract, { workspace: source, thing: agentThing });
+							const [conversations, archived, settings] = await Promise.all([
+								agent.conversations.watch(server),
+								agent.archivedSubagents.watch(server),
+								agent.settings.watch(server),
+							]);
+							await Promise.all([conversations.stop(), archived.stop(), settings.stop()]);
+							json = toJson({
+								main: agent.main.value,
+								model: agent.model.value,
+								location: agent.location.value,
+								conversations: conversations.value.rows,
+								archivedSubagents: archived.value.rows,
+								settings: settings.value.rows,
+							});
 						} else {
-							result = await (await server.get(InspectWorker, { session: source })).read(
-								{ ...asked, conversation: conversation ?? undefined },
-								server,
-							);
+							// Any conversation it names is one of this session's: the worker holds no other.
+							json = await (await server.get(InspectWorker, { session: source })).read(asked, server);
 						}
 						if (!role.answer.value?.ticks.includes("configure")) throw forbidden("Session access changed.");
-						return result;
+						return { json };
 					}, ctx),
 			};
 		},
