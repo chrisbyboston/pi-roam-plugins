@@ -23,7 +23,7 @@ before(async () => {
 	process.env.BOOKMARKS_X_STAND_IN = x.origin;
 });
 after(async () => {
-	await x.close();
+	await x?.close();
 	delete process.env.BOOKMARKS_X_STAND_IN;
 });
 

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, type TestContext, test } from "node:test";
 import {
 	BACKGROUND_CONTEXT,
 	type Ctx,
@@ -36,19 +36,23 @@ type Placed = { readonly workspace: WorkspaceId; readonly thing: AccountId; read
 let server: TestServer;
 let github: Awaited<ReturnType<typeof standInGitHub>>;
 let owner: PersonId;
-let kestrel: Placed;
-let marlowe: Placed;
 
 before(async () => {
 	github = await standInGitHub();
 	server = await testServer({ plugins: plugins("github-mcp") }, ctx);
 	owner = await ownerOf(server);
-	kestrel = await place(await makeProject("Kestrel"));
-	marlowe = await place(await makeProject("Marlowe"));
+});
+afterEach(() => {
+	github.now.userStatus = 200;
+	github.asked.length = 0;
+	github.tokens.clear();
+	github.tokens.set(TOKEN, { login: "octocat", expires: EXPIRES });
+	github.tokens.set(OTHER, { login: "hubot", expires: undefined });
+	github.tokens.set(THIRD, { login: "monalisa", expires: undefined });
 });
 after(async () => {
 	await server?.close(ctx);
-	await github.close();
+	await github?.close();
 });
 
 const by = () => ({ kind: "person", person: owner }) as const;
@@ -72,6 +76,21 @@ const place = async (workspace: WorkspaceId): Promise<Placed> => {
 	}, ctx);
 	return { workspace, thing, chat };
 };
+
+/** Creates a fresh project with a GitHub account and chat, automatically removed after `t` finishes. */
+async function freshProject(t: TestContext, name: string, token?: string): Promise<Placed> {
+	const placed = await place(await makeProject(name));
+	t.after(async () => {
+		const store = await thingsStore(server.host, ctx);
+		await store.removeWorkspace({ workspace: placed.workspace }, ctx).catch(() => undefined);
+		await server.host.root(async (root) => {
+			const { accounts } = await root.get(SignIns, {});
+			await until(accounts, (now) => now[placed.thing] === undefined, within(`${name}'s cleanup`, root));
+		}, ctx);
+	});
+	if (token !== undefined) await signIn(placed, token);
+	return placed;
+}
 
 const signIn = (at: Placed, token: string) =>
 	withAccount(server, owner, at, (account, own) => account.signIn!({ token }, own));
@@ -128,7 +147,8 @@ async function whoAmI({ chat, workspace }: Pick<Placed, "chat" | "workspace">) {
 	return said.content[0].text;
 }
 
-test("e2e: an account alone makes no MCP server, and a token GitHub doesn't take changes nothing", async () => {
+test("e2e: an account alone makes no MCP server, and a token GitHub doesn't take changes nothing", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel");
 	await withAccount(server, owner, kestrel, async (held, own) => {
 		await refused(held.signIn!({ token: "github_pat_nobody" }, own), "invalid", "refusedToken");
 		await refused(held.signIn!({ token: "two words" }, own), "invalid", "badToken");
@@ -142,7 +162,9 @@ test("e2e: an account alone makes no MCP server, and a token GitHub doesn't take
 	assert.equal(github.asked.filter(({ path }) => path === "/mcp/").length, 0);
 });
 
-test("e2e: each project's agents act as its own account, and can't reach the other's, also after a restart", async () => {
+test("e2e: each project's agents act as its own account, and can't reach the other's, also after a restart", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel");
+	const marlowe = await freshProject(t, "Marlowe");
 	await signIn(kestrel, ` ${TOKEN}\n`);
 	await signIn(marlowe, OTHER);
 	await withAccount(server, owner, kestrel, async (held) =>
@@ -168,10 +190,20 @@ test("e2e: each project's agents act as its own account, and can't reach the oth
 	assert.deepEqual(await made(), servers);
 });
 
-test("e2e: an account at Global serves every project beside the project's own", async () => {
+test("e2e: an account at Global serves every project beside the project's own", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
+	const marlowe = await freshProject(t, "Marlowe", OTHER);
 	const pi = await piOf(server);
 	const thing = await addAccount(server, owner, pi);
 	const global = { workspace: pi, thing, chat: kestrel.chat };
+	t.after(async () => {
+		const store = await thingsStore(server.host, ctx);
+		await store.remove({ thing, workspace: pi }, ctx).catch(() => undefined);
+		await server.host.root(async (root) => {
+			const { accounts } = await root.get(SignIns, {});
+			await until(accounts, (now) => now[thing] === undefined, within("global account cleanup", root));
+		}, ctx);
+	});
 	await signIn(global, THIRD);
 	assert.equal(await whoAmI(global), "get_me: monalisa");
 	assert.equal(await whoAmI(kestrel), "get_me: octocat");
@@ -190,7 +222,9 @@ test("e2e: an account at Global serves every project beside the project's own", 
 	assert.equal(await whoAmI(marlowe), "get_me: hubot");
 });
 
-test("e2e: another token takes over a connection in use; a refused one, and other accounts, change nothing", async () => {
+test("e2e: another token takes over a connection in use; a refused one, and other accounts, change nothing", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
+	const marlowe = await freshProject(t, "Marlowe", OTHER);
 	await withMcp(marlowe.workspace, (other, theirs) =>
 		withMcp(kestrel.workspace, async (mcp, own) => {
 			await until(other.status!, ({ kind }) => kind === "connected", within("the other MCP server", theirs));
@@ -211,7 +245,9 @@ test("e2e: another token takes over a connection in use; a refused one, and othe
 	assert.equal(await whoAmI(marlowe), "get_me: hubot");
 });
 
-test("e2e: signed out, the MCP server stays and says why, the other project's works on; a new token uses it", async () => {
+test("e2e: signed out, the MCP server stays and says why, the other project's works on; a new token uses it", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
+	const marlowe = await freshProject(t, "Marlowe", OTHER);
 	const { thing } = await serverIn(kestrel.workspace);
 	await withMcp(kestrel.workspace, async (mcp, own) => {
 		await until(mcp.status!, ({ kind }) => kind === "connected", within("the MCP server", own));
@@ -227,18 +263,19 @@ test("e2e: signed out, the MCP server stays and says why, the other project's wo
 	assert.equal(await whoAmI(kestrel), "get_me: octocat");
 });
 
-test("e2e: a token GitHub ends asks for another", async () => {
-	const ended = github.tokens.get(TOKEN)!;
+test("e2e: a token GitHub ends asks for another", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
 	github.tokens.delete(TOKEN);
 	await withMcp(kestrel.workspace, async (mcp, own) => {
 		await mcp.reconnect!(own);
 		const status = await until(mcp.status!, ({ kind }) => kind === "signIn", within("the refusal", own));
 		assert.ok(status.kind === "signIn" && status.problem.message.key === "sourceSignedOut");
 	});
-	github.tokens.set(TOKEN, ended);
 });
 
-test("e2e: the MCP server deleted, its account alone signs out; the next token makes the server again", async () => {
+test("e2e: the MCP server deleted, its account alone signs out; the next token makes the server again", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
+	const marlowe = await freshProject(t, "Marlowe", OTHER);
 	const store = await thingsStore(server.host, ctx);
 	const { thing, workspace } = await serverIn(kestrel.workspace);
 	await store.remove({ thing, workspace }, ctx);
@@ -250,7 +287,9 @@ test("e2e: the MCP server deleted, its account alone signs out; the next token m
 	assert.equal(await whoAmI(kestrel), "get_me: octocat");
 });
 
-test("e2e: others in a project see whose account it is, but not the token, and can't change it", async () => {
+test("e2e: others in a project see whose account it is, but not the token, and can't change it", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
+	const marlowe = await freshProject(t, "Marlowe", OTHER);
 	const bea = await person(server, { name: "Bea", in: [kestrel.workspace], role: "editor" }, ctx);
 	await withAccount(server, bea.person, kestrel, async (held, own) => {
 		await until(held.account!, (now) => now?.login === "octocat", within("the account", own));
@@ -259,7 +298,9 @@ test("e2e: others in a project see whose account it is, but not the token, and c
 	await assert.rejects(withAccount(server, bea.person, marlowe, async (held) => held.account!.value));
 });
 
-test("e2e: a project deleted takes its account and MCP server; no token was ever on disk but sealed", async () => {
+test("e2e: a project deleted takes its account and MCP server; no token was ever on disk but sealed", async (t) => {
+	const kestrel = await freshProject(t, "Kestrel", TOKEN);
+	const marlowe = await freshProject(t, "Marlowe", OTHER);
 	const store = await thingsStore(server.host, ctx);
 	await store.removeWorkspace({ workspace: marlowe.workspace }, ctx);
 	await server.host.root(async (root) => {
