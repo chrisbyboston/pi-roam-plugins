@@ -43,24 +43,55 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 
 ## Checks
 
-TypeScript, Biome and Pi Roam's plugin rules, over every plugin or the folders you name:
+Run the authoritative deterministic check suite (TypeScript, Biome, Pi Roam plugin rules, test layer discovery, Python unit tests, Node unit and property tests, all discovered TLA+ specs with their mutants, hermetic server E2E, and headless Chromium UI tests):
 
 ```sh
 npm run check
-npm run check -- plugins/<plugin-name>
+./scripts/check
+```
+
+It needs no running Pi Roam, no signed-in model provider, and no model quota; deterministic tests are prevented in code from reaching a live provider. It needs Chromium and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
+
+For a quick static-only check (TypeScript, Biome and Pi Roam's plugin rules) over every plugin or only the folders you name:
+
+```sh
+npm run check:code
+npm run check:code -- plugins/<plugin-name>
+./scripts/check-code plugins/<plugin-name>
 ```
 
 It installs the versions `package-lock.json` pins (TypeScript, Biome, and the Pi Roam the plugins are checked and tested against) when they are missing. Don't use a `tsc` or `biome` from elsewhere: other versions report other things. In a plugin's folder, `npm run format` formats it. A new plugin copies its `tsconfig.json`, `biome.json` and `scripts` from another one here and lists no `devDependencies`. After updating Pi Roam: `npm install --save-exact --save-dev @earendil-works/pi-roam@<version>`.
 
-Run the full check suite (all of that, unit/property-based tests, the TLA+ spec and its mutants, orchestrator cleanup tests, hermetic server E2E, and real headless Chromium UI click E2E):
+### Stress and live-model suites
+
+Timing-sweep and many-round concurrency tests (deterministic, offline):
 
 ```sh
-./scripts/check
+npm run stress
 ```
 
-Handoff's tests run on a real model (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another), and `./scripts/eval-handoff` measures its summaries. `./scripts/eval-inspector` measures how often Session Inspector finds a problem’s root cause.
+Tests that require a real model, Handoff's summary eval and Session Inspector's root-cause eval (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another; `./scripts/eval-handoff` and `./scripts/eval-inspector` run one eval alone):
 
-They need Pi Roam running on this machine with the `model-relay` plugin and an Anthropic login, Chromium, and Java 11+, Docker or Podman (for TLC, which `scripts/check-tla` downloads once, pinned by checksum).
+```sh
+npm run eval
+```
+
+`npm run eval` needs Pi Roam running on this machine with the `model-relay` plugin and a signed-in model provider, and counts toward its quota.
+
+### Test layers
+
+Every test file is discovered by its path and filename; a test file that fits no layer fails `npm run check`:
+
+| Layer | Location & pattern | Timeout | Suite |
+|---|---|---|---|
+| Python unit | `plugins/<plugin>/test/<name>_test.py` | 15 s | `npm run check` |
+| Unit | `plugins/<plugin>/test/<name>.test.ts` (single dot) | 10 s | `npm run check` |
+| Property | `plugins/<plugin>/test/(<name>.)?property.test.ts` | 15 s | `npm run check` |
+| TLA+ | `plugins/<plugin>/spec/<Name>.tla` + `<Name>.cfg` + `Mutant*.cfg` (`\* expect: ...`) | — | `npm run check` |
+| Server E2E | `plugins/<plugin>/test/(<name>.)?e2e.test.ts` | 30 s | `npm run check` |
+| Browser E2E | `plugins/<plugin>/test/(<name>.)?browser.test.ts` | 60 s | `npm run check` |
+| Stress | `plugins/<plugin>/test/(<name>.)?stress.test.ts` | 120 s | `npm run stress` |
+| Eval (live model) | `plugins/<plugin>/test/(<name>.)?eval.test.ts` | 120 s | `npm run eval` |
 
 ## License
 

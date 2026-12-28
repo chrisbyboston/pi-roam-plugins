@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stress suite (`npm run stress`): timing sweeps and many-round concurrency tests, deterministic and offline.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO_ROOT/scripts/pi-roam-modules"
+cd "$REPO_ROOT"
+
+export PI_ROAM_ALLOW_LIVE_MODELS=0
+
+echo "==> Verifying test layer discovery"
+node "$REPO_ROOT/scripts/discover-tests.mjs" --verify
+
+mapfile -t stress_files < <(node "$REPO_ROOT/scripts/discover-tests.mjs" --list stress)
+if [ ${#stress_files[@]} -eq 0 ]; then
+	echo "No stress test files discovered."
+	exit 0
+fi
+
+echo "==> Running stress tests (${#stress_files[@]} files, timeout 120000ms)"
+exec_with_pi_roam --test --test-timeout=120000 "${stress_files[@]}"

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Live-model evaluation suite (`npm run eval`): runs discovered *.eval.test.ts files and Handoff's summary eval.
+# Needs this machine's Pi Roam running with plugins/model-relay and a signed-in model provider; counts toward quota.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO_ROOT/scripts/pi-roam-modules"
+cd "$REPO_ROOT"
+
+export PI_ROAM_ALLOW_LIVE_MODELS=1
+export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-chrome || true)}"
+
+echo "==> Verifying test layer discovery"
+node "$REPO_ROOT/scripts/discover-tests.mjs" --verify
+
+mapfile -t eval_files < <(node "$REPO_ROOT/scripts/discover-tests.mjs" --list eval)
+if [ ${#eval_files[@]} -gt 0 ]; then
+	echo "==> Running live-model eval tests (${#eval_files[@]} files, timeout 120000ms)"
+	exec_with_pi_roam --test --test-timeout=120000 "${eval_files[@]}"
+fi
+
+echo "==> Running Handoff summary eval"
+"$REPO_ROOT/scripts/eval-handoff" "$@"
