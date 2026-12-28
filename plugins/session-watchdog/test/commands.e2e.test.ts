@@ -19,6 +19,7 @@ import {
 	obj,
 	plugin,
 	until,
+	uuidv7,
 	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -810,5 +811,93 @@ return "script-finished";
 			{ principal: ownerPrincipal },
 		);
 		assert.equal((await run).status, "done");
+	});
+
+	it("preserves our interruption diagnostic across a worker restart after the abort mark is stored and before afterTool runs", async () => {
+		const open1 = await h.harness(ctx);
+		h.respond([
+			fauxAssistantMessage(
+				[fauxToolCall("bash", { command: `echo "before-restart-out"; sleep 60` }, { id: "call_restart" })],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Recovered after restart.")]),
+		]);
+
+		const subId = await open1.submit(
+			undefined,
+			{
+				text: "Run command that gets interrupted right before a worker restart.",
+				requestId: uuidv7(),
+				author: { kind: "person", person: ownerPrincipal.person, name: ownerPrincipal.name },
+			},
+			ctx,
+		);
+
+		let task = 0;
+		let toolResultOnWorker1 = false;
+		let restartPromise: Promise<void> | undefined;
+
+		await h.host
+			.root(
+				async (c) => {
+					const cmds = await c.get(Commands, { session: h.session, conversation: MAIN_KEY });
+					const stop = withTicks(cmds, "stop")!;
+					const rows = await waitValue(cmds.running!, (r) => r.length === 1, "restart command running", h, server);
+					task = rows[0]!.task;
+
+					await eventually(async () => {
+						const live = await open1.durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, ctx);
+						const slot = live?.tools?.find((s) => s.taskId === task);
+						return slot?.output?.includes("before-restart-out") ?? false;
+					}, "partial output flushed before restart");
+
+					// Trigger a worker restart as soon as the abortRequested commit lands (while bash is still exiting and before
+					// ToolTask.abort / afterTool can run on worker 1).
+					const commitObs = open1.durable.observeCommits({
+						advance: (pub) => {
+							for (const change of pub.changes) {
+								if (change.type === "entry" && change.value.kind === ToolResultEntry.kind) {
+									toolResultOnWorker1 = true;
+								}
+								if (change.type === "task" && change.value.id === task && change.value.abortRequested) {
+									restartPromise ??= h.restart(ctx);
+								}
+							}
+						},
+						end: () => {},
+					});
+					try {
+						await stop.interrupt({ task }, c).catch(() => undefined);
+					} finally {
+						commitObs.detach();
+					}
+				},
+				ctx,
+				{ principal: ownerPrincipal },
+			)
+			.catch((error: { code?: string }) => {
+				// Worker 1's host closes while `root` is open because `h.restart` started inside `observeCommits`.
+				if (error?.code !== "released") throw error;
+			});
+
+		assert.ok(restartPromise !== undefined, "abortRequested commit triggered worker restart");
+		await restartPromise;
+		assert.equal(toolResultOnWorker1, false, "worker 1 exited before ToolTask.abort / afterTool wrote a result");
+
+		// Worker 2 opens on the same SQLite store, runs ToolTask.abort + afterTool, and finishes the run.
+		const open2 = await h.harness(ctx);
+		const sub2 = await open2.durable.submission(subId, ctx);
+		assert.ok(sub2 !== undefined, "submission present on worker 2");
+		const settled = await sub2.wait(withAbortSignal(AbortSignal.timeout(WAIT_MS), ctx));
+		assert.equal(settled.status, "done");
+
+		const results = h.results();
+		const res = results.at(-1)!;
+		assert.equal(res.tool, "bash");
+		assert.equal(res.isError, true);
+		assert.match(res.text, /before-restart-out/);
+		assert.match(res.text, /A person interrupted this command after it ran/i);
+		assert.match(res.text, /Only this command was stopped; your run goes on/i);
+		assert.doesNotMatch(res.text, /Tool bash was aborted/);
 	});
 });

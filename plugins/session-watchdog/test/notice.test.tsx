@@ -627,4 +627,112 @@ describe("running command notices", () => {
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
 		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-commands]") === null));
 	});
+
+	it("keeps ticking across consecutive equal delays from its own timer", async (t) => {
+		const page = await componentPage();
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		await configureStandIn({
+			session,
+			commands: [
+				cmd({
+					task: 81,
+					command: "tail -f build.log",
+					startedAt: ts(NOW - 2 * 60_000),
+					quietSince: null,
+				}),
+			],
+		});
+
+		let fakeNow = NOW;
+		const armedDelays: number[] = [];
+		const pending = new Set<number>();
+		const origSetTimeout = window.setTimeout.bind(window);
+		const origClearTimeout = window.clearTimeout.bind(window);
+		t.after(() => {
+			for (const id of pending) origClearTimeout(id);
+			pending.clear();
+		});
+		t.mock.method(window, "setTimeout", ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+			if (timeout === 60_000 && typeof handler === "function") {
+				armedDelays.push(timeout);
+				const id = origSetTimeout(() => {
+					pending.delete(id);
+					fakeNow += 60_000;
+					(handler as (...a: unknown[]) => void)(...args);
+				}, 10);
+				pending.add(id);
+				return id;
+			}
+			return origSetTimeout(handler, timeout, ...args);
+		}) as typeof window.setTimeout);
+
+		page.render(
+			<WatchdogClock value={() => fakeNow}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await page.loaded();
+
+		// Must advance from 2 min through 5 min even though every tick computes the exact same 60 000 ms delay.
+		await page.screen.findByText("Running for 5 min");
+		assert.deepEqual(
+			armedDelays.slice(0, 3),
+			[60_000, 60_000, 60_000],
+			"re-armed across three equal 60 000 ms delays",
+		);
+		page.render(null);
+	});
+
+	it("does not flash an error in the closing popover when Back aborts an in-flight call", async (t) => {
+		const page = await componentPage();
+		const session = await makeSession(page);
+		t.after(() => resetStandIn(session));
+		await configureStandIn({
+			session,
+			commands: [cmd({ task: 91, command: "sleep 999", startedAt: ts(NOW - 3 * 60_000) })],
+		});
+
+		history.pushState(null, "", "/watchdog-back-test");
+
+		page.render(
+			<WatchdogClock value={() => NOW}>
+				<RunningCommands
+					focus={noop}
+					insert={noop}
+					where={{ workspace: session, session, conversation: CONVERSATION }}
+				/>
+			</WatchdogClock>,
+		);
+		await page.loaded();
+
+		await page.user.click(await page.screen.findByRole("button", { name: "Interrupt" }));
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") !== null));
+
+		const seenErrors: string[] = [];
+		const observer = new MutationObserver(() => {
+			for (const line of document.querySelectorAll("[data-watchdog-popover] [data-error-line]")) {
+				const text = line.textContent?.trim();
+				if (text) seenErrors.push(text);
+			}
+		});
+		observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+		t.after(() => observer.disconnect());
+
+		const held = page.calls.hold(Commands, "interrupt");
+		await page.user.click(document.querySelector("[data-watchdog-confirm]") as HTMLElement);
+		await held.made;
+
+		// Back closes the popover and aborts the in-flight call; release so the abort rejection settles while closing.
+		history.back();
+		await waitFor(() => assert.ok(document.querySelector("[data-watchdog-popover][data-open]") === null));
+		held.release();
+		await page.loaded();
+
+		assert.deepEqual(seenErrors, [], "no aborted-call error flashed inside the closing popover");
+	});
 });

@@ -197,7 +197,7 @@ export function reduceTracker(
 		const startedAt = startedAtBackfilled ? known!.startedAt! : existing.startedAt;
 		const hadOutput = existing.hadOutput || outputChanged || slotHasOutput;
 		const lastOutputAt = outputChanged
-			? Math.max(startedAt, now)
+			? Math.max(startedAt, existing.lastOutputAt, now)
 			: startedAtBackfilled && !existing.hadOutput
 				? startedAt
 				: Math.max(startedAt, existing.lastOutputAt);

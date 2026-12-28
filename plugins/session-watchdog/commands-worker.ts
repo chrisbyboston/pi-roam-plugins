@@ -4,7 +4,6 @@
 
 import {
 	BACKGROUND_CONTEXT,
-	type Context,
 	contribute,
 	epochNow,
 	type FacetHost,
@@ -54,6 +53,7 @@ type ActiveConversation = {
 	observation: Observation<Readonly<LiveState>> | undefined;
 	attaching: boolean;
 	attachGen: number;
+	lastAt: number;
 	timer: ReturnType<typeof setTimeout> | undefined;
 };
 
@@ -63,14 +63,14 @@ type RowsListener = (rows: readonly RunningCommand[]) => void;
  * Coordinates `LiveDoc` observations, quiet timers and viewer updates for one worker facet instance.
  * Observes a conversation's `LiveDoc` only while it has active commands, and drops everything once none remain.
  */
-class CommandsCoordinator {
+export class CommandsCoordinator {
 	#open: OpenHarness | undefined;
 	#quietAfter: number = DEFAULT_QUIET_AFTER;
 	#closed = false;
 	#conversations = new Map<ConversationId, ActiveConversation>();
 	#watchers = new Map<ConversationId, Set<RowsListener>>();
 
-	setHarness(open: OpenHarness | undefined, context: Context): void {
+	setHarness(open: OpenHarness | undefined): void {
 		if (this.#closed || this.#open === open) return;
 		const hadOpen = this.#open !== undefined;
 		if (hadOpen) this.#detachAll();
@@ -87,7 +87,7 @@ class CommandsCoordinator {
 
 		// Pick up any command already running before this facet loaded (e.g. after a plugin reload).
 		void open.durable
-			.inspect(context)
+			.inspect(BACKGROUND_CONTEXT)
 			.then((inspected) => {
 				if (this.#closed || this.#open !== open) return;
 				const seen = new Set<ConversationId>();
@@ -97,7 +97,7 @@ class CommandsCoordinator {
 				for (const id of seen) void this.#syncIfActive(id);
 			})
 			.catch((error: unknown) => {
-				if (!this.#closed && !open.closing && !context.abortSignal?.aborted) {
+				if (!this.#closed && !open.closing) {
 					reportError("session-watchdog: inspect live tasks", error, BACKGROUND_CONTEXT);
 				}
 			});
@@ -133,9 +133,10 @@ class CommandsCoordinator {
 			this.#watchers.set(conversationId, set);
 		}
 		set.add(listener);
-		listener(this.#conversations.get(conversationId)?.state.rows ?? []);
+		const conv = this.#conversations.get(conversationId);
+		listener(conv?.state.rows ?? []);
 
-		if (!this.#conversations.has(conversationId)) {
+		if (conv === undefined || (conv.observation === undefined && !conv.attaching)) {
 			void this.#syncIfActive(conversationId);
 		}
 		return () => {
@@ -185,6 +186,7 @@ class CommandsCoordinator {
 				observation: undefined,
 				attaching: false,
 				attachGen: 0,
+				lastAt: 0,
 				timer: undefined,
 			};
 			this.#conversations.set(id, conv);
@@ -256,25 +258,30 @@ class CommandsCoordinator {
 				}
 				conv.observation = obs;
 				attached = true;
-				this.#onLiveUpdate(conv.id, gen, obs.value, epochNow());
+				this.#onLiveUpdate(conv.id, gen, obs.value, queued[0]?.at ?? epochNow());
 				for (const item of queued) {
 					if (this.#conversations.get(conv.id) !== conv || conv.attachGen !== gen) break;
 					this.#onLiveUpdate(conv.id, gen, item.live, item.at);
 				}
 			})
 			.catch((error: unknown) => {
-				if (conv.attachGen === gen) conv.attaching = false;
+				if (conv.attachGen === gen) {
+					conv.attaching = false;
+					this.#maybeDrop(conv);
+				}
 				if (!this.#closed && !open.closing) {
 					reportError("session-watchdog: observe LiveDoc", error, BACKGROUND_CONTEXT);
 				}
 			});
 	}
 
-	#onLiveUpdate(id: ConversationId, gen: number, live: Readonly<LiveState>, at: number): void {
+	#onLiveUpdate(id: ConversationId, gen: number, live: Readonly<LiveState>, rawAt: number): void {
 		if (this.#closed) return;
 		const conv = this.#conversations.get(id);
 		if (conv === undefined || conv.attachGen !== gen) return;
 
+		const at = Math.max(conv.lastAt, rawAt);
+		conv.lastAt = at;
 		conv.latestLive = live;
 		if (conv.pendingStarts.size > 0) {
 			for (const slot of live.tools ?? []) {
@@ -287,6 +294,24 @@ class CommandsCoordinator {
 
 		const step = reduceTracker(conv.state, live, at, this.#quietAfter, conv.meta);
 		this.#applyStep(conv, step, at);
+
+		// Drop metadata for finished commands while another long command keeps this conversation active.
+		if (conv.meta.size > 0 || conv.fetchingMeta.size > 0) {
+			const keep = new Set<number>(conv.pendingStarts);
+			for (const slot of live.tools ?? []) {
+				if (slot.name === COMMAND_TOOL && slot.status !== "done" && slot.taskId !== undefined)
+					keep.add(slot.taskId);
+			}
+			for (const slot of live.nestedTools ?? []) {
+				if (slot.name === COMMAND_TOOL && slot.status !== "done") keep.add(slot.taskId);
+			}
+			for (const task of conv.meta.keys()) {
+				if (!keep.has(task)) conv.meta.delete(task);
+			}
+			for (const task of conv.fetchingMeta) {
+				if (!keep.has(task)) conv.fetchingMeta.delete(task);
+			}
+		}
 
 		for (const item of conv.state.byTask.values()) {
 			if ((!item.startedAtKnown || item.command === "") && !conv.fetchingMeta.has(item.task)) {
@@ -366,7 +391,14 @@ class CommandsCoordinator {
 					}
 				}
 			}
-			if (this.#closed || this.#open !== open || this.#conversations.get(conv.id) !== conv) return;
+			if (
+				this.#closed ||
+				this.#open !== open ||
+				this.#conversations.get(conv.id) !== conv ||
+				(!conv.state.byTask.has(task) && !conv.pendingStarts.has(task))
+			) {
+				return;
+			}
 			const prev = conv.meta.get(task);
 			const startedAt = prev?.startedAt ?? record?.startedAt;
 			const merged: CommandMeta = {
@@ -485,8 +517,8 @@ export function serveCommands(host: FacetHost<PiRoamPrincipal>): void {
 			async () => coordinator,
 			(value) => value.close(),
 		);
-		self.on(harness, ({ value }, ctx) => {
-			coordinator.setHarness(value, ctx);
+		self.on(harness, ({ value }) => {
+			coordinator.setHarness(value);
 		});
 		self.on(quietAfter, ({ value }) => {
 			coordinator.setQuietAfter(value);

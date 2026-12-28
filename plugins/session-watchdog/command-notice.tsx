@@ -174,15 +174,16 @@ function VisibleCommands({
 /** One shared timer while any command is running: ticks by the minute (or second under a minute). */
 function useRunningClock(running: readonly RunningCommand[]): number {
 	const clock = useContext(WatchdogClock);
-	const [, setTick] = useState(0);
+	const [tick, setTick] = useState(0);
 	const now = clock();
 	const delay = nextTickDelay(running, now);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `tick` forces re-arming when consecutive ticks share the same `delay`.
 	useEffect(() => {
 		if (delay === undefined) return undefined;
 		const timer = setTimeout(() => setTick((count) => count + 1), delay);
 		return () => clearTimeout(timer);
-	}, [delay]);
+	}, [delay, tick]);
 
 	return now;
 }
@@ -467,6 +468,7 @@ function InterruptForm({
 								withAbortSignal(abort.signal, ctx),
 							),
 						);
+						if (abort.signal.aborted) return;
 						if (sent.kind === "failed") {
 							setError(sent.error);
 							return;
@@ -479,6 +481,7 @@ function InterruptForm({
 				const result = await interruptAction.run((ctx) =>
 					stop.interrupt({ task }, withAbortSignal(abort.signal, ctx)),
 				);
+				if (abort.signal.aborted) return;
 				if (result.kind === "failed") {
 					setError(result.error);
 					return;

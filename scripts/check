@@ -84,6 +84,7 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	session-eval/test/inspect.browser.test.ts \
 	session-eval/test/subagent.browser.test.ts \
 	session-watchdog/test/tracker.property.test.ts \
+	session-watchdog/test/coordinator.test.ts \
 	session-watchdog/test/commands.e2e.test.ts \
 	session-watchdog/test/notice.test.tsx \
 	session-watchdog/test/settings-server.test.ts \
