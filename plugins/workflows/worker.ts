@@ -8,7 +8,7 @@
 
 import { execFile } from "node:child_process";
 import { type CiClient, createCliCiClient } from "@dispatch/ci/client";
-import { planOf, type Run, stepOf } from "@dispatch/workflow";
+import { over, planOf, type Run, stepOf } from "@dispatch/workflow";
 import {
 	createWorkflows,
 	type DurableApi,
@@ -25,6 +25,7 @@ import {
 	pullRequestKind,
 	qualify,
 	type RepositoryHost,
+	repositoryCatalog,
 } from "@dispatch/workflow/repository";
 import { workflows } from "@dispatch/workflow/workflows";
 import {
@@ -363,12 +364,15 @@ export default defineFacet((host) => {
 		const workflowHost: WorkflowHost = {
 			namespace: WORKFLOW_NAMESPACE,
 			get catalog() {
+				// Without a repository its kinds stay known and only the workspace is missing, so a refusal names what is wrong.
+				const { artifacts, actions, workspaces, needWorkspace } = repositoryCatalog;
 				return {
 					agents: new Set(live.roles.map((r) => r.name)),
-					actions: new Set([qualify, merge]),
+					actions: new Set<string>(actions),
 					waits: new Set<string>(),
-					artifacts: new Set([commitKind, pullRequestKind]),
-					...(live.repository === null ? {} : { workspaces: new Set(["git"]) }),
+					artifacts: new Set<string>(artifacts),
+					needWorkspace,
+					...(live.repository === null ? {} : { workspaces }),
 				};
 			},
 			get target() {
@@ -392,7 +396,7 @@ export default defineFacet((host) => {
 			},
 			// Must perform no table reads after conversation creation; Pi Roam configures model/tools/location via addAgent.
 			configureAgent: () => {},
-			readyAgent: async ({ run, step, role, context, conversationId }) => {
+			readyAgent: async ({ step, role, context, conversationId, cwd }) => {
 				const ctx = context as Context;
 				const roleSpec = live.roles.find((r) => r.name === role);
 				if (roleSpec === undefined) {
@@ -409,14 +413,8 @@ export default defineFacet((host) => {
 				}
 
 				if (known.conversations.get(key)?.name === undefined) {
-					const snap = (await open.durable.snapshot(bundle.doc, ctx))?.runs[run.id];
-					const cwd =
-						snap?.activeStep?.kind === "agent" && snap.activeStep.conversationId === conversationId
-							? snap.activeStep.cwd
-							: undefined;
-					const originKey = conversationKey(snap?.originConversationId ?? conversationId);
-					const location =
-						cwd === undefined ? undefined : await resolveStepLocation(objects, open, originKey, cwd, ctx);
+					// A new conversation works where the one that started the run does, until it is given a folder.
+					const location = cwd === undefined ? undefined : await resolveStepLocation(objects, open, key, cwd, ctx);
 					const tools = stepToolsWithFinish(roleSpec.tools);
 					const spawn = withTicks(objects.agent, "spawn");
 					if (spawn === undefined) {
@@ -459,10 +457,7 @@ export default defineFacet((host) => {
 				// Wait until ConversationSettings has reconciled model, thinking level, tools and location into Durable.
 				await open.ready(ctx);
 			},
-			handOver: async (input) =>
-				inRepository(input.run)
-					? (await repositoryFor(input.run, "git")).handOver(input)
-					: { problem: "This workflow has no workspace. One that hands over work needs `workspace: git`." },
+			handOver: async (input) => (await repositoryFor(input.run, "git")).handOver(input),
 			actions: {
 				[qualify]: {
 					run: async (input, ctx) => (await repositoryFor(input.run, "ci")).actions[qualify]!.run(input, ctx),
@@ -714,6 +709,7 @@ export default defineFacet((host) => {
 		let docWatch: Awaited<ReturnType<OpenHarness["durable"]["watchDoc"]>>;
 		let watchedHarness: OpenHarness | undefined;
 		const docListeners = new Set<() => void>();
+		const followedTasks = new Set<TaskId>();
 
 		const publishRuns = (): void => {
 			broadcastRuns(buildRunViews(lastDocState, sessionSettings.value, pauseRequests));
@@ -797,6 +793,27 @@ export default defineFacet((host) => {
 			}
 		};
 
+		/**
+		 * Gives a run a new task when its task ends before the run is over: an abort of the conversation that started it can
+		 * reach the task too, and nothing else would drive the run again.
+		 */
+		const followTasks = (open: OpenHarness, state: Readonly<WorkflowDocState>): void => {
+			for (const { taskId, run, released } of Object.values(state.runs)) {
+				if (followedTasks.has(taskId) || (over(run) && released?.done === true)) continue;
+				followedTasks.add(taskId);
+				open.durable.waitForTask(taskId, BACKGROUND_CONTEXT).then(
+					() => {
+						if (watchedHarness !== open || open.closing) return;
+						bundle.recover(open.durable, BACKGROUND_CONTEXT).catch((error: unknown) => {
+							if (!open.closing) reportError("workflows: recover a run", error, BACKGROUND_CONTEXT);
+						});
+					},
+					// The harness closed first: the next one recovers its runs as it opens.
+					() => {},
+				);
+			}
+		};
+
 		const detachDocWatch = (): void => {
 			const current = docWatch;
 			docWatch = undefined;
@@ -804,6 +821,7 @@ export default defineFacet((host) => {
 			if (current !== undefined) void current.stop();
 			for (const key of [...activePauseTrackers.keys()]) stopPauseTracker(key);
 			pauseRequests.clear();
+			followedTasks.clear();
 		};
 
 		const attachDocWatch = (open: OpenHarness | undefined): void => {
@@ -834,6 +852,7 @@ export default defineFacet((host) => {
 					docWatch = obs;
 					lastDocState = obs.value;
 					syncPauses(open, obs.value);
+					followTasks(open, obs.value);
 					publishRuns();
 					obs.start(async (call) => {
 						if (watchedHarness !== open || open.closing) return;
@@ -841,6 +860,7 @@ export default defineFacet((host) => {
 							lastDocState = call.value;
 							for (const look of [...docListeners]) look();
 							syncPauses(open, call.value);
+							followTasks(open, call.value);
 							publishRuns();
 						}
 					});

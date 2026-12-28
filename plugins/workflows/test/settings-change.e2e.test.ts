@@ -20,6 +20,7 @@ import {
 	finishes,
 	gitSync,
 	killWorker,
+	lastMessageText,
 	makeWorkflowSession,
 	PLUGIN_ROOT,
 	sendToSession,
@@ -37,13 +38,18 @@ async function setUp(
 	definition: object,
 	coder: (req: CapturedRequest, fixture: Fixture) => StandInReply,
 	repository: (fixture: Fixture) => RepositorySettings | null = ({ repoSettings }) => repoSettings,
+	started: (answer: string) => void = () => {},
 ) {
 	const fixture = await createRepoFixture();
 	t.after(() => fixture.cleanup());
 	const main = startsPlan(definition);
 	const provider = await standInProvider({
 		models: [{ id: "main-model" }, { id: "coder-model" }],
-		answer: (req) => (req.model === "main-model" ? main(req) : coder(req, fixture)),
+		answer: (req) => {
+			if (req.model !== "main-model") return coder(req, fixture);
+			if (toolResultCount(req) > 0) started(lastMessageText(req));
+			return main(req);
+		},
 	});
 	t.after(() => provider.close());
 	const server = await testServer({ plugins: [PLUGIN_ROOT] }, ctx);
@@ -96,6 +102,14 @@ async function answerRun(
 	);
 }
 
+/** Presses the pane's Stop as the owner. */
+const stopRun = async (server: TestServer, session: SessionId) =>
+	server.host.root(
+		async (call) => withTicks(await call.get(WorkflowRuns, { session }), "stop")!.stopRun({ run: "r1" }, call),
+		ctx,
+		{ principal: await owner(server, ctx) },
+	);
+
 const LANDS = {
 	description: "Change, check, merge",
 	workspace: "git",
@@ -124,7 +138,7 @@ it("pauses with the host's CI profiles when the settings name one it does not ha
 	assert.ok(!provider.requests.some(({ model }) => model === "coder-model"), "no agent worked for nothing");
 });
 
-it("stops a run whose target the settings no longer name, and cleans up once they do again", async (t) => {
+it("stops a run whose target the settings no longer name, and leaves its files where they are", async (t) => {
 	const { fixture, server, settings, session } = await setUp(t, LANDS, asksFirst);
 	const before = fixture.tip();
 	gitSync(fixture.origin, "branch", "release", "main");
@@ -137,14 +151,18 @@ it("stops a run whose target the settings no longer name, and cleans up once the
 	assert.equal(fixture.tip(), before);
 	assert.equal(gitSync(fixture.origin, "rev-parse", "release"), before, "nothing went to the other branch");
 
-	const stopped = await server.host.root(
-		async (call) => withTicks(await call.get(WorkflowRuns, { session }), "stop")!.stopRun({ run: "r1" }, call),
-		ctx,
-		{ principal: await owner(server, ctx) },
-	);
-	assert.match(stopped.message, /example\/app#main/, "Stop answers and says what the cleanup waits for");
-	const kept = gitSync(fixture.checkout, "worktree", "list");
-	assert.match(kept, /workflow\//);
+	const stopped = await stopRun(server, session);
+	assert.match(stopped.message, /left as they are, because this run belongs to example\/app#main/);
+	assert.match(gitSync(fixture.checkout, "worktree", "list"), /workflow\//);
+});
+
+it("answers Stop while the cleanup has to wait for a repository, and cleans up once there is one", async (t) => {
+	const { fixture, server, settings, session } = await setUp(t, LANDS, asksFirst);
+	await paused(server, session, /Shall I/);
+	await changeSettings(server, settings, { repository: null });
+	await killWorker(server, session);
+	const stopped = await stopRun(server, session);
+	assert.match(stopped.message, /Its cleanup waits: .*example\/app#main/);
 	await changeSettings(server, settings, { repository: fixture.repoSettings });
 	await waitForRuns(server, session, ([one]) => one?.cleaned === true, "the cleanup");
 	assert.doesNotMatch(gitSync(fixture.checkout, "worktree", "list"), /workflow\//);
@@ -230,6 +248,19 @@ it("runs a plan without a workspace in the session's own folder, with no reposit
 	assert.equal(run!.status, "finished", run!.paused?.reason);
 	assert.ok(where.includes(fixture.checkout), "it worked where the session works");
 	assert.ok(!existsSync(join(fixture.worktrees, "work")));
+});
+
+it("refuses to start a plan that needs a repository where there is none, and says what is missing", async (t) => {
+	const { workspace: _git, ...homeless } = LANDS;
+	for (const [plan, says] of [
+		[LANDS, /no git workspace/],
+		[homeless, /git\.commit needs a workspace/],
+		[{ description: "Merge", steps: [{ merge: { action: "repo.merge" } }] }, /repo\.merge needs a workspace/],
+	] as const) {
+		const answer = Promise.withResolvers<string>();
+		await setUp(t, plan, asksFirst, () => null, answer.resolve);
+		assert.match(await answer.promise, says);
+	}
 });
 
 it("keeps a run paused when its Inbox question is declined, and takes a person's answer in the pane", async (t) => {

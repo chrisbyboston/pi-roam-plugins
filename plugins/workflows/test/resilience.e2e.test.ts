@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as ctx, withTicks } from "@earendil-works/pi-roam/v1";
@@ -17,6 +17,7 @@ import {
 	answerInboxRequest,
 	configureWorkflowsInGlobal,
 	createRepoFixture,
+	gitSync,
 	makeWorkflowSession,
 	PLUGIN_ROOT,
 	sendToSession,
@@ -42,11 +43,9 @@ it("survives worker SIGKILL during a CI check and during a merge, landing the ex
 		"started",
 	);
 	const mergeReleaseFile = `${mergeStartedFile}.release`;
-	const mergeCountFile = `${mergeStartedFile}.count`;
 
 	const preReceiveHook = `#!/bin/sh
 set -eu
-echo "push" >> ${JSON.stringify(mergeCountFile)}
 echo "started" > ${JSON.stringify(mergeStartedFile)}
 i=0
 while [ ! -f ${JSON.stringify(mergeReleaseFile)} ] && [ "$i" -lt 750 ]; do
@@ -213,7 +212,10 @@ done
 	assert.ok(committedSha.length === 40, "captured committed SHA");
 	assert.equal(fixture.tip(), committedSha, "exact commit landed on main");
 	assert.equal(fixture.commitCount(), initialCount + 2, "tests + code commits landed once");
-	assert.equal(await readFile(mergeCountFile, "utf8"), "push\n", "the remote was pushed to exactly once");
+	// The killed worker's push lives on, so the next worker may push the same commit beside it. Git lets one of them in.
+	const moves = gitSync(fixture.origin, "reflog", "show", "--format=%H", "main").split("\n");
+	assert.equal(moves.length, 2, "main moved once after the fixture's first push");
+	assert.equal(moves[0], committedSha);
 });
 
 it("answers a paused run directly from the Inbox and refuses agent message_workflow as a person", async (t) => {

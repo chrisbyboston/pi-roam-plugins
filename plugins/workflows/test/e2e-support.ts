@@ -121,6 +121,8 @@ export async function createRepoFixture(options?: {
 	await mkdir(binDir, { recursive: true });
 
 	gitSync(root, "init", "--quiet", "--bare", "--initial-branch=main", origin);
+	// A bare repository keeps no log of its branches by itself; a test reads from it how often one moved.
+	gitSync(origin, "config", "core.logAllRefUpdates", "true");
 	gitSync(root, "clone", "--quiet", origin, checkout);
 	gitSync(checkout, "config", "user.name", "Workflow Test");
 	gitSync(checkout, "config", "user.email", "workflow-test@example.com");

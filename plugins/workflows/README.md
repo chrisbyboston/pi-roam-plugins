@@ -12,7 +12,7 @@ Configure **Workflows** on a place (Global or a Project). Only Admins of that pl
 - **Merge policy**: allowed actions, and required signed CI receipts and independent reviews. It always applies to the repository and base branch above (`owner/name#base`). A missing policy means nothing merges.
 - **Roles**: named agent roles (`test-lead`, `coder`, `code-reviewer`, `pr-maker`, etc.) with instructions, a model and thinking level, and an optional tools allowlist.
 
-A run belongs to the `owner/name#base` it started with. When the settings name another one, it stops with a message until they are set back. It also keeps the checkout, remote and worktrees folder it started with. The policy, required checks and trusted keys are always the current ones.
+A run belongs to the `owner/name#base` it started with. When the settings name another one, it pauses with a message until they are set back. Stopped before that, it leaves its branch and worktree where they are. It also keeps the checkout, remote and worktrees folder it started with. The policy, required checks and trusted keys are always the current ones.
 
 A plan without `workspace: git` needs no repository. Its agents work in the session's own folder.
 
