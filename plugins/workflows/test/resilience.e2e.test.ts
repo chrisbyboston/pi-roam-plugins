@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as ctx, withTicks } from "@earendil-works/pi-roam/v1";
@@ -213,6 +213,7 @@ done
 	assert.ok(committedSha.length === 40, "captured committed SHA");
 	assert.equal(fixture.tip(), committedSha, "exact commit landed on main");
 	assert.equal(fixture.commitCount(), initialCount + 2, "tests + code commits landed once");
+	assert.equal(await readFile(mergeCountFile, "utf8"), "push\n", "the remote was pushed to exactly once");
 });
 
 it("answers a paused run directly from the Inbox and refuses agent message_workflow as a person", async (t) => {
