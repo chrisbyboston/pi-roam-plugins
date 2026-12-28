@@ -1,6 +1,6 @@
 // Shared contracts of chrisbyboston.workflows:
 // - WorkflowsKind: Admin-only settings on a place (Global or Project), read by agents and people.
-// - WorkflowPauseRequest + WorkflowPauses + WorkflowPauseOutcome: Inbox requests for paused runs.
+// - WorkflowPauseRequest + WorkflowPauseOutcome: Inbox requests for paused runs.
 // - WorkflowRuns: live session runs served by the worker for the Workflows side pane.
 
 import {
@@ -31,46 +31,46 @@ import { ConversationKey, ModelChoice, ToolsAllowlist } from "@earendil-works/pi
 import { messages } from "./messages.ts";
 import { workflowsPlugin } from "./plugin.ts";
 
-/** One Git repository, and by name the CI profile of this host that checks it. */
+/** What a place says of its repository: which of this host's profiles, and what a change there must pass. */
 export const RepositorySettings = obj({
-	/** `owner/name`, as CI and policies know it. */
-	repository: str({ min: 1, max: 200 }),
-	/** The person's own checkout. Runs work in worktrees outside it. */
-	checkout: str({ min: 1, max: 1_000 }),
-	/** Git remote name (`origin` by default). */
-	remote: str({ min: 1, max: 200 }),
-	/** Target branch name (`main` by default). */
+	/** A profile of the host's `chrisbyboston.workflows.json`: where Git and CI run is the operator's to say, never a place's. */
+	profile: str({ min: 1, max: 100 }),
+	/** Target branch name. */
 	base: str({ min: 1, max: 200 }),
-	/** Folder outside `checkout` holding each run's worktrees. */
-	worktrees: str({ min: 1, max: 1_000 }),
 	/** Commands a CI receipt must show as passed (`["./scripts/check"]`). */
 	requiredChecks: arr(str({ min: 1, max: 500 })),
-	/** A profile of the host's `chrisbyboston.workflows.json`: what runs there is the operator's to say, never a place's. */
-	ciProfile: str({ min: 1, max: 100 }),
 });
 export type RepositorySettings = Static<typeof RepositorySettings>;
 
-/** One CI profile as the host's operator writes it. */
-export const CiProfile = obj({
+/** One repository profile as the host's operator writes it: everything that decides what runs on the host, and where. */
+export const HostRepository = obj({
+	/** `owner/name`, as CI and policies know it. */
+	repository: str({ min: 1, max: 200 }),
+	/** The full path of the operator's checkout. Runs work in worktrees outside it; Git runs its hooks and configuration. */
+	checkout: str({ min: 1, max: 1_000 }),
+	/** Git remote name; `origin` when left out. */
+	remote: opt(str({ min: 1, max: 200 })),
+	/** The full path of a folder outside the checkout, for the runs' worktrees. */
+	worktrees: str({ min: 1, max: 1_000 }),
 	/** The `dispatch-ci` command and its first arguments; `dispatch-ci` on PATH when left out. */
-	command: opt(arr(str({ min: 1, max: 1_000 }))),
+	ciCommand: opt(arr(str({ min: 1, max: 1_000 }))),
 	/** The full path of the CI worker's configuration. */
-	config: str({ min: 1, max: 1_000 }),
+	ciConfig: str({ min: 1, max: 1_000 }),
 	/** CI workers whose receipts count, each with its Ed25519 public keys (PEM). */
 	trustedKeys: map(arr(str({ min: 1, max: 4_000 }))),
 });
-export type CiProfile = Static<typeof CiProfile>;
+export type HostRepository = Static<typeof HostRepository>;
 
-/** This host's CI profiles, for a session's own worker. */
-export const WorkflowCiProfiles = workflowsPlugin.remote("ci-profiles", {
+/** This host's repository profiles, for a session's own worker. */
+export const WorkflowHostRepositories = workflowsPlugin.remote("host-repositories", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server({}),
 	admission: obj({}),
 	methods: {
 		find: method(
-			obj({ name: str({ min: 1, max: 100 }) }),
-			obj({ profile: union([CiProfile, nul()]), problem: union([str(), nul()]) }),
+			obj({ profile: str({ min: 1, max: 100 }) }),
+			obj({ found: union([HostRepository, nul()]), problem: union([str(), nul()]) }),
 		),
 	},
 });
@@ -103,6 +103,7 @@ export type WorkflowRole = Static<typeof WorkflowRole>;
 
 /** Partial update to a Workflows settings thing; omitted fields stay unchanged. */
 export const WorkflowsChange = obj({
+	/** Another profile or base branch drops the policy, unless `policy` brings the new one's. */
 	repository: opt(union([RepositorySettings, nul()])),
 	policy: opt(union([MergePolicy, nul()])),
 	roles: opt(arr(WorkflowRole)),
@@ -118,17 +119,31 @@ export const WorkflowsKind = workflowsPlugin.thing("settings", {
 	override: true,
 	state: {
 		repository: union([RepositorySettings, nul()]),
+		/** `owner/name#base` of the profile and base branch; `null` with no repository, or while the host lacks the profile. */
+		target: union([str(), nul()]),
+		/** The policy for this target. */
 		policy: union([MergePolicy, nul()]),
 		roles: arr(WorkflowRole),
+		/** The host's profiles an Admin may pick. */
+		profiles: arr(obj({ name: str(), repository: str() })),
 	},
 	methods: {
 		configure: method(WorkflowsChange),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["repository", "policy", "roles"], atLeast: viewer },
+		read: {
+			label: messages.message("tickRead"),
+			gives: ["repository", "target", "policy", "roles"],
+			atLeast: viewer,
+		},
 		use: { label: messages.message("tickUse"), for: "agents", gives: ["read"], atLeast: viewer },
 		// Admins only, people only: agents can never weaken merge policy, keys, or roles.
-		edit: { label: messages.message("tickEdit"), for: "people", atLeast: admin, gives: ["read", "configure"] },
+		edit: {
+			label: messages.message("tickEdit"),
+			for: "people",
+			atLeast: admin,
+			gives: ["read", "profiles", "configure"],
+		},
 	},
 	make: { atLeast: admin, for: "people" },
 	placeAtLeast: admin,
@@ -163,30 +178,13 @@ export const WorkflowPauseRequest = workflowsPlugin.request("pause", {
 	input: PauseRequestInput,
 	answer: PauseRequestAnswer,
 	answeredBy: { atLeast: participant },
+	// Raised by the session's worker, so that it can take the question back once the run has moved on.
+	raisedBy: "agents",
+	workerRaise: true,
 	notice: false,
 	title: messages.message("pauseRequestTitle"),
 	describe: ({ run, step, reason }) => `${run} (${step}): ${reason}`,
 	waiting: "Waiting for a person to answer the paused workflow",
-});
-
-/** Worker-to-server bridge for raising a paused run's Inbox request. Worker-only admission. */
-export const WorkflowPauses = workflowsPlugin.remote("pauses", {
-	version: 1,
-	params: { session: SessionId },
-	hostAddress: () => Server({}),
-	admission: obj({}),
-	methods: {
-		ask: method(
-			obj({
-				run: str({ min: 1, max: 100 }),
-				turn: int({ min: 0 }),
-				step: str({ min: 1, max: 100 }),
-				cause: str({ min: 1, max: 100 }),
-				reason: str({ max: 20_000 }),
-			}),
-			obj({ request: RequestIdSchema }),
-		),
-	},
 });
 
 /** Live outcome of a paused run's Inbox request, carrying the verified answering person's id. */

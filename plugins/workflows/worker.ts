@@ -7,11 +7,12 @@
 // - Serves `WorkflowRuns` to the Workflows side pane with live steps, evidence, reviews, pause info, and Stop.
 
 import { execFile } from "node:child_process";
-import { type CiClient, createCliCiClient } from "@dispatch/ci/client";
-import { over, planOf, type Run, stepOf } from "@dispatch/workflow";
+import { createCliCiClient } from "@dispatch/ci/client";
+import { over, type Policy, planOf, type Run, stepOf } from "@dispatch/workflow";
 import {
 	createWorkflows,
 	type DurableApi,
+	type SavedRun,
 	type WorkflowBundle,
 	type WorkflowDocState,
 	type WorkflowHost,
@@ -30,6 +31,7 @@ import {
 import { workflows } from "@dispatch/workflow/workflows";
 import {
 	agentTool,
+	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	type Context,
 	contribute,
@@ -37,6 +39,7 @@ import {
 	described,
 	forbidden,
 	invalid,
+	isChordError,
 	type JsonValue,
 	map,
 	obj,
@@ -44,6 +47,7 @@ import {
 	type PersonId,
 	type RequestId,
 	reportError,
+	SessionRequestWrites,
 	str,
 	unknown,
 	until,
@@ -92,20 +96,20 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { placeOf } from "@earendil-works/pi-roam/v1/worker/sessions";
 import {
-	type CiProfile,
+	type HostRepository,
 	type MergePolicy,
 	type PauseOutcome,
 	type RepositorySettings,
-	WorkflowCiProfiles,
+	WorkflowHostRepositories,
 	WorkflowPauseOutcome,
-	WorkflowPauses,
+	WorkflowPauseRequest,
 	type WorkflowRole,
 	WorkflowRuns,
 	type WorkflowRunView,
 	WorkflowsKind,
 } from "./contract.ts";
 import { workflowsPlugin } from "./plugin.ts";
-import { targetOf } from "./target.ts";
+import { type Question, Questions } from "./questions.ts";
 import { buildRunViews, stepToolsWithFinish, uniqueSubagentName } from "./validation.ts";
 
 /** Pi Durable API passed to `createWorkflows` strictly from Pi Roam's single host copy. */
@@ -125,8 +129,23 @@ const DURABLE_API: DurableApi = {
 	ConversationIdle,
 };
 
-/** The checkout, remote and worktrees folder each run started with: its files stay there when the settings change. */
-const RunPlaces = defineDoc<{ runs: Record<string, Pick<RepositorySettings, "checkout" | "remote" | "worktrees">> }>({
+type Place = { readonly checkout: string; readonly remote: string; readonly worktrees: string };
+
+const folders = ({ checkout, remote = "origin", worktrees }: HostRepository): Place => ({
+	checkout,
+	remote,
+	worktrees,
+});
+
+/** One question's work: `ended` once its pause has, `cancel` when this worker closes. */
+type Asking = {
+	readonly context: Context;
+	readonly cancel: () => void;
+	readonly ended: PromiseWithResolvers<void>;
+};
+
+/** The checkout, remote and worktrees folder each run started with: its files stay there when the profile changes. */
+const RunPlaces = defineDoc<{ runs: Record<string, Place> }>({
 	kind: workflowsPlugin.id("run-places"),
 	version: 1,
 	scope: "session",
@@ -182,40 +201,31 @@ function makeGhRunner(cwd: string) {
 type LiveConfig = {
 	objects: SessionObjects | undefined;
 	repository: RepositorySettings | null;
+	target: string | null;
 	policy: MergePolicy | null;
 	roles: readonly WorkflowRole[];
 };
 
-/** Stands in where a call uses no CI: cleaning up must work also when this host's CI profile is gone. */
-const NO_CI = new Proxy({} as CiClient, {
-	get: () => () => Promise.reject(new Error("workflows: this call has no CI profile")),
-});
-
 function buildRepoHost(
-	repo: RepositorySettings,
-	policy: MergePolicy | null,
-	profile: CiProfile | undefined,
+	host: HostRepository,
+	{ base, requiredChecks }: RepositorySettings,
+	place: Place,
+	policy: Policy | undefined,
 ): RepositoryHost {
 	const git: Git = runGit;
-	const ci =
-		profile === undefined
-			? NO_CI
-			: createCliCiClient({
-					configPath: profile.config,
-					...(profile.command === undefined ? {} : { command: profile.command }),
-				});
 	return createRepositoryHost({
-		repository: repo.repository,
-		checkout: repo.checkout,
-		remote: repo.remote,
-		base: repo.base,
-		worktrees: repo.worktrees,
+		repository: host.repository,
+		...place,
+		base,
 		git,
-		ci,
-		trustedKeys: profile?.trustedKeys ?? {},
-		requiredChecks: [...repo.requiredChecks],
-		...(policy === null ? {} : { policy: { ...policy, target: targetOf(repo) } }),
-		pullRequest: githubPullRequests(makeGhRunner(repo.checkout), repo.repository),
+		ci: createCliCiClient({
+			configPath: host.ciConfig,
+			...(host.ciCommand === undefined ? {} : { command: host.ciCommand }),
+		}),
+		trustedKeys: host.trustedKeys,
+		requiredChecks: [...requiredChecks],
+		...(policy === undefined ? {} : { policy }),
+		pullRequest: githubPullRequests(makeGhRunner(place.checkout), host.repository),
 	});
 }
 
@@ -239,6 +249,10 @@ function unwrapToolResult(result: ToolExecutionResult<JsonValue> | ToolPark<Json
 		.join("\n");
 	return { text, isError: result.isError === true, details: result.details };
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+const failed = (text: string) => ({ isError: true as const, output: [{ type: "text" as const, text }] });
 
 function detailStr(details: JsonValue | undefined, key: string): string | undefined {
 	if (typeof details !== "object" || details === null || Array.isArray(details)) return undefined;
@@ -268,17 +282,18 @@ export default defineFacet((host) => {
 		const live: LiveConfig = {
 			objects: undefined,
 			repository: null,
+			target: null,
 			policy: null,
 			roles: [],
 		};
 
-		/** The operator's CI profile `name`, as the host's file says it now. */
-		const ciProfile = (name: string): Promise<CiProfile> =>
+		/** The operator's repository profile `profile`, as the host's file says it now. */
+		const hostRepository = (profile: string): Promise<HostRepository> =>
 			runtime.value.host.root(async (ctx) => {
-				const profiles = await ctx.get(WorkflowCiProfiles, { session: runtime.value.session });
-				const { profile, problem } = await profiles.find({ name }, ctx);
-				if (profile === null) throw new Error(problem ?? `This host has no CI profile "${name}".`);
-				return profile;
+				const profiles = await ctx.get(WorkflowHostRepositories, { session: runtime.value.session });
+				const { found, problem } = await profiles.find({ profile }, ctx);
+				if (found === null) throw new Error(problem ?? `This host has no repository profile "${profile}".`);
+				return found;
 			}, BACKGROUND_CONTEXT);
 
 		const openHarness = async (): Promise<OpenHarness> => {
@@ -287,35 +302,30 @@ export default defineFacet((host) => {
 			return open;
 		};
 
-		/**
-		 * The repository for one call of `run`: its rules, and where it `needs` CI the host's profile, as they are now, in
-		 * the folders the run started with.
-		 */
-		const repositoryFor = async (run: Run, needs: "ci" | "git"): Promise<RepositoryHost> => {
-			const { repository, policy } = live;
+		/** The repository for one call of `run`: its rules as they are now, in the folders the run started with. */
+		const repositoryFor = async (run: Run): Promise<RepositoryHost> => {
+			const { repository, policy, target } = live;
 			if (repository === null)
 				throw new Error(
 					run.target === undefined
 						? "No repository is configured in Workflows settings for this place."
 						: `This run works on ${run.target}, but no repository is configured now. Set it back to finish or stop it.`,
 				);
+			const host = await hostRepository(repository.profile);
 			const place = (await (await openHarness()).durable.snapshot(RunPlaces, BACKGROUND_CONTEXT))?.runs[run.key];
-			return buildRepoHost(
-				{ ...repository, ...place },
-				policy,
-				needs === "ci" ? await ciProfile(repository.ciProfile) : undefined,
-			);
+			// The policy goes with the target it was read for, so the package refuses it if the profile has changed since.
+			const rules = policy === null || target === null ? undefined : { ...policy, target };
+			return buildRepoHost(host, repository, place ?? folders(host), rules);
 		};
 
 		/** Keeps `run`'s folders before its first file exists; whether this call was the first. */
 		const keepPlace = async (run: Run): Promise<boolean> => {
-			const { repository } = live;
-			if (repository === null) return false;
-			const { checkout, remote, worktrees } = repository;
+			if (live.repository === null) return false;
+			const place = folders(await hostRepository(live.repository.profile));
 			return (await openHarness()).durable.commit(async (tx) => {
 				const places = await tx.doc(RunPlaces);
 				if (places.runs[run.key] !== undefined) return false;
-				places.runs[run.key] = { checkout, remote, worktrees };
+				places.runs[run.key] = place;
 				return true;
 			}, BACKGROUND_CONTEXT);
 		};
@@ -330,10 +340,7 @@ export default defineFacet((host) => {
 			runId: string,
 			callKey: string,
 			ctx: Context,
-			via: {
-				readonly commit: <T>(write: (tx: Tx) => Promise<T>) => Promise<T>;
-				readonly ended: (task: TaskId<null>) => Promise<unknown>;
-			},
+			commit: <T>(write: (tx: Tx) => Promise<T>) => Promise<T>,
 		) => Promise<{ readonly known: boolean; readonly stopped: boolean; readonly message: string }>;
 
 		/** Resolves a folder on the session's current machine (or fallback local machine if session works nowhere). */
@@ -376,18 +383,17 @@ export default defineFacet((host) => {
 				};
 			},
 			get target() {
-				return live.repository === null ? undefined : targetOf(live.repository);
+				return live.target ?? undefined;
 			},
 			workflows: PREDEFINED_WORKFLOWS,
 			author: () => ({ kind: "agent", role: "coordinator" }),
 			// Agents can NEVER answer a paused run as a person; answers come strictly from verified Inbox requests.
 			verifyPerson: () => undefined,
-			// Asks for the CI profile already here, so a wrong name shows before any agent has worked.
 			prepareAgent: async (input) => {
 				if (!inRepository(input.run)) return;
 				const first = await keepPlace(input.run);
 				try {
-					return await (await repositoryFor(input.run, "ci")).prepareAgent(input);
+					return await (await repositoryFor(input.run)).prepareAgent(input);
 				} catch (error) {
 					// Nothing was made there, so corrected settings may still give the run another place.
 					if (first) await forgetPlace(input.run);
@@ -457,22 +463,19 @@ export default defineFacet((host) => {
 				// Wait until ConversationSettings has reconciled model, thinking level, tools and location into Durable.
 				await open.ready(ctx);
 			},
-			handOver: async (input) => (await repositoryFor(input.run, "git")).handOver(input),
+			handOver: async (input) => (await repositoryFor(input.run)).handOver(input),
 			actions: {
 				[qualify]: {
-					run: async (input, ctx) => (await repositoryFor(input.run, "ci")).actions[qualify]!.run(input, ctx),
-					confirm: async (input, ctx) =>
-						(await repositoryFor(input.run, "git")).actions[qualify]!.confirm(input, ctx),
+					run: async (input, ctx) => (await repositoryFor(input.run)).actions[qualify]!.run(input, ctx),
+					confirm: async (input, ctx) => (await repositoryFor(input.run)).actions[qualify]!.confirm(input, ctx),
 				},
 				[merge]: {
-					run: async (input, ctx) => (await repositoryFor(input.run, "git")).actions[merge]!.run(input, ctx),
-					confirm: async (input, ctx) =>
-						(await repositoryFor(input.run, "git")).actions[merge]!.confirm(input, ctx),
+					run: async (input, ctx) => (await repositoryFor(input.run)).actions[merge]!.run(input, ctx),
+					confirm: async (input, ctx) => (await repositoryFor(input.run)).actions[merge]!.confirm(input, ctx),
 				},
 			},
-			policy: async (action, input) => (await repositoryFor(input.run, "ci")).policy(action, input),
-			release: async (run, ctx) =>
-				inRepository(run) ? (await repositoryFor(run, "git")).release(run, ctx) : undefined,
+			policy: async (action, input) => (await repositoryFor(input.run)).policy(action, input),
+			release: async (run, ctx) => (inRepository(run) ? (await repositoryFor(run)).release(run, ctx) : undefined),
 		};
 
 		bundle = createWorkflows(DURABLE_API, workflowHost);
@@ -534,6 +537,15 @@ export default defineFacet((host) => {
 				digest: opt(str()),
 			}),
 			execute: async (args, api, context) => {
+				const plan = args.workflow === undefined ? args.definition : PREDEFINED_WORKFLOWS[args.workflow];
+				if (live.repository !== null && live.target === null && isRecord(plan) && plan.workspace === "git")
+					// The host lacks the profile, or has it by now; either way it says so before anything starts.
+					try {
+						await hostRepository(live.repository.profile);
+						return failed("The host's repository profile has just changed. Start again.");
+					} catch (error) {
+						return failed(error instanceof Error ? error.message : String(error));
+					}
 				const res = unwrapToolResult(await startInner.execute(args as never, api as ToolExecutionApi, context));
 				if (res.isError) return { isError: true, output: [{ type: "text", text: res.text }] };
 				const run = detailStr(res.details, "run");
@@ -625,10 +637,9 @@ export default defineFacet((host) => {
 			}),
 			structuredOutputSchema: obj({ text: str() }),
 			execute: async (args, api, context) => {
-				const { known, message } = await stopRun(args.run, String(api.taskId), context, {
-					commit: (write) => api.commit(write, context),
-					ended: (task) => api.waitForTask(task, context),
-				});
+				const { known, message } = await stopRun(args.run, String(api.taskId), context, (write) =>
+					api.commit(write, context),
+				);
 				if (!known) return { isError: true, output: [{ type: "text", text: message }] };
 				return answered({ text: message });
 			},
@@ -679,6 +690,7 @@ export default defineFacet((host) => {
 			const use = nearest === undefined ? undefined : withTicks(nearest.ref, "use");
 			if (nearest === undefined || use === undefined) {
 				live.repository = null;
+				live.target = null;
 				live.policy = null;
 				live.roles = [];
 				return {};
@@ -687,10 +699,12 @@ export default defineFacet((host) => {
 			const policy = use.policy.value;
 			const roles = use.roles.value;
 			live.repository = repo;
+			live.target = use.target.value;
 			live.policy = policy;
 			live.roles = roles;
 			const again = againAll(
 				againWhen([use.repository], (value) => JSON.stringify(value)),
+				againWhen([use.target], (value) => value),
 				againWhen([use.policy], (value) => JSON.stringify(value)),
 				againWhen([use.roles], (value) => JSON.stringify(value)),
 			);
@@ -704,7 +718,9 @@ export default defineFacet((host) => {
 
 		// Live document observation: drives both Inbox pause requests and the Workflows side pane (`WorkflowRuns`).
 		const pauseRequests = new Map<string, RequestId>();
-		const activePauseTrackers = new Map<string, () => void>();
+		/** The questions of this session not taken back yet, and the work under way on each. */
+		const questions = new Map<string, Question>();
+		const asked = new Map<string, Asking>();
 		let lastDocState: Readonly<WorkflowDocState> | undefined;
 		let docWatch: Awaited<ReturnType<OpenHarness["durable"]["watchDoc"]>>;
 		let watchedHarness: OpenHarness | undefined;
@@ -715,81 +731,99 @@ export default defineFacet((host) => {
 			broadcastRuns(buildRunViews(lastDocState, sessionSettings.value, pauseRequests));
 		};
 
-		const stopPauseTracker = (pauseKey: string): void => {
-			const cancel = activePauseTrackers.get(pauseKey);
-			if (cancel !== undefined) {
-				activePauseTrackers.delete(pauseKey);
-				cancel();
+		/**
+		 * Asks question `key` in the Inbox, takes a person's answer to the run, and withdraws it once the pause has ended,
+		 * however that happened. It is written down first, so a worker that dies in between leaves it to the next one.
+		 */
+		const ask = async (open: OpenHarness, key: string, question: Question, asking: Asking): Promise<void> => {
+			const session = runtime.value.session;
+			const { run, turn, step, cause, reason, conversation, call } = question;
+			const { context } = asking;
+			await open.durable.commit(async (tx) => {
+				(await tx.doc(Questions)).open[key] ??= question;
+			}, context);
+			const { request } = await runtime.value.host.root(
+				async (ctx) =>
+					(await ctx.get(SessionRequestWrites, { session })).raise(
+						{
+							type: WorkflowPauseRequest.name,
+							input: { run, step, cause, reason },
+							why: `Workflow ${run} paused at ${step} (${cause}) and needs a person's answer.`,
+							origin: { conversation, toolCall: `workflow:${key}` },
+							invocation: call,
+						},
+						ctx,
+					),
+				context,
+			);
+			pauseRequests.set(key, request);
+			publishRuns();
+
+			const watching = withCancel(context);
+			void asking.ended.promise.then(() => watching.cancel());
+			const outcome = await runtime.value.host
+				.root(async (ctx) => {
+					const tracker = await ctx.get(WorkflowPauseOutcome, { session, request });
+					return until(tracker.outcome, (value: PauseOutcome) => value.kind !== "open", ctx);
+				}, watching.context)
+				.catch((error: unknown) => {
+					if (watching.context.abortSignal?.aborted && !context.abortSignal?.aborted) return undefined;
+					throw error;
+				});
+			if (outcome?.kind === "resolved") {
+				const by = { kind: "person", id: outcome.person } as const;
+				const answer = { runId: run, turn, by, message: outcome.text, callKey: `request:${request}` };
+				await open.durable.commit((tx) => bundle.answer(tx, answer), context);
 			}
+
+			await asking.ended.promise;
+			await runtime.value.host
+				.root(async (ctx) => (await ctx.get(SessionRequestWrites, { session })).withdraw({ request }, ctx), context)
+				.catch((error: unknown) => {
+					// Refused: it has expired or is gone, so nobody can answer it any more.
+					if (!isChordError(error, "invalid") && !isChordError(error, "forbidden") && !isChordError(error, "gone"))
+						throw error;
+				});
+			await open.durable.commit(async (tx) => {
+				delete (await tx.doc(Questions)).open[key];
+			}, context);
+			questions.delete(key);
 		};
 
-		const ensurePauseTracker = (
-			open: OpenHarness,
-			runId: string,
-			turn: number,
-			step: string,
-			cause: string,
-			reason: string,
-		): void => {
-			const pauseKey = `${runId}:turn:${turn}`;
-			if (activePauseTrackers.has(pauseKey)) return;
-			const { context: trackCtx, cancel } = withCancel(BACKGROUND_CONTEXT);
-			activePauseTrackers.set(pauseKey, cancel);
-			const session = runtime.value.session;
-
-			void runtime.value.host
-				.root(async (rootCtx) => {
-					const pauses = await rootCtx.get(WorkflowPauses, { session });
-					const { request } = await pauses.ask({ run: runId, turn, step, cause, reason }, rootCtx);
-					if (trackCtx.abortSignal?.aborted) return;
-					pauseRequests.set(pauseKey, request);
-					publishRuns();
-
-					const tracker = await rootCtx.get(WorkflowPauseOutcome, { session, request });
-					const resolved = await until(tracker.outcome, (value: PauseOutcome) => value.kind !== "open", rootCtx);
-					if (trackCtx.abortSignal?.aborted || open.closing) return;
-					if (resolved.kind === "resolved") {
-						await open.durable.commit(
-							(tx) =>
-								bundle.answer(tx, {
-									runId,
-									turn,
-									by: { kind: "person", id: resolved.person },
-									message: resolved.text,
-									callKey: `request:${request}`,
-								}),
-							trackCtx,
-						);
-					}
-				}, trackCtx)
+		const startAsking = (open: OpenHarness, key: string, question: Question): Asking => {
+			const asking: Asking = { ...withCancel(BACKGROUND_CONTEXT), ended: Promise.withResolvers<void>() };
+			asked.set(key, asking);
+			void ask(open, key, question, asking)
 				.catch((error: unknown) => {
-					if (trackCtx.abortSignal?.aborted || open.closing || runtime.value.ending) return;
+					if (asking.context.abortSignal?.aborted || open.closing || runtime.value.ending) return;
 					if (error instanceof Error && /host is closed|released/i.test(error.message)) return;
-					reportError(`workflows: pause bridge ${pauseKey}`, error, BACKGROUND_CONTEXT);
+					reportError(`workflows: question ${key}`, error, BACKGROUND_CONTEXT);
 				})
 				.finally(() => {
-					if (activePauseTrackers.get(pauseKey) === cancel) {
-						activePauseTrackers.delete(pauseKey);
+					if (asked.get(key) === asking) {
+						asked.delete(key);
+						pauseRequests.delete(key);
 					}
-					cancel();
+					asking.cancel();
 				});
+			return asking;
 		};
 
-		const syncPauses = (open: OpenHarness, state: Readonly<WorkflowDocState> | undefined): void => {
-			const currentPaused = new Set<string>();
-			for (const saved of Object.values(state?.runs ?? {})) {
-				if (saved.run.status === "paused" && saved.run.paused !== undefined) {
-					const { turn, step, cause, reason } = saved.run.paused;
-					const pauseKey = `${saved.id}:turn:${turn}`;
-					currentPaused.add(pauseKey);
-					ensurePauseTracker(open, saved.id, turn, step, cause, reason);
-				}
+		const syncPauses = (open: OpenHarness, state: Readonly<WorkflowDocState>): void => {
+			const now = new Set<string>();
+			for (const { id, run, originConversationId, callTaskId } of Object.values(state.runs)) {
+				if (run.status !== "paused" || run.paused === undefined) continue;
+				const { turn, step, cause, reason } = run.paused;
+				const key = `${id}:turn:${turn}`;
+				now.add(key);
+				if (questions.has(key)) continue;
+				const conversation = conversationKey(originConversationId);
+				const call = String(callTaskId);
+				questions.set(key, { run: id, turn, step, cause, reason: reason.slice(0, 20_000), conversation, call });
 			}
-			for (const key of [...activePauseTrackers.keys()]) {
-				if (!currentPaused.has(key)) {
-					stopPauseTracker(key);
-					pauseRequests.delete(key);
-				}
+			for (const [key, question] of questions) {
+				const asking = asked.get(key) ?? startAsking(open, key, question);
+				if (!now.has(key)) asking.ended.resolve();
 			}
 		};
 
@@ -819,7 +853,9 @@ export default defineFacet((host) => {
 			docWatch = undefined;
 			watchedHarness = undefined;
 			if (current !== undefined) void current.stop();
-			for (const key of [...activePauseTrackers.keys()]) stopPauseTracker(key);
+			for (const { cancel } of asked.values()) cancel();
+			asked.clear();
+			questions.clear();
 			pauseRequests.clear();
 			followedTasks.clear();
 		};
@@ -849,6 +885,9 @@ export default defineFacet((host) => {
 						return;
 					}
 					if (obs === undefined) return;
+					const left = await open.durable.snapshot(Questions, BACKGROUND_CONTEXT);
+					if (watchedHarness !== open || open.closing) return void obs.stop();
+					for (const [key, question] of Object.entries(left?.open ?? {})) questions.set(key, question);
 					docWatch = obs;
 					lastDocState = obs.value;
 					syncPauses(open, obs.value);
@@ -870,32 +909,38 @@ export default defineFacet((host) => {
 			})();
 		};
 
-		/** The first moment `runId`'s cleanup fails: it is tried again until it works, which nobody can wait for. */
-		const cleanupFails = (runId: string) => {
-			const failed = Promise.withResolvers<string>();
+		/** `runId` as saved, once it is over and its cleanup has ended, or failed: that is tried again until it works. */
+		const settledRun = async (runId: string, ctx: Context) => {
+			const settled = Promise.withResolvers<SavedRun>();
 			const look = () => {
-				const why = lastDocState?.runs[runId]?.released?.lastError;
-				if (why !== undefined) failed.resolve(why);
+				const saved = lastDocState?.runs[runId];
+				if (saved === undefined || !over(saved.run)) return;
+				if (saved.released?.done === true || saved.released?.lastError !== undefined) settled.resolve(saved);
 			};
 			docListeners.add(look);
 			look();
-			return { why: failed.promise, stop: () => docListeners.delete(look) };
+			try {
+				return await awaitWithContext(settled.promise, ctx);
+			} finally {
+				docListeners.delete(look);
+			}
 		};
 
-		/** Stops `runId` for the pane or the agents' tool, and answers once it is cleaned up or that has to wait. */
-		stopRun = async (runId, callKey, ctx, { commit, ended }) => {
-			const asked = await commit((tx) => bundle.stop(tx, { runId, callKey }));
-			if (asked === undefined) return { known: false, stopped: false, message: `Unknown run: ${runId}` };
-			const cleanup = cleanupFails(runId);
-			const end = ended(asked.taskId).then(() => undefined);
-			// When the cleanup has to wait, nobody is left to hear how the task ends.
-			end.catch(() => {});
-			const waits = await Promise.race([end, cleanup.why]).finally(cleanup.stop);
-			const saved = (await (await openHarness()).durable.snapshot(bundle.doc, ctx))?.runs[runId];
-			if (saved?.run.status === "finished")
+		/** Stops `runId` for the pane or the agents' tool; "stopped" is said only of a run that left nothing to do. */
+		stopRun = async (runId, callKey, ctx, commit) => {
+			const queued = await commit((tx) => bundle.stop(tx, { runId, callKey }));
+			if (queued === undefined) return { known: false, stopped: false, message: `Unknown run: ${runId}` };
+			const { run, released } = await settledRun(runId, ctx);
+			if (released?.done !== true)
+				return {
+					known: true,
+					stopped: false,
+					message: `Run ${runId} works on nothing any more, but its cleanup waits: ${released?.lastError}`,
+				};
+			if (run.status === "finished")
 				return { known: true, stopped: false, message: `Run ${runId} had already finished.` };
-			const more = waits === undefined ? saved?.released?.report : `Its cleanup waits: ${waits}`;
-			return { known: true, stopped: true, message: `Run ${runId} stopped.${more ? ` ${more}` : ""}` };
+			const more = released.report ? ` ${released.report}` : "";
+			return { known: true, stopped: true, message: `Run ${runId} stopped.${more}` };
 		};
 
 		answerHandler = async ({ run, turn, text }, person, ctx) => {
@@ -920,10 +965,9 @@ export default defineFacet((host) => {
 			if (open === undefined || open.closing) {
 				return { stopped: false, message: "Session worker is not running." };
 			}
-			const { stopped, message } = await stopRun(runId, `ui-stop:${runId}:${Date.now()}`, ctx, {
-				commit: (write) => open.durable.commit(write, ctx),
-				ended: (task) => open.durable.waitForTask(task, ctx),
-			});
+			const { stopped, message } = await stopRun(runId, `ui-stop:${runId}:${Date.now()}`, ctx, (write) =>
+				open.durable.commit(write, ctx),
+			);
 			return { stopped, message };
 		};
 

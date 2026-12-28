@@ -8,6 +8,7 @@ import {
 	ErrorLine,
 	InputRow,
 	type MakeProps,
+	PickRow,
 	RowList,
 	RowNote,
 	type ThingSettingsProps,
@@ -20,21 +21,12 @@ import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/pr
 import { useState } from "react";
 import type { MergePolicy, RepositorySettings, WorkflowRole, WorkflowsChange, WorkflowsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { targetOf } from "./target.ts";
 import styles from "./workflows.module.css";
 
 /** What the Settings part reads (`thingPage`'s `settings.read`). */
-export const WORKFLOWS_READ = ["repository", "policy", "roles"] as const;
+export const WORKFLOWS_READ = ["repository", "target", "policy", "roles", "profiles"] as const;
 
-type RepoDraft = {
-	repository: string;
-	checkout: string;
-	remote: string;
-	base: string;
-	worktrees: string;
-	requiredChecks: string;
-	ciProfile: string;
-};
+type RepoDraft = { profile: string; base: string; requiredChecks: string };
 
 type RoleDraft = {
 	key: string;
@@ -44,43 +36,20 @@ type RoleDraft = {
 	tools: string;
 };
 
-function repoToDraft(repo: RepositorySettings | null): RepoDraft {
-	if (repo === null) {
-		return {
-			repository: "",
-			checkout: "",
-			remote: "origin",
-			base: "main",
-			worktrees: "",
-			requiredChecks: "./scripts/check",
-			ciProfile: "",
-		};
-	}
-	return {
-		repository: repo.repository,
-		checkout: repo.checkout,
-		remote: repo.remote,
-		base: repo.base,
-		worktrees: repo.worktrees,
-		requiredChecks: repo.requiredChecks.join("\n"),
-		ciProfile: repo.ciProfile,
-	};
-}
+const repoToDraft = (repo: RepositorySettings | null): RepoDraft => ({
+	profile: repo?.profile ?? "",
+	base: repo?.base ?? "main",
+	requiredChecks: repo?.requiredChecks.join("\n") ?? "./scripts/check",
+});
 
-function parseRepoDraft(draft: RepoDraft): RepositorySettings {
-	return {
-		repository: draft.repository.trim(),
-		checkout: draft.checkout.trim(),
-		remote: draft.remote.trim() || "origin",
-		base: draft.base.trim() || "main",
-		worktrees: draft.worktrees.trim(),
-		requiredChecks: draft.requiredChecks
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line.length > 0),
-		ciProfile: draft.ciProfile.trim(),
-	};
-}
+const parseRepoDraft = (draft: RepoDraft): RepositorySettings => ({
+	profile: draft.profile,
+	base: draft.base.trim() || "main",
+	requiredChecks: draft.requiredChecks
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0),
+});
 
 function parsePolicyDraft(raw: string): { readonly value: MergePolicy | null } | { readonly error: string } {
 	const trimmed = raw.trim();
@@ -145,16 +114,13 @@ export function WorkflowsSettings({
 	workspace,
 }: ThingSettingsProps<typeof WorkflowsKind, typeof WORKFLOWS_READ>) {
 	const { t } = useMessages(messages);
-	const { repository, policy, roles } = held.data;
+	const { repository, target, policy, roles } = held.data;
 	const edit = readOnly ? undefined : held.can.edit;
 	const action = useAction(held);
 	const offeredModels = useSessionModels(workspace, "new");
 	const models = offeredModels.kind === "ready" ? offeredModels.rows : undefined;
 
 	const [repoDraft, setRepoDraft] = useState<RepoDraft>(() => repoToDraft(repository));
-	const [policyDraft, setPolicyDraft] = useState<string>(() =>
-		policy === null ? "" : JSON.stringify(policy, null, 2),
-	);
 	const [roleDrafts, setRoleDrafts] = useState<RoleDraft[]>(() => roles.map(roleToDraft));
 	const [nextRoleKey, setNextRoleKey] = useState(() => roles.length + 1);
 	const [formError, setFormError] = useState<string | undefined>();
@@ -165,24 +131,11 @@ export function WorkflowsSettings({
 				<RowList>
 					<ValueRow
 						label={t("repositoryName")}
-						value={repository === null ? t("notConfigured") : `${repository.repository} (${repository.base})`}
+						value={repository === null ? t("notConfigured") : (target ?? t("profileMissing", repository.profile))}
 					/>
-					{repository === null ? null : (
-						<>
-							<ValueRow label={t("checkoutFolder")} value={repository.checkout} />
-							<ValueRow label={t("worktreesFolder")} value={repository.worktrees} />
-							<ValueRow label={t("ciProfile")} value={repository.ciProfile} />
-						</>
-					)}
 					<ValueRow
 						label={t("policyHeading")}
-						value={
-							policy === null
-								? t("noPolicy")
-								: repository === null
-									? t("notConfigured")
-									: t("policyFor", targetOf(repository))
-						}
+						value={policy === null || target === null ? t("noPolicy") : t("policyFor", target)}
 					/>
 					<ValueRow
 						label={t("rolesHeading")}
@@ -203,15 +156,6 @@ export function WorkflowsSettings({
 		void save((ctx) => edit.configure({ repository: parseRepoDraft(repoDraft) }, ctx));
 	};
 
-	const savePolicy = () => {
-		const parsed = parsePolicyDraft(policyDraft);
-		if ("error" in parsed) {
-			setFormError(parsed.error);
-			return;
-		}
-		void save((ctx) => edit.configure({ policy: parsed.value }, ctx));
-	};
-
 	const saveRoles = () => {
 		const parsed = parseRoleDrafts(roleDrafts);
 		if ("error" in parsed) {
@@ -226,38 +170,26 @@ export function WorkflowsSettings({
 			<section className={styles.section}>
 				<h3 className={styles.sectionHeading}>{t("repositoryHeading")}</h3>
 				<RowList>
-					<InputRow
+					<PickRow
+						data={{ "data-workflows-profile": repoDraft.profile }}
 						label={t("repositoryName")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, repository: value }))}
-						value={repoDraft.repository}
-					/>
-					<InputRow
-						label={t("checkoutFolder")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, checkout: value }))}
-						value={repoDraft.checkout}
-					/>
-					<InputRow
-						label={t("remoteName")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, remote: value }))}
-						value={repoDraft.remote}
+						onPick={(profile) => setRepoDraft((prev) => ({ ...prev, profile }))}
+						options={(held.data.profiles ?? []).map(({ name, repository: of }) => ({
+							value: name,
+							label: `${name} (${of})`,
+						}))}
+						placeholder={repoDraft.profile ? t("profileMissing", repoDraft.profile) : t("pickProfile")}
+						presentation="dropdown"
+						value={repoDraft.profile}
 					/>
 					<InputRow
 						label={t("baseBranch")}
 						onChange={(value) => setRepoDraft((prev) => ({ ...prev, base: value }))}
 						value={repoDraft.base}
 					/>
-					<InputRow
-						label={t("worktreesFolder")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, worktrees: value }))}
-						value={repoDraft.worktrees}
-					/>
-					<InputRow
-						label={t("ciProfile")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, ciProfile: value }))}
-						value={repoDraft.ciProfile}
-					/>
 				</RowList>
-				<RowNote>{t("ciProfileNote")}</RowNote>
+				<RowNote>{t("profileNote")}</RowNote>
+				{policy === null ? null : <RowNote>{t("policyGoes")}</RowNote>}
 				<label className={styles.fieldGroup}>
 					<span className={styles.fieldLabel}>{t("requiredChecks")}</span>
 					<textarea
@@ -289,36 +221,14 @@ export function WorkflowsSettings({
 				</div>
 			</section>
 
-			<section className={styles.section}>
-				<h3 className={styles.sectionHeading}>{t("policyHeading")}</h3>
-				<RowNote>{t("policyNote")}</RowNote>
-				<RowList>
-					<ValueRow
-						data={{ "data-workflows-target": "" }}
-						label={t("policyTarget")}
-						value={repository === null ? t("notConfigured") : targetOf(repository)}
-					/>
-				</RowList>
-				<label className={styles.fieldGroup}>
-					<span className={styles.fieldLabel}>{t("policyJson")}</span>
-					<textarea
-						className={styles.codeTextarea}
-						data-workflows-policy-input=""
-						onChange={(event) => setPolicyDraft(event.target.value)}
-						value={policyDraft}
-					/>
-				</label>
-				<div className={styles.actionsRow}>
-					<Button
-						data-workflows-save-policy=""
-						disabled={action.pending}
-						hierarchy="secondary"
-						onClick={savePolicy}
-					>
-						{t("save")}
-					</Button>
-				</div>
-			</section>
+			{/* Another target starts with no policy, and with an empty field: the old one's text must not look like its rule. */}
+			<PolicySection
+				key={target ?? ""}
+				onSave={(value) => void save((ctx) => edit.configure({ policy: value }, ctx))}
+				pending={action.pending}
+				policy={policy}
+				target={target}
+			/>
 
 			<section className={styles.section}>
 				<h3 className={styles.sectionHeading}>{t("rolesHeading")}</h3>
@@ -401,5 +311,58 @@ export function WorkflowsSettings({
 
 			<ErrorLine text={formError ?? action.error} />
 		</div>
+	);
+}
+
+function PolicySection({
+	policy,
+	target,
+	pending,
+	onSave,
+}: {
+	readonly policy: MergePolicy | null;
+	readonly target: string | null;
+	readonly pending: boolean;
+	readonly onSave: (policy: MergePolicy | null) => void;
+}) {
+	const { t } = useMessages(messages);
+	const [draft, setDraft] = useState(() => (policy === null ? "" : JSON.stringify(policy, null, 2)));
+	const [error, setError] = useState<string>();
+	return (
+		<section className={styles.section}>
+			<h3 className={styles.sectionHeading}>{t("policyHeading")}</h3>
+			<RowNote>{t("policyNote")}</RowNote>
+			<RowList>
+				<ValueRow
+					data={{ "data-workflows-target": "" }}
+					label={t("policyTarget")}
+					value={target ?? t("notConfigured")}
+				/>
+			</RowList>
+			<label className={styles.fieldGroup}>
+				<span className={styles.fieldLabel}>{t("policyJson")}</span>
+				<textarea
+					className={styles.codeTextarea}
+					data-workflows-policy-input=""
+					onChange={(event) => setDraft(event.target.value)}
+					value={draft}
+				/>
+			</label>
+			<ErrorLine text={error} />
+			<div className={styles.actionsRow}>
+				<Button
+					data-workflows-save-policy=""
+					disabled={pending}
+					hierarchy="secondary"
+					onClick={() => {
+						const parsed = parsePolicyDraft(draft);
+						setError("error" in parsed ? parsed.error : undefined);
+						if ("value" in parsed) onSave(parsed.value);
+					}}
+				>
+					{t("save")}
+				</Button>
+			</div>
+		</section>
 	);
 }

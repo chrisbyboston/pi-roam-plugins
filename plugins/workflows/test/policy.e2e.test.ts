@@ -221,7 +221,7 @@ it("enforces Admin-only settings: agents and non-Admin people cannot edit or sha
 	const workspace = await k.workspace(session);
 	const thing = await k.thingIn(workspace, "Project Workflows", {
 		repository: null,
-		policy: { allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] },
+		policy: null,
 		roles: [],
 	});
 
@@ -246,8 +246,10 @@ it("enforces Admin-only settings: agents and non-Admin people cannot edit or sha
 	await k.role(workspace, thing, { kind: "person", person: adminUser.person }, "admin");
 	assert.ok((await k.granted(adminUser, workspace, thing)).includes("configure"), "admin holds configure");
 	await k.holding(adminUser, workspace, thing, async (ref, callCtx) => {
-		await ref.configure!({ policy: null }, callCtx);
-		await until(ref.policy!, (value) => value === null, within("admin cleared policy", callCtx));
+		const model = { provider: "p", model: "m", thinking: "off" };
+		const role = { name: "coder", instructions: "", model, tools: null } as WorkflowRole;
+		await ref.configure!({ roles: [role] }, callCtx);
+		await until(ref.roles!, (value) => value.length === 1, within("the Admin's role", callCtx));
 	});
 
 	// On a real testServer, neither a non-Admin person nor a session's own agent can make WorkflowsKind.

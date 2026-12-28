@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { generateKeyPair } from "@dispatch/ci/receipt";
 import {
 	BACKGROUND_CONTEXT as ctx,
@@ -29,9 +31,10 @@ import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-
 import { owner, type TestServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import type { CapturedRequest, StandInReply } from "../../../test-support/stand-in-provider.ts";
 import {
-	type CiProfile,
+	type HostRepository,
 	type MergePolicy,
 	type RepositorySettings,
+	WorkflowHostRepositories,
 	type WorkflowRole,
 	WorkflowRuns,
 	type WorkflowRunView,
@@ -71,7 +74,7 @@ export type RepoFixture = {
 	readonly workerName: string;
 	readonly publicKeyPem: string;
 	readonly repoSettings: RepositorySettings;
-	readonly hostProfiles: Record<string, CiProfile>;
+	readonly hostProfiles: Record<string, HostRepository>;
 	readonly restorePath: () => void;
 	readonly tip: () => string;
 	readonly commitCount: () => number;
@@ -235,18 +238,17 @@ process.exit(1);
 	};
 
 	const repoSettings: RepositorySettings = {
-		repository: "example/app",
-		checkout,
-		remote: "origin",
+		profile: "app",
 		base: "main",
-		worktrees,
 		requiredChecks: ["./scripts/check"],
-		ciProfile: "local",
 	};
-	const hostProfiles: Record<string, CiProfile> = {
-		local: {
-			command: [process.execPath, CI_CLI_PATH],
-			config: ciConfigPath,
+	const hostProfiles: Record<string, HostRepository> = {
+		app: {
+			repository: "example/app",
+			checkout,
+			worktrees,
+			ciCommand: [process.execPath, CI_CLI_PATH],
+			ciConfig: ciConfigPath,
 			trustedKeys: { [workerName]: [keys.publicKeyPem] },
 		},
 	};
@@ -293,9 +295,35 @@ export async function thisDeviceOf(server: TestServer): Promise<MachineId> {
 	}, ctx);
 }
 
-/** Writes the host's CI profiles as its operator would. */
-export const writeHostProfiles = (server: TestServer, ci: Record<string, unknown>): Promise<void> =>
-	writeFile(join(server.dataDir, "chrisbyboston.workflows.json"), JSON.stringify({ ci }), { mode: 0o600 });
+/** Writes the host's repository profiles as its operator would, and waits until the server has read them. */
+export async function writeHostProfiles(server: TestServer, repositories: Record<string, unknown>): Promise<void> {
+	await writeFile(join(server.dataDir, "chrisbyboston.workflows.json"), JSON.stringify({ repositories }), {
+		mode: 0o600,
+	});
+	const session = "host-file-reader" as SessionId;
+	const limit = AbortSignal.timeout(10_000);
+	await server.host.root(
+		async (call) => {
+			const host = await call.get(WorkflowHostRepositories, { session });
+			const read = async () => {
+				for (const [profile, entry] of Object.entries(repositories)) {
+					const { found, problem } = await host.find({ profile }, call);
+					if (!isDeepStrictEqual(found, entry) && !problem?.includes("can't be used")) return false;
+				}
+				// The names it lists are those of the file as it is now.
+				const { problem } = await host.find({ profile: "?" }, call);
+				return problem?.endsWith(`It has: ${Object.keys(repositories).join(", ")}.`) === true;
+			};
+			// The server follows the file in this process: each round lets it go on.
+			while (!(await read())) {
+				limit.throwIfAborted();
+				await nextTurn();
+			}
+		},
+		ctx,
+		{ principal: { kind: "worker", session } },
+	);
+}
 
 /** Creates a WorkflowsKind settings thing in Global as Owner (Admin). */
 export async function configureWorkflowsInGlobal(

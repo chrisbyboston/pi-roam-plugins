@@ -1,36 +1,42 @@
-// The settings page in a real Chromium: a CI profile is picked by name, and the policy shows the target it applies to.
+// The settings page in a real Chromium: an Admin picks one of the host's repositories, sees the target the policy is for,
+// and is told that another target starts without one.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import { WorkflowsKind } from "../contract.ts";
+import { writeCaseProfiles } from "./settings-host.node.ts";
 
-it("offers no program to run, and derives the policy's target from the repository", async () => {
+const HOST = { checkout: "/srv/app", worktrees: "/srv/runs", ciConfig: "/srv/ci.json", trustedKeys: {} };
+
+it("picks a repository of the host, and drops the policy with its target", async () => {
 	const page = await componentPage({ as: "admin" });
+	await writeCaseProfiles({
+		app: { ...HOST, repository: "example/app" },
+		site: { ...HOST, repository: "example/site" },
+	});
 	const thing = await page.make(WorkflowsKind, {
 		name: "Workflows",
 		input: {
-			repository: {
-				repository: "example/app",
-				checkout: "/srv/app",
-				remote: "origin",
-				base: "main",
-				worktrees: "/srv/runs",
-				requiredChecks: ["./scripts/check"],
-				ciProfile: "local",
-			},
+			repository: { profile: "app", base: "main", requiredChecks: ["./scripts/check"] },
+			policy: { allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] },
 		},
 	});
 	page.show(thing);
-	const base = (await page.screen.findByLabelText("Base branch")) as HTMLInputElement;
-	const target = () => document.querySelector("[data-workflows-target]")?.textContent ?? "";
-	assert.match(target(), /example\/app#main/);
-	assert.equal(((await page.screen.findByLabelText("CI profile")) as HTMLInputElement).value, "local");
-	assert.ok(page.screen.queryByLabelText(/command|public key/i) === null, "nothing that says what runs on the host");
+	const at = <T extends Element>(name: string) => document.querySelector<T & HTMLElement>(`[data-workflows-${name}]`);
+	await waitFor(() => assert.match(at("target")?.textContent ?? "", /example\/app#main/));
+	assert.match(at<HTMLTextAreaElement>("policy-input")!.value, /repo\.merge/);
+	await page.screen.findByText(/Saving another repository or base branch removes the merge policy/);
+	assert.ok(
+		page.screen.queryByLabelText(/checkout|command|folder|key/i) === null,
+		"nothing that says what runs where",
+	);
 
-	await page.user.clear(base);
-	await page.user.type(base, "release");
-	await page.user.click(document.querySelector<HTMLElement>("[data-workflows-save-repo]")!);
-	await waitFor(() => assert.match(target(), /example\/app#release/));
+	await page.user.click(await page.screen.findByText("app (example/app)"));
+	await page.user.click(await page.screen.findByText("site (example/site)"));
+	await page.user.click(at("save-repo")!);
+	await waitFor(() => assert.match(at("target")?.textContent ?? "", /example\/site#main/));
+	assert.equal(at<HTMLTextAreaElement>("policy-input")!.value, "", "the old rule is gone from the field too");
+	assert.ok(page.screen.queryByText(/removes the merge policy/) === null);
 });

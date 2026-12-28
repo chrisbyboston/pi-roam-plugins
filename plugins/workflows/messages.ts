@@ -13,15 +13,15 @@ export const messages = workflowsPlugin.messages({
 		kindTitle: "Workflows",
 		hiddenLine: "Hidden here: sessions here and below do not run repository workflows.",
 		repositoryHeading: "Repository",
-		repositoryName: "Repository (owner/name)",
-		checkoutFolder: "Checkout folder",
-		remoteName: "Remote",
+		repositoryName: "Repository",
 		baseBranch: "Base branch",
-		worktreesFolder: "Worktrees folder",
 		requiredChecks: "Required checks (one per line)",
-		ciProfile: "CI profile",
-		ciProfileNote:
-			"The name of a CI profile of this host. Its operator writes them in chrisbyboston.workflows.json: the command, its configuration and the keys to trust.",
+		pickProfile: "Pick one",
+		profileMissing: (profile: string) => `${profile} (not on this host)`,
+		profileNote:
+			"The repositories this host offers. Whoever runs Pi here writes them in chrisbyboston.workflows.json, with their folders, CI command and trusted keys.",
+		policyGoes:
+			"Saving another repository or base branch removes the merge policy below. Nothing merges there until you write a new one.",
 		policyHeading: "Merge policy",
 		policyNote: "Without a merge policy, nothing merges.",
 		policyTarget: "Applies to",

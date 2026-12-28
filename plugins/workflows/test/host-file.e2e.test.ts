@@ -1,49 +1,60 @@
-// What a place's settings may not decide: the program that runs CI, its config and the keys it trusts are the operator's
-// (`chrisbyboston.workflows.json`), and the merge policy's target is always the repository and branch configured.
+// What a place's settings may not decide: the folder Git runs in, the program that runs CI and the keys it trusts are the
+// operator's (`chrisbyboston.workflows.json`), and the merge policy's target is always the repository and branch configured.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
-import { ids, kindServer } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as ctx, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { owner, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { WorkflowsKind } from "../contract.ts";
-import { workflowsPlugin } from "../plugin.ts";
-import workflowsServer from "../server.ts";
-import { PLUGIN_ROOT } from "./e2e-support.ts";
+import { configureWorkflowsInGlobal, PLUGIN_ROOT, piOf, writeHostProfiles } from "./e2e-support.ts";
 
-const REPOSITORY = {
+const HOST = {
 	repository: "example/app",
 	checkout: "/srv/app",
-	remote: "origin",
-	base: "main",
 	worktrees: "/srv/runs",
-	requiredChecks: ["./scripts/check"],
-	ciProfile: "local",
+	ciConfig: "/srv/ci.json",
+	trustedKeys: {},
 };
 
-it("refuses a program, a CI config, trusted keys, an option as remote and a policy target from a place's Admin", async (t) => {
-	const k = await kindServer(
-		{ name: workflowsPlugin.name, root: PLUGIN_ROOT, server: workflowsServer },
-		WorkflowsKind,
+it("lets a place's Admin pick a repository of the host, and nothing of what runs there or where", async (t) => {
+	const server = await testServer({ plugins: [PLUGIN_ROOT] }, ctx);
+	t.after(() => server.close(ctx));
+	await writeHostProfiles(server, { app: HOST, broken: { ...HOST, remote: "--upload-pack=touch /tmp/owned" } });
+	const thing = await configureWorkflowsInGlobal(server, { repository: null, policy: null, roles: [] });
+	const workspace = await piOf(server);
+	await server.host.root(
+		async (call) => {
+			const ref = withTicks(await call.get(WorkflowsKind.contract, { workspace, thing }), "edit")!;
+			const profiles = await until(ref.profiles, (some) => some.length > 0, within("the host's profiles", call));
+			assert.deepEqual(
+				profiles,
+				[{ name: "app", repository: "example/app" }],
+				"names, and nothing else of the host",
+			);
+
+			const picked = { profile: "app", base: "main", requiredChecks: ["./scripts/check"] };
+			const refused = (change: unknown, what: string, says: object) =>
+				assert.rejects(() => ref.configure(change as never, call), says, `${what} must be refused`);
+			for (const [key, value] of Object.entries({
+				repository: "example/app",
+				checkout: "/home/ann/trap",
+				remote: "origin",
+				worktrees: "/srv/elsewhere",
+				ciCommand: ["touch", "/tmp/owned"],
+				ciConfig: "/srv/other.json",
+				trustedKeys: {},
+			}))
+				await refused({ repository: { ...picked, [key]: value } }, key, { code: "invalid" });
+			await refused({ repository: { ...picked, profile: "nope" } }, "an unknown profile", /It has: app, broken/);
+			await refused({ repository: { ...picked, profile: "broken" } }, "an option as remote", /name of a Git remote/);
+			await refused({ policy: { target: "other/repo#main", allows: ["repo.merge"], requires: [] } }, "a target", {
+				code: "invalid",
+			});
+			await refused({ policy: { allows: ["repo.merge"], requires: [] } }, "a policy for nothing", /pick one first/);
+			await ref.configure({ repository: picked, policy: { allows: ["repo.merge"], requires: [] } }, call);
+			assert.equal(ref.target.value, "example/app#main");
+		},
 		ctx,
+		{ principal: await owner(server, ctx) },
 	);
-	t.after(() => k.close());
-	const place = await k.workspace(ids.session("s-host"));
-	const thing = await k.thingIn(place, "Workflows", {});
-	const ada = await k.person("Ada", place);
-	await k.role(place, thing, { kind: "person", person: ada.person }, "admin");
-	const old = { ciConfigPath: "/srv/ci.json", trustedKeys: {} };
-	await k.holding(ada, place, thing, async (ref, call) => {
-		const configure = (change: unknown) => ref.configure!(change as never, call);
-		const refused = async (change: unknown, what: string) =>
-			assert.rejects(() => configure(change), { code: "invalid" }, `${what} must be refused`);
-		// Each on its own beside an otherwise complete repository, in the shape before the host file and after it.
-		const { ciProfile: _profile, ...before } = REPOSITORY;
-		await refused({ repository: { ...before, ...old, ciCommand: ["touch", "/tmp/owned"] } }, "a program");
-		await refused({ repository: { ...before, ...old } }, "a CI config path");
-		await refused({ repository: { ...REPOSITORY, ciCommand: ["touch"] } }, "a program beside a profile");
-		await refused({ repository: { ...REPOSITORY, trustedKeys: {} } }, "trusted keys beside a profile");
-		await refused({ repository: { ...REPOSITORY, remote: "--upload-pack=touch /tmp/owned" } }, "an option as remote");
-		await refused({ policy: { target: "other/repo#main", allows: ["repo.merge"], requires: [] } }, "a typed target");
-		await configure({ repository: REPOSITORY, policy: { allows: ["repo.merge"], requires: [] } });
-	});
 });

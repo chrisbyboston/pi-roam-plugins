@@ -7,7 +7,7 @@ import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type {
-	CiProfile,
+	HostRepository,
 	MergePolicy,
 	RepositorySettings,
 	WorkflowCiView,
@@ -43,24 +43,23 @@ export function validateWorkflowsChange(change: WorkflowsChange): string | undef
 	return undefined;
 }
 
-/** Validates repository settings. */
+/** Validates what a place says of its repository. */
 export function validateRepositorySettings(repo: RepositorySettings): string | undefined {
-	if (!REPO_RE.test(repo.repository)) {
-		return "repository must be owner/name (letters, digits, ., _, -).";
-	}
-	if (!repo.checkout.trim()) return "checkout folder is required.";
-	// Git reads a remote that starts with a dash as an option, and some options run a program.
-	if (!REMOTE_RE.test(repo.remote)) return "remote must be the name of a Git remote, such as origin.";
+	if (!repo.profile.trim()) return "pick one of this host's repository profiles.";
 	if (!repo.base.trim()) return "base branch is required.";
-	if (!repo.worktrees.trim()) return "worktrees folder is required.";
-	if (!repo.ciProfile.trim()) return "a CI profile is required: the name of one of this host's.";
 	return undefined;
 }
 
-/** Why the operator's CI profile can't be used, or nothing. */
-export function ciProfileProblem({ command, config, trustedKeys }: CiProfile): string | undefined {
-	if (command?.length === 0) return "command must name a program, or be left out";
-	if (!isAbsolute(config)) return "config must be a full path";
+/** Why the operator's repository profile can't be used, or nothing. */
+export function hostRepositoryProblem(profile: HostRepository): string | undefined {
+	const { repository, remote, ciCommand, trustedKeys } = profile;
+	if (!REPO_RE.test(repository)) return "repository must be owner/name";
+	// Git reads a remote that starts with a dash as an option.
+	if (remote !== undefined && !REMOTE_RE.test(remote))
+		return "remote must be the name of a Git remote, such as origin";
+	for (const path of ["checkout", "worktrees", "ciConfig"] as const)
+		if (!isAbsolute(profile[path])) return `${path} must be a full path`;
+	if (ciCommand?.length === 0) return "ciCommand must name a program, or be left out";
 	for (const [worker, keys] of Object.entries(trustedKeys))
 		if (keys.length === 0 || keys.some((pem) => !pem.includes("BEGIN PUBLIC KEY")))
 			return `trustedKeys of ${worker} must be a list of PEM public keys`;

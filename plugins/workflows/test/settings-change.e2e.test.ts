@@ -5,12 +5,19 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { generateKeyPair } from "@dispatch/ci/receipt";
-import { BACKGROUND_CONTEXT as ctx, Request, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
-import { owner, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import {
+	BACKGROUND_CONTEXT as ctx,
+	Request,
+	type RequestId,
+	type SessionId,
+	until,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { RequestOutcomeOf } from "@earendil-works/pi-roam/v1/server";
+import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { type CapturedRequest, type StandInReply, standInProvider } from "../../../test-support/stand-in-provider.ts";
-import { type RepositorySettings, WorkflowCiProfiles, WorkflowRuns } from "../contract.ts";
+import { type RepositorySettings, WorkflowRuns, WorkflowsKind } from "../contract.ts";
 import {
 	allMessagesText,
 	calls,
@@ -23,6 +30,7 @@ import {
 	lastMessageText,
 	makeWorkflowSession,
 	PLUGIN_ROOT,
+	piOf,
 	sendToSession,
 	startsPlan,
 	toolResultCount,
@@ -39,14 +47,22 @@ async function setUp(
 	coder: (req: CapturedRequest, fixture: Fixture) => StandInReply,
 	repository: (fixture: Fixture) => RepositorySettings | null = ({ repoSettings }) => repoSettings,
 	started: (answer: string) => void = () => {},
+	{ starts = true } = {},
 ) {
 	const fixture = await createRepoFixture();
 	t.after(() => fixture.cleanup());
 	const main = startsPlan(definition);
+	/** A script the main agent runs at its next message. */
+	const agent: { runs?: string } = {};
 	const provider = await standInProvider({
 		models: [{ id: "main-model" }, { id: "coder-model" }],
 		answer: (req) => {
 			if (req.model !== "main-model") return coder(req, fixture);
+			if (agent.runs !== undefined) {
+				const code = agent.runs;
+				delete agent.runs;
+				return calls("codemode", { code });
+			}
 			if (toolResultCount(req) > 0) started(lastMessageText(req));
 			return main(req);
 		},
@@ -58,13 +74,26 @@ async function setUp(
 	await writeHostProfiles(server, fixture.hostProfiles);
 	const settings = await configureWorkflowsInGlobal(server, {
 		repository: repository(fixture),
-		policy: { allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] },
+		policy: repository(fixture) === null ? null : { allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] },
 		roles: [{ name: "coder", instructions: "Work.", model: coderModel!, tools: ["bash"] }],
 	});
 	const session = await makeWorkflowSession(server, "Settings", mainModel!, fixture.checkout);
-	await sendToSession(server, session, "Go.", "go-1");
-	return { fixture, provider, server, settings, session };
+	if (starts) await sendToSession(server, session, "Go.", "go-1");
+	return { fixture, provider, server, settings, session, agent };
 }
+
+/** How question `request` ended, once it has. */
+const endOf = (server: TestServer, request: RequestId) =>
+	server.host.root(async (root) => {
+		const { outcome } = await root.get(RequestOutcomeOf, { request });
+		return until(outcome, ({ kind }) => kind !== "open", within("the question to end", root));
+	}, ctx);
+
+/** The run paused on "Shall I?", with its question in the Inbox. */
+const asked = async (server: TestServer, session: SessionId) => {
+	const [run] = await waitForRuns(server, session, ([one]) => one?.paused?.request != null, "the question", 25_000);
+	return { run: run!, turn: run!.paused!.turn, request: run!.paused!.request! };
+};
 
 const paused = async (server: TestServer, session: SessionId, reason: RegExp) => {
 	const [run] = await waitForRuns(
@@ -128,13 +157,15 @@ const asksFirst = (req: CapturedRequest): StandInReply =>
 			? finishes("done", "Changed.")
 			: finishes("blocked", "Shall I?");
 
-it("pauses with the host's CI profiles when the settings name one it does not have", async (t) => {
-	const { provider, server, session } = await setUp(t, LANDS, asksFirst, ({ repoSettings }) => ({
-		...repoSettings,
-		ciProfile: "elsewhere",
-	}));
-	const run = await paused(server, session, /elsewhere/);
-	assert.match(run.paused!.reason, /This host has no CI profile "elsewhere"\. It has: local\./);
+it("refuses to start in a repository the host no longer offers, and names those it does", async (t) => {
+	const answer = Promise.withResolvers<string>();
+	const { fixture, provider, server, session, agent } = await setUp(t, LANDS, asksFirst, undefined, answer.resolve, {
+		starts: false,
+	});
+	await writeHostProfiles(server, { other: fixture.hostProfiles.app });
+	agent.runs = `return await tools.chrisbyboston__workflows__settings__start(${JSON.stringify({ definition: LANDS, request: "Do it." })});`;
+	await sendToSession(server, session, "Go.", "go-1");
+	assert.match(await answer.promise, /This host has no repository profile \\?"app\\?"\. It has: other\./);
 	assert.ok(!provider.requests.some(({ model }) => model === "coder-model"), "no agent worked for nothing");
 });
 
@@ -162,20 +193,21 @@ it("answers Stop while the cleanup has to wait for a repository, and cleans up o
 	await changeSettings(server, settings, { repository: null });
 	await killWorker(server, session);
 	const stopped = await stopRun(server, session);
-	assert.match(stopped.message, /Its cleanup waits: .*example\/app#main/);
+	assert.match(stopped.message, /cleanup waits: .*example\/app#main/);
+	assert.equal(stopped.stopped, false, "a run whose cleanup waits is not reported as stopped");
 	await changeSettings(server, settings, { repository: fixture.repoSettings });
 	await waitForRuns(server, session, ([one]) => one?.cleaned === true, "the cleanup");
 	assert.doesNotMatch(gitSync(fixture.checkout, "worktree", "list"), /workflow\//);
 });
 
-it("finishes a run in the folders it started with after the settings name others", async (t) => {
-	const { fixture, server, settings, session } = await setUp(t, LANDS, asksFirst);
+it("finishes a run in the folders it started with after the host file names others", async (t) => {
+	const { fixture, server, session } = await setUp(t, LANDS, asksFirst);
 	const { turn } = (await paused(server, session, /Shall I/)).paused!;
 	const elsewhere = join(fixture.root, "second");
 	gitSync(fixture.root, "clone", "--quiet", "--origin", "upstream", fixture.origin, elsewhere);
-	await changeSettings(server, settings, {
-		repository: {
-			...fixture.repoSettings,
+	await writeHostProfiles(server, {
+		app: {
+			...fixture.hostProfiles.app,
 			checkout: elsewhere,
 			remote: "upstream",
 			worktrees: join(fixture.root, "other-runs"),
@@ -193,25 +225,9 @@ it("finishes a run in the folders it started with after the settings name others
 it("believes the keys and follows the policy of now, not of when the run started", async (t) => {
 	const { fixture, server, settings, session } = await setUp(t, LANDS, asksFirst);
 	const before = fixture.tip();
-	const local = fixture.hostProfiles.local!;
 	const trusts = async (publicKey: string) => {
 		const trustedKeys = { [fixture.workerName]: [publicKey] };
-		await writeHostProfiles(server, { local: { ...local, trustedKeys } });
-		const limit = AbortSignal.timeout(10_000);
-		await server.host.root(
-			async (call) => {
-				const profiles = await call.get(WorkflowCiProfiles, { session });
-				// Asked again until the server, which follows the file in this process, has read it.
-				for (;;) {
-					const { profile } = await profiles.find({ name: "local" }, call);
-					if (profile?.trustedKeys[fixture.workerName]?.[0] === publicKey) return;
-					limit.throwIfAborted();
-					await nextTurn();
-				}
-			},
-			ctx,
-			{ principal: { kind: "worker", session } },
-		);
+		await writeHostProfiles(server, { app: { ...fixture.hostProfiles.app, trustedKeys } });
 	};
 	const first = (await paused(server, session, /Shall I/)).paused!;
 	await trusts(generateKeyPair().publicKeyPem);
@@ -262,6 +278,62 @@ it("refuses to start a plan that needs a repository where there is none, and say
 		assert.match(await answer.promise, says);
 	}
 });
+
+it("drops the merge policy when another target is saved, unless a new one comes with it", async (t) => {
+	const { fixture, server, settings } = await setUp(t, LANDS, asksFirst);
+	const workspace = await piOf(server);
+	const principal = await owner(server, ctx);
+	const policy = () =>
+		server.host.root(
+			async (call) => {
+				const ref = await call.get(WorkflowsKind.contract, { workspace, thing: settings });
+				return withTicks(ref, "read")!.policy.value;
+			},
+			ctx,
+			{ principal },
+		);
+	const repository = fixture.repoSettings;
+	await changeSettings(server, settings, { repository: { ...repository, requiredChecks: ["./bin/check"] } });
+	assert.notEqual(await policy(), null, "the same target keeps its policy");
+	await changeSettings(server, settings, { repository: { ...repository, base: "release" } });
+	assert.equal(await policy(), null, "a rule for main is no rule for release");
+	const rule = { allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] };
+	await changeSettings(server, settings, { repository, policy: rule });
+	assert.deepEqual(await policy(), rule);
+});
+
+for (const [how, end] of [
+	[
+		"an answer in the pane",
+		async ({ server, session }, { turn }) => {
+			await answerRun(server, session, turn, "Go ahead", "owner");
+			// Whatever this worker had not done yet is the next one's to do.
+			await killWorker(server, session);
+			await waitForRuns(server, session, ([one]) => one?.paused === null, "the run to go on");
+		},
+	],
+	["Stop", async ({ server, session }) => void (await stopRun(server, session))],
+	[
+		"a new plan",
+		async ({ server, session, agent }, { run }) => {
+			const plan = {
+				run: "r1",
+				base: run.planDigest,
+				definition: { ...LANDS, description: "Another" },
+				reason: "Better.",
+			};
+			agent.runs = `return await tools.chrisbyboston__workflows__settings__change_plan(${JSON.stringify(plan)});`;
+			await sendToSession(server, session, "Change the plan.", "replan-1");
+			await waitForRuns(server, session, ([one]) => one?.paused?.turn !== run.paused!.turn, "the pause to end");
+		},
+	],
+] as [string, (pi: Awaited<ReturnType<typeof setUp>>, question: Awaited<ReturnType<typeof asked>>) => Promise<void>][])
+	it(`takes the question out of the Inbox after ${how}`, async (t) => {
+		const pi = await setUp(t, LANDS, asksFirst);
+		const question = await asked(pi.server, pi.session);
+		await end(pi, question);
+		assert.equal((await endOf(pi.server, question.request)).kind, "closed");
+	});
 
 it("keeps a run paused when its Inbox question is declined, and takes a person's answer in the pane", async (t) => {
 	const { server, session } = await setUp(t, LANDS, asksFirst);

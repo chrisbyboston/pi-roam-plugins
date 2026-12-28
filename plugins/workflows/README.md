@@ -4,35 +4,79 @@
 
 Runs shared `@dispatch/workflow` definitions (including `@dispatch/workflow/workflows/coding.yaml`) in Pi Roam sessions on Pi Roam's single Pi Durable instance, with verified `@dispatch/ci` receipts, independent code review, target merge policies, Inbox answers for paused runs, real step subagents, and a session side pane.
 
-## Settings
+## Set it up
 
-Configure **Workflows** on a place (Global or a Project). Only Admins of that place can create, edit, hide, or remove the settings; agents running in sessions can read them to run workflows, never change them.
+You need Linux with `bwrap` and `git`, Node.js 24.22.1 or later, `gh` signed in as the user Pi runs as, and push access to the repository.
 
-- **Repository**: `owner/name`, checkout folder, remote (`origin`), base branch (`main`), worktrees folder outside the checkout, required CI checks, and the name of one of the host's CI profiles.
-- **Merge policy**: allowed actions, and required signed CI receipts and independent reviews. It always applies to the repository and base branch above (`owner/name#base`). A missing policy means nothing merges.
-- **Roles**: named agent roles (`test-lead`, `coder`, `code-reviewer`, `pr-maker`, etc.) with instructions, a model and thinking level, and an optional tools allowlist.
+**1. Install the plugin** (once the two packages are published):
 
-A run belongs to the `owner/name#base` it started with. When the settings name another one, it pauses with a message until they are set back. Stopped before that, it leaves its branch and worktree where they are. It also keeps the checkout, remote and worktrees folder it started with. The policy, required checks and trusted keys are always the current ones.
+```sh
+pi-roam plugin install ./plugins/workflows --yes
+```
 
-A plan without `workspace: git` needs no repository. Its agents work in the session's own folder.
+**2. Make a CI worker.** The repository needs an executable `./scripts/check`.
 
-## CI profiles of the host
+```sh
+mkdir -p ~/.local/share/workflows-ci && cd ~/.local/share/workflows-ci
+dispatch-ci keygen --out worker.key   # prints publicKeyPem, for step 3
+cat > config.json <<'END'
+{
+  "worker": "my-worker",
+  "state": "./state",
+  "keyFile": "./worker.key",
+  "repositories": [{ "name": "owner/app", "check": "./scripts/check" }],
+  "tools": {},
+  "timeoutMs": 600000,
+  "maxAttempts": 2
+}
+END
+```
 
-Which program checks a commit, and whose receipts count, is decided by whoever runs Pi on the machine, not by a project's Admin. They write `chrisbyboston.workflows.json` in this Pi's config folder (`~/.config/pi/server/<name>/`), or in the device policy's folder, which wins for the same name:
+**3. Offer the repository on this host.** Write `chrisbyboston.workflows.json` in this Pi's config folder, `~/.config/pi/server/<name>/`:
 
 ```jsonc
 {
-  "ci": {
-    "local": {
-      "command": ["dispatch-ci"], // left out: dispatch-ci on PATH
-      "config": "/home/me/.local/share/dispatch-ci/config.json",
+  "repositories": {
+    "app": {
+      "repository": "owner/app",
+      "checkout": "/home/me/src/app",
+      "remote": "origin", // left out: origin
+      "worktrees": "/home/me/workflow-runs", // outside the checkout
+      "ciCommand": ["dispatch-ci"], // left out: dispatch-ci on PATH
+      "ciConfig": "/home/me/.local/share/workflows-ci/config.json",
       "trustedKeys": { "my-worker": ["-----BEGIN PUBLIC KEY-----\n…\n-----END PUBLIC KEY-----\n"] }
     }
   }
 }
 ```
 
-An edit applies at once. `pi-roam config check` reports a profile that can't be used. An agent with a shell on this machine as the same user can edit this file; the device policy's folder is the place it can't write.
+An edit applies at once. `pi-roam config check` reports a profile that can't be used.
+
+**4. Add the settings.** In the Settings of a project, or of Global, add **Workflows** and save each part:
+
+- **Repository**: pick `app (owner/app)`, the base branch and the required checks (`./scripts/check`).
+- **Merge policy**: without one, nothing merges. For `coding`:
+
+  ```json
+  {
+    "allows": ["repo.merge"],
+    "requires": [{ "receipt": "ci.qualify" }, { "review": "code-reviewer", "independent": true }]
+  }
+  ```
+
+- **Roles**: `coding` needs `test-lead`, `coder`, `code-reviewer` and `pr-maker`, each with a model. The tools field takes names such as `read, edit, write, bash`; left blank, a role gets them all. `pr-maker` pushes the branch and opens the pull request, so say so in its instructions.
+
+**5. Run it.** In a session of that project, ask: *Run the coding workflow: add a seat limit.* Open **+ → Workflows** to follow it.
+
+## Who decides what
+
+- **Whoever runs Pi on the machine** writes the host file: the folders Git runs in, the CI command and the trusted keys. All of that runs as Pi's user. The device policy's folder can hold the file too, and wins for the same name. An agent with a shell as the same user can edit the file in the Pi's own folder, but not that one.
+- **A place's Admins** pick a repository, base branch, required checks, policy and roles. Agents can never change them.
+- **The merge policy belongs to one target**, such as `owner/app#main`. Saving another repository or base branch removes it, unless a new policy comes with it.
+
+A run belongs to the target it started with. When the settings name another one, it pauses with a message until they are set back. Stopped before that, it leaves its branch and worktree where they are. It also keeps the checkout, remote and worktrees folder it started with. The policy, required checks and trusted keys are always the current ones.
+
+A plan without `workspace: git` needs no repository. Its agents work in the session's own folder.
 
 ## Agent Tools
 
@@ -46,5 +90,5 @@ Exposed under the `chrisbyboston__workflows__settings` code-mode namespace (main
 
 ## Inbox & Side Pane
 
-- Paused runs raise a Pi Roam request (`chrisbyboston.workflows.pause`) in the Inbox. A verified person's answer goes straight to the run with no agent in between.
+- Paused runs raise a Pi Roam request (`chrisbyboston.workflows.pause`) in the Inbox. A verified person's answer goes straight to the run with no agent in between. The question goes away when the run moves on without it.
 - Open **+ → Workflows** (or run the **Workflows** command) in a session to view each run's request, steps, exact revisions, step subagent tabs, CI receipts and evidence, review findings, and a **Stop** button. A paused run always has an answer field here, also after its Inbox question was declined or expired.
