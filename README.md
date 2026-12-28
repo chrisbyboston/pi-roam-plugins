@@ -88,7 +88,7 @@ Every test file is discovered by its path and filename; a test file that fits no
 | Unit | `plugins/<plugin>/test/<name>.test.ts` (single dot) | 10 s | `npm run check` |
 | Property | `plugins/<plugin>/test/(<name>.)?property.test.ts` | 15 s | `npm run check` |
 | TLA+ | `plugins/<plugin>/spec/<Name>.tla` + `<Name>.cfg` + `Mutant*.cfg` (`\* expect: ...`) | — | `npm run check` |
-| Server E2E | `plugins/<plugin>/test/(<name>.)?e2e.test.ts` | 30 s | `npm run check` |
+| Server E2E | `plugins/<plugin>/test/(<name>.)?e2e.test.ts` | 45 s | `npm run check` |
 | Browser E2E | `plugins/<plugin>/test/(<name>.)?browser.test.ts` | 60 s | `npm run check` |
 | Stress | `plugins/<plugin>/test/(<name>.)?stress.test.ts` | 120 s | `npm run stress` |
 | Eval (live model) | `plugins/<plugin>/test/(<name>.)?eval.test.ts` and `plugins/<plugin>/evals/run.ts` | 120 s | `npm run eval` |

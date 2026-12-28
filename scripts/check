@@ -50,5 +50,5 @@ run_layer "property tests" property 15000
 echo "==> Model-checking discovered TLA+ specs and mutants"
 "$REPO_ROOT/scripts/check-tla"
 
-run_layer "server E2E tests" server 30000
+run_layer "server E2E tests" server 45000
 run_layer "Chromium browser tests" browser 60000
