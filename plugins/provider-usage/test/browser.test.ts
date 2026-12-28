@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, callerKeyOf, type PersonId, sessionOf, until, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
 import { CredentialSignIn, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { builtInKindOf, SessionModels } from "@earendil-works/pi-roam/v1/providers";
@@ -62,8 +63,10 @@ async function addApiKeyProvider(
 }
 
 test("browser e2e: usage stays beside the account on desktop, phone and Duo; chip and command open the modal", async () => {
+	let asked = 0;
 	const mockUpstream = createServer((req, res) => {
 		if (req.url === "/api/v1/key") {
+			asked += 1;
 			res.writeHead(200, { "content-type": "application/json" }).end(
 				JSON.stringify({
 					data: {
@@ -151,6 +154,14 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 		assert.match(modalText, /10% left/);
 		assert.doesNotMatch(modalText, /test@example|ABC123/);
 		assert.match(modalText, /Google/);
+
+		// Refresh asks the provider again (pressed until the cache's gap between refreshes is over).
+		const before = asked;
+		for (let tries = 0; asked === before && tries < 30; tries += 1) {
+			await browser.click("[data-provider-usage-refresh]");
+			await sleep(500);
+		}
+		assert.ok(asked > before, "Refresh asked OpenRouter again");
 
 		// Close with Escape.
 		await browser.escape();

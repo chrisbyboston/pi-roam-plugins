@@ -40,12 +40,12 @@ export function UsageModalRoute({ close }: ModalRouteProps<undefined>) {
 		return () => clearInterval(timer);
 	}, []);
 
-	const busy = refreshAction.busy || snapshot?.refreshing === true;
+	const busy = refreshAction.pending || snapshot?.refreshing === true;
 
 	const onRefresh = () => {
 		if (held.kind !== "ready") return;
-		const ref = held.held.ref;
-		void refreshAction.run((ctx) => ref.refresh({ force: true }, ctx));
+		const { plain } = held.held;
+		void refreshAction.run((ctx) => plain.refresh({ force: true }, ctx));
 	};
 
 	const supported = (snapshot?.providers ?? []).filter((p) => p.status !== "unsupported");
