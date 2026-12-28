@@ -530,6 +530,34 @@ test("e2e: deleting the MCP server while the first sign-in is held at publish si
 	await eventually(() => !slack.signedIn().includes("Dotterel"), "uncommitted grant revoked at Slack");
 });
 
+test("e2e: serverGone during a concurrent token renewal revokes the renewed grant rather than the stale one", async (t) => {
+	const dotterel = await freshProject(t, "GoneRefresh");
+	slack.now.rotateMs = 1_000;
+	await signIn(dotterel, DOTTEREL);
+	slack.now.rotateMs = 43_200_000;
+	const [initialToken] = [...slack.access.keys()];
+	assert.ok(initialToken !== undefined);
+	const { thing: mcpThing } = await serverIn(dotterel.workspace);
+
+	const vault = slowVault();
+	let renewed: string | null = null;
+	try {
+		const refreshing = tokenOf(dotterel);
+		await vault.stored;
+		// Start `serverGone` (reads stale grant in `heldBy`) and immediately let `freshToken` commit the renewed grant.
+		const gone = server.host.root(
+			async (root) => (await root.get(SignIns, {})).serverGone({ account: dotterel.thing, server: mcpThing }, root),
+			ctx,
+		);
+		vault.answer();
+		[renewed] = await Promise.all([refreshing, gone]);
+	} finally {
+		vault.restore();
+	}
+	assert.equal(await tokenOf(dotterel), null, "account signed out by serverGone");
+	assert.ok(renewed !== null && renewed !== initialToken, "freshToken committed a renewed grant before serverGone");
+	assert.equal(slack.access.has(renewed), false, "renewed grant must be revoked at Slack, not left live");
+});
 
 test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async (t) => {
 	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
