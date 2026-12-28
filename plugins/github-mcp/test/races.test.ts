@@ -55,8 +55,8 @@ const signIn = (account: AccountId, login: string, caller: Context = ctx) =>
 		async (root) => (await root.get(SignIns, {})).signIn({ account, token: tokenOf(login) }, root),
 		caller,
 	);
-const signOut = (account: AccountId) =>
-	server.host.root(async (root) => (await root.get(SignIns, {})).signOut({ account }, root), ctx);
+const signOut = (account: AccountId, caller: Context = ctx) =>
+	server.host.root(async (root) => (await root.get(SignIns, {})).signOut({ account }, root), caller);
 
 /** Runs `change` as late as race `round` has it: finer than a timer. */
 const later = async <T>(round: number, change: () => Promise<T>): Promise<T> => {
@@ -179,6 +179,50 @@ test("e2e: the MCP server deleted before the vault answers a sign-in, it is refu
 	assert.equal(await agreed(account), "bob");
 	await deleteAccount(account);
 	assert.deepEqual(await servers(), before);
+});
+
+test("e2e: the MCP server's deletion committed before the vault answers, the sign-in is refused at once", async () => {
+	const account = await addAccount(server, owner, pi);
+	const before = await servers();
+	for (let round = 0; round < ROUNDS / 4; round += 1) {
+		const vault = slowVault();
+		try {
+			const signingIn = signIn(account, "ada");
+			await vault.stored;
+			const [made] = (await servers()).filter((thing) => !before.includes(thing));
+			await (await store()).remove({ thing: made!, workspace: pi }, ctx);
+			// The plugin may not have heard of it yet.
+			vault.answer();
+			await refused(signingIn, "invalid", "serverDeleted");
+		} finally {
+			vault.restore();
+		}
+		assert.equal(await agreed(account), undefined, `round ${round}`);
+	}
+	await deleteAccount(account);
+});
+
+test("e2e: a sign-out whose caller leaves at any step takes the token along, or leaves the account signed in", async () => {
+	const account = await addAccount(server, owner, pi);
+	for (let round = 0; round < ROUNDS; round += 1) {
+		await signIn(account, "ada");
+		const caller = new AbortController();
+		const signingOut = signOut(account, withAbortSignal(caller.signal, ctx)).catch(() => undefined);
+		await Promise.all([signingOut, later(round / 4, async () => caller.abort())]);
+		await agreedSoon(account);
+	}
+	// Right as the account says it is signed out: its token is still to go.
+	await signIn(account, "ada");
+	const caller = new AbortController();
+	await server.host.root(async (root) => {
+		const { accounts } = await root.get(SignIns, {});
+		const signingOut = signOut(account, withAbortSignal(caller.signal, ctx)).catch(() => undefined);
+		await until(accounts, (now) => now[account]?.signedIn === null, within("the sign-out", root));
+		caller.abort();
+		await signingOut;
+	}, ctx);
+	assert.equal(await agreedSoon(account), undefined);
+	await deleteAccount(account);
 });
 
 test("e2e: a sign-in whose caller leaves at any step keeps no token the account doesn't name", async () => {
