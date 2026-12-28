@@ -1,5 +1,5 @@
-// Headless Chromium with a real model: Evaluate pressed under a subagent's answer points the new session at the
-// subagent's conversation, not the main one.
+// Headless Chromium with a stand-in model: Evaluate pressed under a subagent's answer points the new session at the
+// subagent's conversation, not the main one, and keeps its folder.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
