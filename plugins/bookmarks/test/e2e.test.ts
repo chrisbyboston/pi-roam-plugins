@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import { BACKGROUND_CONTEXT, type PersonId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, type PersonId, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { makeChat, ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { AccountKindV1 } from "../contract.ts";
 import { mediaPath } from "../media.ts";
 import { resetFieldProbe } from "../x-client.ts";
 import { accountOf, keptIds, signIn, withAccount, withStore } from "./signed-in.ts";
@@ -835,6 +836,21 @@ test("e2e: only Pi Admins see bookmarks or sign in (Editors and Viewers are refu
 			const shown = JSON.stringify([account.connection, account.clientId, account.hasSecret, account.problem].map((one) => one!.value));
 			for (const secret of [CLIENT.secret, x.access, x.refresh]) assert.ok(!shown.includes(secret));
 		});
+	});
+});
+
+test("e2e: a page still on account v1 can read its posts after media signing is added", async () => {
+	await withPi(async () => {
+		x.saved = many(2);
+		await signIn(server);
+		const workspace = await piOf(server);
+		const thing = await accountOf(server);
+		const client = await server.client({ kind: "person", person: owner, name: "Owner" }, ctx);
+		await client.root(async (root) => {
+			const old = await root.get(AccountKindV1.contract, { workspace, thing });
+			assert.equal(old.connection!.value.kind, "signedIn");
+			assert.equal((await old.post!({ id: "9000" }, root))?.id, "9000");
+		}, withAbortSignal(AbortSignal.timeout(8000), ctx));
 	});
 });
 

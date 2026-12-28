@@ -224,8 +224,13 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			await poster.decode();
 			const range = start => fetch(video.src, { headers: { Range: 'bytes=' + start + '-' + (start + 3) } });
 			const first = await range(0), seek = await range(10);
-			return [poster.naturalWidth, first.status, seek.status, ...new Uint8Array(await seek.arrayBuffer())];
-		})()`), [12, 206, 206, 10, 11, 12, 13]);
+			video.muted = true;
+			const decoded = new Promise(resolve => video.requestVideoFrameCallback((_, frame) => resolve(frame)));
+			await video.play();
+			const frame = await decoded;
+			video.pause();
+			return [poster.naturalWidth, first.status, seek.status, frame.width, frame.height];
+		})()`), [12, 206, 206, 64, 36]);
 		const readsAfterSignIn = x.asked.filter((req) => req.includes("/bookmarks")).length;
 		assert.equal(readsAfterSignIn, 1);
 

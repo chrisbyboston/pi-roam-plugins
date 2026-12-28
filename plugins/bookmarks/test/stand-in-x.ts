@@ -2,6 +2,7 @@
 // its media. Its bookmarks are `x.saved`, the newest first; tokens and page marks behave as X's do.
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { deflateSync } from "node:zlib";
@@ -211,21 +212,25 @@ export async function standInX() {
 
 export type StandInX = Awaited<ReturnType<typeof standInX>>;
 
-/** What stands for every video: its bytes only count. */
+// Real browser playback: ffmpeg -f lavfi -i color=blue:size=64x36:rate=8:duration=2 -c:v libvpx-vp9 -movflags +faststart -an clip.mp4
+const CLIP = readFileSync(new URL("clip.mp4", import.meta.url));
+
+/** A large file with known bytes for the multi-chunk range tests. */
 export const VIDEO = Buffer.from(Array.from({ length: 700_000 }, (_, at) => at % 251));
 
 function media(path: string, range: string | undefined, response: import("node:http").ServerResponse) {
 	if (path.includes("missing")) return response.writeHead(404).end();
 	if (path.includes("page")) return response.writeHead(200, { "content-type": "text/html" }).end("<script>alert(1)</script>");
 	if (path.endsWith(".mp4")) {
+		const bytes = path.endsWith("/clip.mp4") ? CLIP : VIDEO;
 		const [, first, end] = /^bytes=(\d+)-(\d*)$/.exec(range ?? "") ?? [];
-		if (first === undefined) return response.writeHead(200, { "content-type": "video/mp4" }).end(VIDEO);
-		const part = VIDEO.subarray(Number(first), end === "" ? undefined : Number(end) + 1);
+		if (first === undefined) return response.writeHead(200, { "content-type": "video/mp4" }).end(bytes);
+		const part = bytes.subarray(Number(first), end === "" ? undefined : Number(end) + 1);
 		return response
 			.writeHead(206, {
 				"content-type": "video/mp4",
 				"content-length": part.length,
-				"content-range": `bytes ${first}-${Number(first) + part.length - 1}/${VIDEO.length}`,
+				"content-range": `bytes ${first}-${Number(first) + part.length - 1}/${bytes.length}`,
 			})
 			.end(part);
 	}

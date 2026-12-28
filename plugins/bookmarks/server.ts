@@ -22,6 +22,7 @@ export default defineFacet((host) => {
 		making: async () => ({ private: true, opensWith: { kind: "app", app: BookmarksApp } }),
 	});
 	thingServer(host, AccountKind, {
+		accepts: { 1: {} },
 		implement: ({ thing, self }) => {
 			const store = self.get(BookmarksStore, {});
 			const signIns = self.get(SignIns, {});

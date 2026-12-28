@@ -54,11 +54,28 @@ export type Connection = Static<typeof Connection>;
 export const Chat = obj({ session: SessionId, post: str() });
 export type Chat = Static<typeof Chat>;
 
+const READ_V1 = [
+	"connection",
+	"clientId",
+	"hasSecret",
+	"callback",
+	"posts",
+	"chats",
+	"older",
+	"reading",
+	"problem",
+	"more",
+	"post",
+	"refresh",
+	"readOlder",
+	"noteChat",
+] as const;
+
 /**
  * The X account whose bookmarks this Pi reads: one in Pi. Its secret and its sign-in go in and never come out. Bookmarks
  * are private on X, so only an Admin of Pi sees them or signs in; no agent holds it.
  */
-export const AccountKind = bookmarksPlugin.thing("account", {
+export const AccountKindV1 = bookmarksPlugin.thing("account", {
 	version: 1,
 	state: {
 		connection: Connection,
@@ -80,8 +97,6 @@ export const AccountKind = bookmarksPlugin.thing("account", {
 		more: method(obj({})),
 		/** One post kept here, also one no longer bookmarked. */
 		post: method(obj({ id: str() }), union([Post, nul()])),
-		/** One media element's same-origin URL, for this sign-in only. Never part of a stored post or mention. */
-		mediaUrl: method(obj({ address: str() }), union([str(), nul()])),
 		/** Asks X for what was bookmarked since; not again within a minute, unless `now`. */
 		refresh: method(obj({ now: bool() })),
 		/** Asks X for the next older bookmarks. */
@@ -98,23 +113,7 @@ export const AccountKind = bookmarksPlugin.thing("account", {
 		read: {
 			label: messages.message("tickRead"),
 			for: "people",
-			gives: [
-				"connection",
-				"clientId",
-				"hasSecret",
-				"callback",
-				"posts",
-				"chats",
-				"older",
-				"reading",
-				"problem",
-				"more",
-				"post",
-				"mediaUrl",
-				"refresh",
-				"readOlder",
-				"noteChat",
-			],
+			gives: READ_V1,
 			atLeast: admin,
 		},
 		edit: {
@@ -126,6 +125,12 @@ export const AccountKind = bookmarksPlugin.thing("account", {
 	},
 	seed: { name: "X account", input: {} },
 });
+
+/** Same-origin media URLs belong to a single sign-in. They never become part of a stored post or mention. */
+export const AccountKind = AccountKindV1.evolve((e) =>
+	e.addMethod("mediaUrl", obj({ address: str() }), union([str(), nul()]))
+		.changeTick("read", { gives: [...READ_V1, "mediaUrl"] }),
+);
 
 /** A post in a message: the whole of it travels with the mention, so nobody looks it up again. */
 export const PostSubject = obj({ post: Post });
