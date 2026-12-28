@@ -215,6 +215,7 @@ export async function removeUnpromotedDescendants(
 			}
 
 			if (removed) {
+				await store.recordDeleted({ session: child.session }, server);
 				await store.remove({ session: child.session }, server);
 			}
 		}
@@ -223,6 +224,8 @@ export async function removeUnpromotedDescendants(
 			throw new Error(`handoff-chat: ${errors.length} sidequest deletion(s) failed while removing ${parentSession}`);
 		}
 
+		// Record permanent deletion authoritatively so interrupted-handoff recovery never relies on caller visibility.
+		await store.recordDeleted({ session: parentSession }, server);
 		// Remove the deleted parent's own lineage row if it was a sidequest.
 		// Promoted child rows referencing `parentSession` are intentionally kept read-only!
 		await store.remove({ session: parentSession }, server);

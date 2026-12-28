@@ -351,25 +351,14 @@ export default defineFacet((host, self) => {
 											}
 											await store.remove({ session: existing.session }, server);
 										} else {
-											const parentLive = await probeLiveSession(server, existing.parentWorkspace);
-											if (!parentLive.live) {
+											// Require authoritative deletion evidence from `SessionRemoved`, never caller-scoped
+											// `ArchivedPlace` denial (which also triggers when visibility was revoked or a parent changed).
+											const confirmedDeleted = await store.isDeleted({ session: existing.session }, server);
+											if (!confirmedDeleted) {
 												throw new Error(
-													`handoff-chat: parent workspace for interrupted sidequest ${existing.session} is unavailable; keeping record for retry`,
+													`handoff-chat: interrupted sidequest ${existing.session} is archived or inaccessible; preserving lineage record`,
 												);
 											}
-											const callerState = await probeSessionStateForCaller(server, ctx, existing.session);
-											if (callerState.state === "archived") {
-												throw new Error(
-													`handoff-chat: interrupted sidequest ${existing.session} is archived; restore it or start a new sidequest`,
-												);
-											}
-											if (callerState.state === "live") {
-												throw new Error(
-													`handoff-chat: interrupted sidequest ${existing.session} state changed during recovery; retry`,
-												);
-											}
-											// Parent is live, server confirms session is not live, and caller's ArchivedPlace confirms it is not archived:
-											// workspace deletion already succeeded earlier, so only the stale lineage record remains.
 											await store.remove({ session: existing.session }, server);
 										}
 									}

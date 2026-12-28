@@ -122,6 +122,16 @@ const WatchedParents = handoffChatPlugin.table("watched-parents", {
 	key: ["session"],
 });
 
+/** Authoritative record of sessions whose permanent deletion ran through `SessionRemoved`. */
+const DeletedSessions = handoffChatPlugin.table("deleted-sessions", {
+	version: 1,
+	columns: {
+		session: SessionId,
+		deletedAt: int(),
+	},
+	key: ["session"],
+});
+
 export const SidequestStore = handoffChatPlugin.local("sidequest-store", {
 	version: 1,
 	params: {},
@@ -151,6 +161,8 @@ export const SidequestStore = handoffChatPlugin.local("sidequest-store", {
 		watchedStates: method(obj({}), arr(WatchedParentRow)),
 		setWatchedState: method(obj({ session: SessionId, state: WatchedParentState }), nul()),
 		pruneWatched: method(obj({ keep: arr(SessionId) }), nul()),
+		recordDeleted: method(obj({ session: SessionId }), nul()),
+		isDeleted: method(obj({ session: SessionId }), bool()),
 	},
 });
 
@@ -179,6 +191,7 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 		const sidequests = self.table(Sidequests);
 		const meta = self.table(SidequestMeta);
 		const watched = self.table(WatchedParents);
+		const deleted = self.table(DeletedSessions);
 
 		const bump = async (tx: Tx): Promise<void> => {
 			const current = await tx.get(meta, { slot: META_SLOT });
@@ -331,6 +344,13 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					return null;
 				}, ctx),
+			recordDeleted: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(deleted, { session, deletedAt: Date.now() });
+					return null;
+				}, ctx),
+			isDeleted: ({ session }, ctx) =>
+				self.tx(async (tx) => (await tx.get(deleted, { session })) !== undefined, ctx),
 		};
 	});
 }
