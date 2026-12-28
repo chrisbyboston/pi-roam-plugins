@@ -54,9 +54,12 @@ export const mcpOrigin = (): string => standIn() ?? "https://mcp.slack.com";
 /** Slack's hosted MCP server Streamable HTTP endpoint. */
 export const mcpUrl = (): string => `${mcpOrigin()}/mcp`;
 
-const authorizeUrl = (): string => `${standIn() ?? "https://slack.com"}/oauth/v2_user/authorize`;
-const tokenUrl = (): string => `${standIn() ?? "https://slack.com"}/api/oauth.v2.user.access`;
-const authTestUrl = (): string => `${standIn() ?? "https://slack.com"}/api/auth.test`;
+/** Slack Web API origin (`https://slack.com`, or the stand-in origin in tests). */
+export const webApiOrigin = (): string => standIn() ?? "https://slack.com";
+
+const authorizeUrl = (): string => `${webApiOrigin()}/oauth/v2_user/authorize`;
+const tokenUrl = (): string => `${webApiOrigin()}/api/oauth.v2.user.access`;
+const authTestUrl = (): string => `${webApiOrigin()}/api/auth.test`;
 const revokeUrl = (): string => `${standIn() ?? "https://slack.com"}/api/auth.revoke`;
 
 /** How long Slack may take over one answer: an account's requests wait for each other, so none may hang. */

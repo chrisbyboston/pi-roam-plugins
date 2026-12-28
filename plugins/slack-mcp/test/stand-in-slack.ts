@@ -96,6 +96,72 @@ export async function standInSlack() {
 		return found !== undefined && Date.now() < found.expiresAt ? found.member : undefined;
 	};
 
+	/** Per-team mock conversations so two orgs' read state stays strictly isolated. */
+	type StandInChannel = {
+		readonly id: string;
+		readonly name: string;
+		readonly user?: string;
+		readonly isIm?: boolean;
+		readonly isPrivate?: boolean;
+		readonly isMuted?: boolean;
+		lastRead: string;
+		readonly messages: readonly {
+			readonly ts: string;
+			readonly user: string;
+			readonly text: string;
+			readonly thread_ts?: string;
+		}[];
+	};
+	const teams = new Map<string, { readonly users: Record<string, string>; readonly channels: StandInChannel[] }>([
+		[
+			DOTTEREL.teamId,
+			{
+				users: { U_ALICE: "Alice" },
+				channels: [
+					{
+						id: "C_DOT_GEN",
+						name: "general",
+						lastRead: "100.000000",
+						messages: [
+							{ ts: "102.000000", user: "U_ALICE", text: "dot newest" },
+							{ ts: "101.000000", user: "U_ALICE", text: "dot unread" },
+							{ ts: "100.000000", user: "U_ALICE", text: "dot read" },
+						],
+					},
+					{
+						id: "D_DOT_ALICE",
+						name: "alice",
+						user: "U_ALICE",
+						isIm: true,
+						lastRead: "200.000000",
+						messages: [{ ts: "201.000000", user: "U_ALICE", text: "dot dm unread" }],
+					},
+					{
+						id: "C_DOT_NEVER",
+						name: "never-opened",
+						lastRead: "0000000000.000000",
+						messages: [{ ts: "300.000000", user: "U_ALICE", text: "old" }],
+					},
+				],
+			},
+		],
+		[
+			KESTREL.teamId,
+			{
+				users: { U_BOB: "Bob" },
+				channels: [
+					{
+						id: "C_KES_GEN",
+						name: "kestrel-general",
+						lastRead: "500.000000",
+						messages: [{ ts: "501.000000", user: "U_BOB", text: "kestrel unread" }],
+					},
+				],
+			},
+		],
+	]);
+	const findChannel = (member: Member, id: string) => teams.get(member.teamId)?.channels.find((ch) => ch.id === id);
+
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://127.0.0.1");
 		const parts: Buffer[] = [];
@@ -166,6 +232,73 @@ export async function standInSlack() {
 			}
 			const { user, userId, team, teamId } = member;
 			return say(200, { ok: true, url: "https://example.slack.com/", team, team_id: teamId, user, user_id: userId });
+		}
+
+		if (
+			url.pathname === "/api/users.conversations" ||
+			url.pathname === "/api/conversations.info" ||
+			url.pathname === "/api/conversations.history" ||
+			url.pathname === "/api/conversations.mark" ||
+			url.pathname === "/api/users.info"
+		) {
+			const form = request.method === "POST" ? new URLSearchParams(text) : url.searchParams;
+			asked.push({ path: url.pathname, token, method: request.method ?? "" });
+			const member = holderOf(token);
+			if (member === undefined) return say(200, { ok: false, error: "invalid_auth" });
+			const team = teams.get(member.teamId)!;
+			if (url.pathname === "/api/users.conversations") {
+				return say(200, {
+					ok: true,
+					channels: team.channels.map((ch) => ({
+						id: ch.id,
+						name: ch.name,
+						is_im: ch.isIm === true,
+						is_private: ch.isPrivate === true,
+						is_member: true,
+					})),
+					response_metadata: { next_cursor: "" },
+				});
+			}
+			if (url.pathname === "/api/users.info") {
+				const uid = form.get("user") ?? "";
+				const name = team.users[uid];
+				if (name === undefined) return say(200, { ok: false, error: "user_not_found" });
+				return say(200, { ok: true, user: { id: uid, name, profile: { display_name: name, real_name: name } } });
+			}
+			const ch = findChannel(member, form.get("channel") ?? "");
+			if (ch === undefined) return say(200, { ok: false, error: "channel_not_found" });
+			if (url.pathname === "/api/conversations.info") {
+				const unreadCount = ch.isIm
+					? ch.messages.filter((m) => Number(m.ts) > Number(ch.lastRead)).length
+					: undefined;
+				return say(200, {
+					ok: true,
+					channel: {
+						id: ch.id,
+						name: ch.name,
+						user: ch.user,
+						is_im: ch.isIm === true,
+						is_private: ch.isPrivate === true,
+						is_member: true,
+						is_archived: false,
+						is_muted: ch.isMuted === true,
+						last_read: ch.lastRead,
+						...(unreadCount === undefined
+							? {}
+							: { unread_count: unreadCount, unread_count_display: unreadCount }),
+					},
+				});
+			}
+			if (url.pathname === "/api/conversations.history") {
+				const limit = Number(form.get("limit") ?? "25");
+				return say(200, {
+					ok: true,
+					messages: ch.messages.slice(0, limit),
+					has_more: ch.messages.length > limit,
+				});
+			}
+			ch.lastRead = form.get("ts") ?? ch.lastRead;
+			return say(200, { ok: true });
 		}
 
 		if (url.pathname !== "/mcp") return say(404, {});

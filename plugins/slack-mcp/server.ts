@@ -28,6 +28,9 @@ export default defineFacet((host) => {
 				signIn: ({ origin }, ctx) => signIns.signIn({ account: thing, origin }, ctx),
 				cancelSignIn: (_args, ctx) => signIns.cancelSignIn({ account: thing }, ctx),
 				signOut: (_args, ctx) => signIns.signOut({ account: thing }, ctx),
+				unreads: (args, ctx) => signIns.unreads({ account: thing, ...args }, ctx),
+				conversationInfo: (args, ctx) => signIns.conversationInfo({ account: thing, ...args }, ctx),
+				markRead: (args, ctx) => signIns.markRead({ account: thing, ...args }, ctx),
 			};
 		},
 		making: async ({ thing, workspace }, ctx) => {

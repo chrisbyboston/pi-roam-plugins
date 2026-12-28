@@ -4,5 +4,5 @@
 	"version": "0.1.0",
 	"title": "Slack MCP",
 	"description": "Connects agents to Slack's hosted MCP server as you, using a Slack app's OAuth credentials and tokens kept in Pi's vault, a different Slack account for each project if you like. Nothing runs locally, and sign-ins survive restarts.",
-	"requires": ["pi.auth", "pi.mcp", "pi.secrets"]
+	"requires": ["pi.auth", "pi.harness", "pi.mcp", "pi.secrets"]
 }

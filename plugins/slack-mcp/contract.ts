@@ -1,6 +1,7 @@
 // A Slack account agents use Slack's hosted MCP server as: any number, each at Global or in a project. Data only.
 
 import {
+	arr,
 	bool,
 	editor,
 	type IdOf,
@@ -17,6 +18,49 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { slackPlugin } from "./plugin.ts";
+
+/** One unread message returned by `unreads`. */
+export const UnreadMessageSchema = obj({
+	ts: str(),
+	user: str(),
+	text: str(),
+	threadTs: union([str(), nul()]),
+});
+
+/** One conversation with unread messages (or unread DM badge). */
+export const UnreadConversationSchema = obj({
+	id: str(),
+	name: str(),
+	type: oneOf("public_channel", "private_channel", "im", "mpim"),
+	isMuted: bool(),
+	lastRead: union([str(), nul()]),
+	unreadCount: union([num(), nul()]),
+	unreadCountDisplay: union([num(), nul()]),
+	unreadMessages: arr(UnreadMessageSchema),
+	hasMore: bool(),
+});
+
+/** Result of scanning the user's joined conversations for unread messages. */
+export const UnreadsResultSchema = obj({
+	checkedAt: str(),
+	scanned: num(),
+	unread: arr(UnreadConversationSchema),
+	neverOpened: arr(obj({ id: str(), name: str(), type: str() })),
+	errors: arr(obj({ id: str(), name: str(), error: str() })),
+});
+
+/** Read state of a single Slack conversation from `conversations.info`. */
+export const ConversationReadStateSchema = obj({
+	id: str(),
+	name: str(),
+	type: oneOf("public_channel", "private_channel", "im", "mpim"),
+	isMember: bool(),
+	isArchived: bool(),
+	isMuted: bool(),
+	lastRead: union([str(), nul()]),
+	unreadCount: union([num(), nul()]),
+	unreadCountDisplay: union([num(), nul()]),
+});
 
 /** Whom the user token signs in as, which workspace it belongs to, and whether/when Slack expires it (epoch ms). */
 export const Account = obj({
@@ -64,6 +108,21 @@ export const AccountKind = slackPlugin.thing("account", {
 		cancelSignIn: method(obj({})),
 		/** Forgets the user tokens while keeping the Slack app credentials; leaves the MCP server signed out. */
 		signOut: method(obj({})),
+		/** Lists every joined conversation (or specific `channels`) with unread messages after `last_read`. */
+		unreads: method(
+			obj({
+				channels: opt(arr(str({ min: 1, max: 64 }))),
+				types: opt(str()),
+				excludeArchived: opt(bool()),
+				excludeMuted: opt(bool()),
+				messagesPerChannel: opt(num()),
+			}),
+			UnreadsResultSchema,
+		),
+		/** Reads `last_read` / `unread_count` / `unread_count_display` for one conversation. */
+		conversationInfo: method(obj({ channel: str({ min: 1, max: 64 }) }), ConversationReadStateSchema),
+		/** Moves the user's read cursor (`conversations.mark`) in `channel` to `ts`. */
+		markRead: method(obj({ channel: str({ min: 1, max: 64 }), ts: str({ min: 1, max: 64 }) })),
 	},
 	ticks: {
 		read: {
@@ -71,10 +130,15 @@ export const AccountKind = slackPlugin.thing("account", {
 			gives: ["connection", "clientId", "hasSecret", "callback", "problem"],
 			atLeast: viewer,
 		},
+		use: {
+			label: messages.message("tickUse"),
+			gives: ["unreads", "conversationInfo", "markRead"],
+			atLeast: viewer,
+		},
 		edit: {
 			label: messages.message("tickEdit"),
 			for: "people",
-			gives: ["read", "setApp", "signIn", "cancelSignIn", "signOut"],
+			gives: ["read", "use", "setApp", "signIn", "cancelSignIn", "signOut"],
 		},
 	},
 });

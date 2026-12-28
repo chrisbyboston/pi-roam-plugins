@@ -4,7 +4,9 @@
 // tokens go only to Slack's hosted MCP server.
 
 import {
+	arr,
 	BACKGROUND_CONTEXT,
+	bool,
 	type Ctx,
 	contribute,
 	type FacetHost,
@@ -28,7 +30,7 @@ import { makeThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/ser
 import { OAUTH_CALLBACK_PATH, OAuthReturnReceiver } from "@earendil-works/pi-roam/v1/server/auth";
 import { type McpSignInSource, McpSignInSources } from "@earendil-works/pi-roam/v1/server/mcp";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { Account, AccountId } from "./contract.ts";
+import { Account, AccountId, ConversationReadStateSchema, UnreadsResultSchema } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { slackPlugin } from "./plugin.ts";
 import {
@@ -46,6 +48,7 @@ import {
 	SlackError,
 	whoAmI,
 } from "./slack.ts";
+import { findUnreads, getConversationReadState, markConversationRead } from "./slack-api.ts";
 
 /**
  * An account as kept: where it was made, its MCP server (`null`: none), the Slack app's Client ID, the vault token
@@ -99,6 +102,22 @@ export const SignIns = slackPlugin.local("sign-ins", {
 		serverGone: method(obj({ account: AccountId, server: McpServerId })),
 		/** Fresh bearer access token; `null` while signed out or unavailable. Refreshes single-flight when needed. */
 		token: method(obj({ account: AccountId }), union([str(), nul()])),
+		/** Scans every joined conversation (or specific `channels`) for unread messages after `last_read`. */
+		unreads: method(
+			obj({
+				account: AccountId,
+				channels: opt(arr(str())),
+				types: opt(str()),
+				excludeArchived: opt(bool()),
+				excludeMuted: opt(bool()),
+				messagesPerChannel: opt(num()),
+			}),
+			UnreadsResultSchema,
+		),
+		/** Fetches Slack Web API read state for one conversation ID. */
+		conversationInfo: method(obj({ account: AccountId, channel: str() }), ConversationReadStateSchema),
+		/** Moves the user's Slack read cursor (`conversations.mark`). */
+		markRead: method(obj({ account: AccountId, channel: str(), ts: str() })),
 	},
 });
 
@@ -440,48 +459,75 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 					await endAtSlack(account, held);
 					return null;
 				},
-				token: async ({ account }) => {
-					if ((kept(account)?.grant ?? "") === "") return null;
-					return inLine(account, async (ctx) => {
-						const row = kept(account);
-						const held = await heldBy(account, ctx);
-						if (row === undefined || held === undefined) return null;
-						const { app, grant } = held;
-						if (grant.refreshToken === null || !needsRefresh(grant, Date.now(), EARLY_MS))
-							return grant.accessToken;
-						try {
-							const refreshed = await refreshGrant(app, grant.refreshToken);
-							const value = new TextEncoder().encode(JSON.stringify(refreshed));
-							const token = await secrets.put({ thing: account, value }, ctx);
-							const { expiresAt, refreshToken } = refreshed;
-							const summary =
-								row.account === null ? null : { ...row.account, expiresAt, hasRefresh: refreshToken !== null };
-							const to = { grant: token, account: summary };
-							// Its server deleted meanwhile signed it out: the renewed token ends too.
-							const done = await change(account, to, ctx, (now) => now.grant === row.grant);
-							await keepOnly(account, ctx);
-							if (!done) {
-								await endAtSlack(account, { ...held, grant: refreshed });
-								return null;
-							}
-							setProblem(account, null);
-							return refreshed.accessToken;
-						} catch (error) {
-							if (error instanceof SlackError && error.permanent) {
-								const to = { grant: "", account: null, version: row.version + 1 };
-								await change(account, to, ctx, (now) => now.grant === row.grant);
-								await keepOnly(account, ctx);
-								setProblem(account, error.message);
-								return null;
-							}
-							// Judged now, not before the refresh: an ended token would read as signed out, for good; a failure
-							// is one the MCP connection tries again.
-							if (needsRefresh(grant, Date.now(), SPENT_MS)) throw error;
-							return grant.accessToken;
-						}
+				token: async ({ account }) => freshToken(account),
+				unreads: async ({ account, channels, types, excludeArchived, excludeMuted, messagesPerChannel }, ctx) => {
+					const token = await requireToken(account);
+					return findUnreads(token, {
+						channels,
+						types,
+						excludeArchived,
+						excludeMuted,
+						messagesPerChannel,
+						signal: ctx.abortSignal,
 					});
 				},
+				conversationInfo: async ({ account, channel }, ctx) => {
+					const token = await requireToken(account);
+					return getConversationReadState(token, channel, ctx.abortSignal);
+				},
+				markRead: async ({ account, channel, ts }, ctx) => {
+					const token = await requireToken(account);
+					await markConversationRead(token, channel, ts, ctx.abortSignal);
+					return null;
+				},
 			};
+
+			async function requireToken(account: AccountId): Promise<string> {
+				const token = await freshToken(account);
+				if (token === null) throw refusal("Slack account signed out", messages.message("sourceSignedOut"));
+				return token;
+			}
+
+			async function freshToken(account: AccountId): Promise<string | null> {
+				if ((kept(account)?.grant ?? "") === "") return null;
+				return inLine(account, async (ctx) => {
+					const row = kept(account);
+					const held = await heldBy(account, ctx);
+					if (row === undefined || held === undefined) return null;
+					const { app, grant } = held;
+					if (grant.refreshToken === null || !needsRefresh(grant, Date.now(), EARLY_MS)) return grant.accessToken;
+					try {
+						const refreshed = await refreshGrant(app, grant.refreshToken);
+						const value = new TextEncoder().encode(JSON.stringify(refreshed));
+						const token = await secrets.put({ thing: account, value }, ctx);
+						const { expiresAt, refreshToken } = refreshed;
+						const summary =
+							row.account === null ? null : { ...row.account, expiresAt, hasRefresh: refreshToken !== null };
+						const to = { grant: token, account: summary };
+						// Its server deleted meanwhile signed it out: the renewed token ends too.
+						const done = await change(account, to, ctx, (now) => now.grant === row.grant);
+						await keepOnly(account, ctx);
+						if (!done) {
+							await endAtSlack(account, { ...held, grant: refreshed });
+							return null;
+						}
+						setProblem(account, null);
+						return refreshed.accessToken;
+					} catch (error) {
+						if (error instanceof SlackError && error.permanent) {
+							const to = { grant: "", account: null, version: row.version + 1 };
+							await change(account, to, ctx, (now) => now.grant === row.grant);
+							await keepOnly(account, ctx);
+							setProblem(account, error.message);
+							return null;
+						}
+						// Judged now, not before the refresh: an ended token would read as signed out, for good; a failure
+						// is one the MCP connection tries again.
+						if (needsRefresh(grant, Date.now(), SPENT_MS)) throw error;
+						return grant.accessToken;
+					}
+				});
+			}
 		},
 		// Secrets, codes and tokens pass through its methods.
 		{ untraced: true },

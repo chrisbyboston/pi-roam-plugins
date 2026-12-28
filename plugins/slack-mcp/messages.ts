@@ -6,6 +6,7 @@ export const messages = slackPlugin.messages({
 	en: {
 		kindTitle: "Slack account",
 		tickRead: "Read",
+		tickUse: "Use read-state tools",
 		tickEdit: "Configure and sign in",
 
 		// The MCP server's own settings

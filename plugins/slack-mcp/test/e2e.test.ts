@@ -25,7 +25,7 @@ import { OAUTH_CALLBACK_PATH } from "@earendil-works/pi-roam/v1/server/auth";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
-import type { AccountId } from "../contract.ts";
+import { type AccountId, AccountKind } from "../contract.ts";
 import { slackPlugin } from "../plugin.ts";
 import { SignIns } from "../sign-ins.ts";
 import { addAccount, DOTTEREL, KESTREL, type Member, standInSlack, TOKENS, withAccount } from "./stand-in-slack.ts";
@@ -350,6 +350,81 @@ test("e2e: an account deleted at any moment of a sign-in takes its MCP server an
 		await sleep(30);
 		assert.deepEqual(await serversIn(workspace), []);
 	}
+});
+
+test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async () => {
+	await signIn(dotterel, DOTTEREL);
+	const asWorker = <T>(
+		at: Placed,
+		target: Placed,
+		use: (account: Reference<typeof AccountKind.contract>, ctx: Ctx) => Promise<T>,
+	) =>
+		server.host.root(
+			async (root) =>
+				use(await root.get(AccountKind.contract, { workspace: at.chat as never, thing: target.thing }), root),
+			ctx,
+			{ principal: { kind: "worker", session: at.chat } },
+		);
+
+	// Kestrel's agent cannot reach Dotterel's account through any read-state method.
+	await assert.rejects(() => asWorker(kestrel, dotterel, (held, own) => held.unreads!({}, own)), {
+		code: "forbidden",
+	});
+	await assert.rejects(
+		() => asWorker(kestrel, dotterel, (held, own) => held.conversationInfo!({ channel: "C_DOT_GEN" }, own)),
+		{ code: "forbidden" },
+	);
+	await assert.rejects(
+		() => asWorker(kestrel, dotterel, (held, own) => held.markRead!({ channel: "C_DOT_GEN", ts: "999.000000" }, own)),
+		{ code: "forbidden" },
+	);
+
+	// Each project's agent sees only its own organization's conversations and unread state.
+	const dot = await asWorker(dotterel, dotterel, (held, own) => held.unreads!({}, own));
+	assert.equal(dot.scanned, 3);
+	assert.deepEqual(
+		dot.unread.map((c) => c.id),
+		["D_DOT_ALICE", "C_DOT_GEN"],
+	);
+	assert.equal(dot.unread[0]?.name, "Alice");
+	assert.equal(dot.unread[0]?.unreadCount, 1);
+	assert.deepEqual(
+		dot.neverOpened.map((c) => c.id),
+		["C_DOT_NEVER"],
+	);
+
+	const targeted = await asWorker(dotterel, dotterel, (held, own) => held.unreads!({ channels: ["C_DOT_GEN"] }, own));
+	assert.equal(targeted.scanned, 1);
+	assert.deepEqual(
+		targeted.unread.map((c) => c.id),
+		["C_DOT_GEN"],
+	);
+	assert.equal(targeted.unread[0]?.unreadMessages.length, 2);
+
+	const kes = await asWorker(kestrel, kestrel, (held, own) => held.unreads!({}, own));
+	assert.deepEqual(
+		kes.unread.map((c) => c.id),
+		["C_KES_GEN"],
+	);
+
+	const info = await asWorker(dotterel, dotterel, (held, own) =>
+		held.conversationInfo!({ channel: "D_DOT_ALICE" }, own),
+	);
+	assert.equal(info.lastRead, "200.000000");
+	assert.equal(info.unreadCountDisplay, 1);
+
+	await asWorker(dotterel, dotterel, (held, own) => held.markRead!({ channel: "D_DOT_ALICE", ts: "201.000000" }, own));
+	const afterMark = await asWorker(dotterel, dotterel, (held, own) =>
+		held.conversationInfo!({ channel: "D_DOT_ALICE" }, own),
+	);
+	assert.equal(afterMark.lastRead, "201.000000");
+	assert.equal(afterMark.unreadCountDisplay, 0);
+
+	// Marking Dotterel read never touches Kestrel.
+	const kesAfter = await asWorker(kestrel, kestrel, (held, own) =>
+		held.conversationInfo!({ channel: "C_KES_GEN" }, own),
+	);
+	assert.equal(kesAfter.lastRead, "500.000000");
 });
 
 test("e2e: its MCP server deleted, an account alone signs out; signing in again makes the server again", async () => {
