@@ -6,7 +6,14 @@ import { readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BACKGROUND_CONTEXT, type PersonId, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	type Context,
+	type PersonId,
+	until,
+	type WorkspaceId,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
 import { type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
@@ -40,10 +47,10 @@ after(async () => {
 	await github.close();
 });
 
-const signIn = (account: AccountId, login: string) =>
+const signIn = (account: AccountId, login: string, caller: Context = ctx) =>
 	server.host.root(
 		async (root) => (await root.get(SignIns, {})).signIn({ account, token: tokenOf(login) }, root),
-		ctx,
+		caller,
 	);
 const signOut = (account: AccountId) =>
 	server.host.root(async (root) => (await root.get(SignIns, {})).signOut({ account }, root), ctx);
@@ -131,6 +138,39 @@ test("e2e: the MCP server deleted during a sign-in, the account is signed out, o
 	}
 	await deleteAccount(account);
 	assert.deepEqual(await servers(), []);
+});
+
+test("e2e: the MCP server deleted during a sign-in whose caller then leaves, the account isn't signed in", async () => {
+	const account = await addAccount(server, owner, pi);
+	const before = await servers();
+	const caller = new AbortController();
+	const vault = slowVault();
+	try {
+		const signingIn = signIn(account, "ada", withAbortSignal(caller.signal, ctx)).catch(() => undefined);
+		await vault.stored;
+		const [made] = (await servers()).filter((thing) => !before.includes(thing));
+		await (await store()).remove({ thing: made!, workspace: pi }, ctx);
+		// The plugin has heard of it.
+		await sleep(200);
+		await server.host.root(async (root) => {
+			const { accounts } = await root.get(SignIns, {});
+			// The caller leaves as soon as the account says it is signed in, if it ever does.
+			const leaving = until(accounts, (now) => now[account]?.signedIn != null, root).then(
+				() => caller.abort(),
+				() => undefined,
+			);
+			vault.answer();
+			await Promise.race([leaving, signingIn]);
+			await signingIn;
+		}, ctx);
+	} finally {
+		vault.restore();
+	}
+	assert.equal(await agreed(account), undefined);
+	await signIn(account, "bob");
+	assert.equal(await agreed(account), "bob");
+	await deleteAccount(account);
+	assert.deepEqual(await servers(), before);
 });
 
 test("e2e: an account deleted during its first sign-in leaves no MCP server", async () => {

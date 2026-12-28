@@ -9,7 +9,8 @@
 // An account's changes run one at a time (`inTurn`), as each writes the store, the vault and the MCP server in steps: a
 // sign-in's cleanup would drop the token another one just kept. The one that can't wait its turn is the server's
 // deletion (`serverGone`): a sign-in making the server again, and the account's deletion, wait for it. So it drops no
-// token but the one it signs out, and a sign-in checks last that its server is still there.
+// token but the one it signs out, and a sign-in names its server first, then signs in only while it is still named:
+// stopped anywhere, it leaves no account signed in without a server.
 
 import {
 	type Ctx,
@@ -152,11 +153,17 @@ export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
 							{ workspace: home, name: SERVER_NAME, input, by, key },
 							ctx,
 						);
-						const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
-						await change(thing, { server, signedIn: { account, secret } }, ctx);
-						await secrets.keepOnly({ thing, tokens: [secret] }, ctx);
-						// Deleted since its make: `serverGone` may have come before the account named it.
+						await change(thing, { server }, ctx);
+						// Deleted before the account named it: `serverGone` may have come and gone.
 						if ((await things.nameOf({ thing: server }, ctx)) === null) await forgetServer(thing, server, ctx);
+						const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
+						const signedIn = await self.tx(async (tx) => {
+							const now = (await tx.draft(document)).accounts[thing];
+							if (now?.server !== server) return false;
+							now.signedIn = { account, secret };
+							return true;
+						}, ctx);
+						await secrets.keepOnly({ thing, tokens: signedIn ? [secret] : [] }, ctx);
 						return null;
 					});
 				},
