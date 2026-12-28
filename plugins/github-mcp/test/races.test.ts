@@ -15,8 +15,9 @@ import {
 	type WorkspaceId,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { ThingRecords } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, ThingRecords, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { refused, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
@@ -33,6 +34,9 @@ const STEP_MS = 0.05;
 const LOGINS = ["ada", "bob", "cleo"];
 const tokenOf = (login: string) => `github_pat_race_${login}`;
 
+/** What the server loads; a restart reads it again. */
+const loaded = plugins("github-mcp");
+
 let server: TestServer;
 let github: Awaited<ReturnType<typeof standInGitHub>>;
 let owner: PersonId;
@@ -41,7 +45,7 @@ let pi: WorkspaceId;
 before(async () => {
 	github = await standInGitHub();
 	for (const login of LOGINS) github.tokens.set(tokenOf(login), { login, expires: undefined });
-	server = await testServer({ plugins: plugins("github-mcp") }, ctx);
+	server = await testServer({ plugins: loaded }, ctx);
 	owner = await ownerOf(server);
 	pi = await piOf(server);
 });
@@ -266,6 +270,39 @@ test("e2e: a token the vault took right before a crash is gone after the next st
 	await deleteAccount(account);
 });
 
+test("e2e: an MCP server deleted while the plugin was off signs its account out at the next start", async () => {
+	const account = await addAccount(server, owner, pi);
+	const before = await servers();
+	await signIn(account, "ada");
+	const [made] = (await servers()).filter((thing) => !before.includes(thing));
+	const [plugin] = loaded.splice(0);
+	server = await server.restart(ctx);
+	await (await store()).remove({ thing: made!, workspace: pi }, ctx);
+	await sleep(200);
+	loaded.push(plugin!);
+	server = await server.restart(ctx);
+	assert.equal(await agreedSoon(account), undefined);
+	await deleteAccount(account);
+});
+
+test("e2e: an account in an archived project stays signed in over a restart", async () => {
+	const workspace = await server.host.root(async (root) => {
+		const by = { kind: "person", person: owner } as const;
+		const input = { folder: server.home };
+		const things = await root.get(Things, {});
+		return (await makeWorkspace(things, Project, { workspace: pi, name: "Kestrel", input, by }, root)).workspace;
+	}, ctx);
+	const account = await addAccount(server, owner, workspace);
+	await signIn(account, "ada");
+	await (await store()).setArchived({ parent: pi, workspace, archived: true }, ctx);
+	server = await server.restart(ctx);
+	// The plugin has looked at every account.
+	await sleep(500);
+	await (await store()).setArchived({ parent: pi, workspace, archived: false }, ctx);
+	assert.equal(await agreedSoon(account), "ada");
+	await (await store()).removeWorkspace({ workspace }, ctx);
+});
+
 test("e2e: an account deleted during its first sign-in leaves no MCP server", async () => {
 	for (let round = 0; round < ROUNDS; round += 1) {
 		const account = await addAccount(server, owner, pi);
@@ -299,12 +336,17 @@ function slowVault() {
 	const request = locks.request;
 	const stored = Promise.withResolvers<void>();
 	const answered = Promise.withResolvers<void>();
-	const restore = () => {
+	const unpatch = () => {
 		locks.request = request;
+	};
+	/** Also lets go of the answer: a test that failed leaves no sign-in waiting. */
+	const restore = () => {
+		unpatch();
+		answered.resolve();
 	};
 	const held = async (name: string, options: LockOptions, use: (lock: Lock | null) => unknown) => {
 		if (options.mode !== "shared") return request.call(locks, name, options, use);
-		restore();
+		unpatch();
 		const answer = await request.call(locks, name, options, use);
 		stored.resolve();
 		await answered.promise;
