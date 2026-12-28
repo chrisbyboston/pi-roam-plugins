@@ -222,6 +222,16 @@ function detailStr(details: JsonValue | undefined, key: string): string | undefi
 }
 
 export default defineFacet((host) => {
+	// Shared coordinator state between the host-lifetime runtime object and `WorkflowRuns` remote instances.
+	const listeners = new Set<(runs: readonly WorkflowRunView[]) => void>();
+	let currentRuns: WorkflowRunView[] = [];
+	let stopHandler: ((runId: string, ctx: Context) => Promise<{ stopped: boolean; message: string }>) | undefined;
+
+	const broadcastRuns = (next: WorkflowRunView[]): void => {
+		currentRuns = next;
+		for (const listener of listeners) listener(next);
+	};
+
 	contribute(host, workflowsPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(WorkerRuntime);
 		const harness = self.registry(SessionHarness);
@@ -602,7 +612,6 @@ export default defineFacet((host) => {
 		});
 
 		// Live document observation: drives both Inbox pause requests and the Workflows side pane (`WorkflowRuns`).
-		const runsState = self.writable<WorkflowRunView[]>([]);
 		const pauseRequests = new Map<string, RequestId>();
 		const activePauseTrackers = new Map<string, () => void>();
 		let lastDocState: Readonly<WorkflowDocState> | undefined;
@@ -610,7 +619,7 @@ export default defineFacet((host) => {
 		let watchedHarness: OpenHarness | undefined;
 
 		const publishRuns = (): void => {
-			runsState.set(buildRunViews(lastDocState, sessionSettings.value, pauseRequests));
+			broadcastRuns(buildRunViews(lastDocState, sessionSettings.value, pauseRequests));
 		};
 
 		const stopPauseTracker = (pauseKey: string): void => {
@@ -661,7 +670,8 @@ export default defineFacet((host) => {
 					}
 				}, trackCtx)
 				.catch((error: unknown) => {
-					if (trackCtx.abortSignal?.aborted || open.closing) return;
+					if (trackCtx.abortSignal?.aborted || open.closing || runtime.value.ending) return;
+					if (error instanceof Error && /host is closed|released/i.test(error.message)) return;
 					reportError(`workflows: pause bridge ${pauseKey}`, error, BACKGROUND_CONTEXT);
 				})
 				.finally(() => {
@@ -708,13 +718,17 @@ export default defineFacet((host) => {
 				return;
 			}
 			watchedHarness = open;
-			// Recover any runs whose task Pi Durable ended while unfinished, once per harness open.
-			void bundle.recover(open.durable, BACKGROUND_CONTEXT).catch((error: unknown) => {
-				if (!open.closing) reportError("workflows: recover runs", error, BACKGROUND_CONTEXT);
-			});
-			void open.durable
-				.watchDoc(bundle.doc, BACKGROUND_CONTEXT)
-				.then((obs) => {
+			// Recover any runs whose task Pi Durable ended while unfinished, once per harness open, then materialize
+			// the session workflow document (so `watchDoc` always attaches even before the first run starts).
+			void (async () => {
+				try {
+					await bundle.recover(open.durable, BACKGROUND_CONTEXT);
+					if (watchedHarness !== open || open.closing) return;
+					await open.durable.commit(async (tx) => {
+						await tx.doc(bundle.doc);
+					}, BACKGROUND_CONTEXT);
+					if (watchedHarness !== open || open.closing) return;
+					const obs = await open.durable.watchDoc(bundle.doc, BACKGROUND_CONTEXT);
 					if (watchedHarness !== open || open.closing) {
 						if (obs !== undefined) void obs.stop();
 						return;
@@ -732,16 +746,37 @@ export default defineFacet((host) => {
 							publishRuns();
 						}
 					});
-				})
-				.catch((error: unknown) => {
+				} catch (error: unknown) {
 					if (!open.closing) reportError("workflows: watch workflow doc", error, BACKGROUND_CONTEXT);
-				});
+				}
+			})();
+		};
+
+		stopHandler = async (runId, ctx) => {
+			const open = harness.value;
+			if (open === undefined || open.closing) {
+				return { stopped: false, message: "Session worker is not running." };
+			}
+			const callKey = `ui-stop:${runId}:${Date.now()}`;
+			const stopped = await open.durable.commit((tx) => bundle.stop(tx, { runId, callKey }), ctx);
+			if (stopped === undefined) {
+				return { stopped: false, message: `Unknown run: ${runId}` };
+			}
+			await open.durable.waitForTask(stopped.taskId, ctx);
+			const final = (await open.durable.snapshot(bundle.doc, ctx))?.runs[runId];
+			if (final?.run.status === "finished") {
+				return { stopped: false, message: `Run ${runId} had already finished.` };
+			}
+			return { stopped: true, message: `Run ${runId} stopped.` };
 		};
 
 		self.open(
 			async () => {
 				attachDocWatch(harness.value);
-				return () => detachDocWatch();
+				return () => {
+					stopHandler = undefined;
+					detachDocWatch();
+				};
 			},
 			(cleanup) => {
 				cleanup();
@@ -749,30 +784,39 @@ export default defineFacet((host) => {
 		);
 		self.on(harness, ({ value }) => attachDocWatch(value));
 		self.on(sessionSettings, () => publishRuns());
+	});
 
-		host.serve(
-			WorkflowRuns,
-			(_params, _principal, _admitted, runsSelf) => ({
-				runs: () => runsSelf.derive([runsState], ([runs]) => runs),
+	host.serve(
+		WorkflowRuns,
+		(_params, _principal, _admitted, runsSelf) => {
+			const rows = runsSelf.writable<WorkflowRunView[]>(currentRuns);
+			runsSelf.open(
+				async () => {
+					let open = true;
+					rows.set(currentRuns);
+					const onChange = (next: readonly WorkflowRunView[]) => {
+						if (open) rows.set([...next]);
+					};
+					listeners.add(onChange);
+					return () => {
+						open = false;
+						listeners.delete(onChange);
+					};
+				},
+				(unsubscribe) => {
+					unsubscribe();
+				},
+			);
+			return {
+				runs: () => runsSelf.derive([rows], ([runs]) => runs),
 				stopRun: async ({ run: runId }, ctx) => {
-					const open = harness.value;
-					if (open === undefined || open.closing) {
+					if (stopHandler === undefined) {
 						return { stopped: false, message: "Session worker is not running." };
 					}
-					const callKey = `ui-stop:${runId}:${Date.now()}`;
-					const stopped = await open.durable.commit((tx) => bundle.stop(tx, { runId, callKey }), ctx);
-					if (stopped === undefined) {
-						return { stopped: false, message: `Unknown run: ${runId}` };
-					}
-					await open.durable.waitForTask(stopped.taskId, ctx);
-					const final = (await open.durable.snapshot(bundle.doc, ctx))?.runs[runId];
-					if (final?.run.status === "finished") {
-						return { stopped: false, message: `Run ${runId} had already finished.` };
-					}
-					return { stopped: true, message: `Run ${runId} stopped.` };
+					return stopHandler(runId, ctx);
 				},
-			}),
-			{ admit: admitBySessionAccess(WorkflowRuns) },
-		);
-	});
+			};
+		},
+		{ admit: admitBySessionAccess(WorkflowRuns) },
+	);
 });

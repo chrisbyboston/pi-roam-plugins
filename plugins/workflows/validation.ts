@@ -244,7 +244,7 @@ function buildOneRunView(
 	const ci: WorkflowCiView[] = [];
 	const reviews: WorkflowReviewView[] = [];
 	for (const ev of run.evidence) {
-		if (ev.by.kind === "action") {
+		if (ev.by.kind === "action" && ev.by.name.startsWith("ci.")) {
 			const decoded = decodeReceiptPayload(ev.data);
 			const commit = Object.values(ev.revisions)[0];
 			ci.push({

@@ -4,5 +4,5 @@
 	"version": "0.1.0",
 	"title": "Workflows",
 	"description": "Run shared durable workflows with verified CI receipts, independent review, target merge policy, Inbox approvals, and live step subagents.",
-	"requires": ["pi.sessions", "pi.harness", "pi.transcript", "pi.things", "pi.providers", "pi.machines"]
+	"requires": ["pi.sessions", "pi.harness", "pi.transcript", "pi.things", "pi.providers", "pi.environments"]
 }
