@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.0] - 2026-12-28
+
+- Show posts in other languages in yours, as X does: “Translated from Japanese”, with **Show original**. Quoted and answered posts, articles and polls too. A small model of a provider signed in to Pi translates each post once, when it is first seen. X’s API gives no translations.
+
 ## [0.1.3] - 2026-12-27
 
 - Show the latest save first even when an earlier bookmark is unavailable. Refresh returns to the top. Label publication dates separately from save order.

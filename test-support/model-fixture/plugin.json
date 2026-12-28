@@ -1,0 +1,6 @@
+{
+	"name": "chrisbyboston.test-model-fixture",
+	"version": "0.1.0",
+	"title": "Test Model Fixture",
+	"description": "Test only: gives the test model provider request code on the server, answered by the test."
+}

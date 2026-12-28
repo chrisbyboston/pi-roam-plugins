@@ -63,6 +63,13 @@ const Chats = bookmarksPlugin.table("chats", {
 	key: ["session"],
 });
 
+/** The language X says a post is in, also of posts that bookmarks quote or answer. */
+const Languages = bookmarksPlugin.table("languages", {
+	version: 1,
+	columns: { id: str(), language: str() },
+	key: ["id"],
+});
+
 /**
  * Backfill state for older bookmarks:
  * - `open`: X may still have older pages (`older` is true).
@@ -114,7 +121,7 @@ const Account = bookmarksPlugin.document("account", {
 });
 
 export const BookmarksStore = bookmarksPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		connection: Connection,
@@ -126,6 +133,8 @@ export const BookmarksStore = bookmarksPlugin.local("store", {
 		posts: queries(Post, { feed: obj({}) }),
 		chats: queries(Chat, { all: obj({}) }),
 		post: method(obj({ id: str() }), union([Post, nul()])),
+		/** The language X gave for a post, as X writes it; none for posts read before 0.2.0. */
+		language: method(obj({ id: str() }), union([str(), nul()])),
 		refresh: method(obj({ thing: ThingId, now: bool() })),
 		readOlder: method(obj({ thing: ThingId })),
 		noteChat: method(Chat),
@@ -160,6 +169,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(BookmarksStore, (_params, self) => {
 		const posts = self.table(Posts);
 		const chats = self.table(Chats);
+		const languages = self.table(Languages);
 		const account = self.document(Account);
 		const secrets = self.get(Secrets, {});
 		const runtime = self.registry(ServerRuntime);
@@ -258,6 +268,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (post !== undefined) tx.put(posts, { id, rank, bookmarked: true, post });
 					else if (ranks.get(id) !== rank) tx.update(posts, { id }, { rank });
 				}
+				for (const { languages: read } of pages) for (const [id, language] of read) tx.put(languages, { id, language });
 				for (const id of before) if (!next.has(id)) tx.update(posts, { id }, { bookmarked: false });
 			}, ctx);
 			return order;
@@ -536,6 +547,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				{ all: (_args: Record<never, never>) => query(Chats) },
 			),
 			post: async ({ id }, ctx) => (await posts.get({ id }, ctx))?.post ?? null,
+			language: async ({ id }, ctx) => (await languages.get({ id }, ctx))?.language ?? null,
 			refresh: async ({ thing, now }) => {
 				const stands = () => account.value.grant === "" || (!now && Date.now() - lastLook < FRESH_MS);
 				return stands() ? null : asking(async (ctx) => (stands() ? undefined : look(thing, { probe: !now }, ctx)));

@@ -11,6 +11,7 @@ import { MediaUrls } from "./media-urls.tsx";
 import { messages } from "./messages.ts";
 import { plainText } from "./post.ts";
 import { WholePost } from "./post-view.tsx";
+import { Translations } from "./translate-view.tsx";
 
 export function PostChip({ subject, label, WithTooltip }: ChipProps<PostSubject>) {
 	const watch = useContext(ChipWatchContext);
@@ -29,7 +30,9 @@ export function PostLook({ subject, label, ended }: LookProps<PostSubject>) {
 	return (
 		<SheetFrame onClose={() => ended("closed")} title={label === "" ? t("sessionName") : label}>
 			<MediaUrls read={read}>
-				<WholePost post={subject.post} />
+				<Translations read={read}>
+					<WholePost post={subject.post} />
+				</Translations>
 			</MediaUrls>
 		</SheetFrame>
 	);

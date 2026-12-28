@@ -18,6 +18,8 @@ export type Page = {
 	readonly unavailable: readonly string[];
 	readonly incompleteArticles: readonly string[];
 	readonly next: string | undefined;
+	/** The language of each post X told it for, quoted and answered ones too, by id. */
+	readonly languages: ReadonlyMap<string, string>;
 };
 
 /** X's answer to a request for bookmarks. */
@@ -48,6 +50,9 @@ export function pageOf(answer: unknown): Page {
 			.filter((id) => id !== ""),
 		incompleteArticles,
 		next: next === "" ? undefined : next,
+		languages: new Map(
+			[...list(data), ...around.posts.values()].map((row) => [text(row.id), text(row.lang)] as const).filter((one) => !one.includes("")),
+		),
 	};
 }
 

@@ -47,7 +47,7 @@
 	outline-offset: -2px;
 }
 
-.post :is(a, video):not(.cover) {
+.post :is(a, button, video):not(.cover) {
 	position: relative;
 }
 
@@ -55,7 +55,7 @@
 	pointer-events: none;
 }
 
-.post .body :is(a, video) {
+.post .body :is(a, button, video) {
 	pointer-events: auto;
 }
 
@@ -154,6 +154,26 @@
 }
 
 :is(.text, .wholeText, .replying) a:hover {
+	text-decoration: underline;
+}
+
+.translation {
+	margin-block-end: 4px;
+	color: var(--x-quiet);
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.translation button {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--x-blue);
+	font: inherit;
+	cursor: pointer;
+}
+
+.translation button:hover {
 	text-decoration: underline;
 }
 

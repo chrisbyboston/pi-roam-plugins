@@ -10,6 +10,8 @@ import { mediaPath, serveMedia } from "./media.ts";
 import { messages } from "./messages.ts";
 import { bookmarksPlugin } from "./plugin.ts";
 import { BookmarksStore, serveStore } from "./store.ts";
+import { languageOf } from "./translation.ts";
+import { serveTranslations, TranslationsStore } from "./translations.ts";
 import { mediaAt } from "./x-hosts.ts";
 
 /** How many posts a page starts with, and how many more each `more` shows. */
@@ -17,15 +19,17 @@ const PAGE = 30;
 
 export default defineFacet((host) => {
 	serveStore(host);
+	serveTranslations(host);
 	contribute(host, bookmarksPlugin.id("http"), serveMedia);
 	workspaceServer(host, BookmarksLibrary, {
 		making: async () => ({ private: true, opensWith: { kind: "app", app: BookmarksApp } }),
 	});
 	thingServer(host, AccountKind, {
-		accepts: { 1: {} },
+		accepts: { 1: {}, 2: {} },
 		implement: ({ thing, self }) => {
 			const store = self.get(BookmarksStore, {});
 			const signIns = self.get(SignIns, {});
+			const translations = self.get(TranslationsStore, {});
 			let posts: ReturnType<typeof list> | undefined;
 			const list = () => self.list("posts", [[store.posts.feed, {}]], { first: PAGE });
 			const thePosts = () => {
@@ -50,6 +54,11 @@ export default defineFacet((host) => {
 					if (caller?.kind !== "person" || caller.signIn === undefined || mediaAt(address) === undefined) return null;
 					// A lazy image can load much later; video players fetch a new range on each seek.
 					return (await signIns.urlToken({ signIn: caller.signIn, path: mediaPath(address), lasts: "day" }, ctx)).url;
+				},
+				translate: async ({ to, ...question }, ctx) => {
+					const language = languageOf(to);
+					if (language === undefined) throw invalid("args", "bookmarks: no language to translate into");
+					return translations.translate({ ...question, to: language }, ctx);
 				},
 				refresh: ({ now }, ctx) => store.refresh({ thing, now }, ctx),
 				readOlder: (_args, ctx) => store.readOlder({ thing }, ctx),

@@ -101,18 +101,18 @@ export async function headBookmarkId(access: string, id: string): Promise<string
 const FIELDS = [
 	{
 		"tweet.fields":
-			"article,attachments,author_id,conversation_id,created_at,entities,in_reply_to_user_id,note_tweet,public_metrics,referenced_tweets",
+			"article,attachments,author_id,conversation_id,created_at,entities,in_reply_to_user_id,lang,note_tweet,public_metrics,referenced_tweets",
 		expansions:
 			"article.cover_media,attachments.media_keys,attachments.poll_ids,author_id,in_reply_to_user_id,referenced_tweets.id,referenced_tweets.id.author_id,referenced_tweets.id.attachments.media_keys",
 	},
 	{
 		"tweet.fields":
-			"article,attachments,author_id,conversation_id,created_at,entities,in_reply_to_user_id,note_tweet,public_metrics,referenced_tweets",
+			"article,attachments,author_id,conversation_id,created_at,entities,in_reply_to_user_id,lang,note_tweet,public_metrics,referenced_tweets",
 		expansions:
 			"attachments.media_keys,attachments.poll_ids,author_id,in_reply_to_user_id,referenced_tweets.id,referenced_tweets.id.author_id",
 	},
 	{
-		"post.fields": "article,article_title,attachments,conversation_id,created_at,entities,note_post,public_metrics,text",
+		"post.fields": "article,article_title,attachments,conversation_id,created_at,entities,lang,note_post,public_metrics,text",
 		expansions:
 			"article.cover_media,attachments.media_keys,attachments.poll_ids,author_id,in_reply_to_user_id,referenced_posts",
 	},

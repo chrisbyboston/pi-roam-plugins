@@ -37,6 +37,7 @@ import { Feed, postPath } from "./feed.tsx";
 import { MediaUrls } from "./media-urls.tsx";
 import { messages } from "./messages.ts";
 import { NewChat, type Place } from "./new-chat.tsx";
+import { Translations } from "./translate-view.tsx";
 import type { Post } from "./post.ts";
 
 const PLACE_READ = ["info", "children"] as const;
@@ -85,42 +86,44 @@ export function BookmarksAppView({ root, path, focus, route }: AppProps<AppRoute
 	const open = session !== undefined || at.kind !== "none";
 	return (
 		<MediaUrls read={held.can.read}>
-			<div className={styles.app} data-bookmarks-app="">
-				{/* On a phone the feed stays, hidden, so that Back finds it where it was. */}
-				<div className={styles.left} hidden={narrow && open}>
-					<Feed account={held} live={live} shown={shown} />
-				</div>
-				{narrow && !open ? null : (
-					<main className={styles.right}>
-						{session !== undefined ? (
-							<>
-								{narrow ? <PaneHead onLeave={() => navigate(shown === undefined ? home() : postPath(shown))} title={t("sessionName")} /> : null}
-								<div className={styles.session}>
-									<SessionFrame session={session} />
-								</div>
-							</>
-						) : at.kind === "account" ? (
-							<>
-								<PaneHead onLeave={() => navigate(home())} title={t("accountTitle")} />
+			<Translations read={held.can.read}>
+				<div className={styles.app} data-bookmarks-app="">
+					{/* On a phone the feed stays, hidden, so that Back finds it where it was. */}
+					<div className={styles.left} hidden={narrow && open}>
+						<Feed account={held} live={live} shown={shown} />
+					</div>
+					{narrow && !open ? null : (
+						<main className={styles.right}>
+							{session !== undefined ? (
+								<>
+									{narrow ? <PaneHead onLeave={() => navigate(shown === undefined ? home() : postPath(shown))} title={t("sessionName")} /> : null}
+									<div className={styles.session}>
+										<SessionFrame session={session} />
+									</div>
+								</>
+							) : at.kind === "account" ? (
+								<>
+									<PaneHead onLeave={() => navigate(home())} title={t("accountTitle")} />
+									<div className={styles.scroll}>
+										<div className={styles.settings}>
+											<AccountForm account={held} />
+										</div>
+									</div>
+								</>
+							) : at.kind === "post" ? (
+								<PostPane about={about} account={held} chats={chats} id={at.id} key={at.id} place={place} />
+							) : (
 								<div className={styles.scroll}>
-									<div className={styles.settings}>
-										<AccountForm account={held} />
+									<div className={styles.start}>
+										<p>{t("pickPost")}</p>
+										<Chats chats={chats} title={t("chats")} />
 									</div>
 								</div>
-							</>
-						) : at.kind === "post" ? (
-							<PostPane about={about} account={held} chats={chats} id={at.id} key={at.id} place={place} />
-						) : (
-							<div className={styles.scroll}>
-								<div className={styles.start}>
-									<p>{t("pickPost")}</p>
-									<Chats chats={chats} title={t("chats")} />
-								</div>
-							</div>
-						)}
-					</main>
-				)}
-			</div>
+							)}
+						</main>
+					)}
+				</div>
+			</Translations>
 		</MediaUrls>
 	);
 }

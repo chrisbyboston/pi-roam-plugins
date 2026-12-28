@@ -7,6 +7,8 @@ import { useMediaSrc } from "./media-urls.tsx";
 import { messages } from "./messages.ts";
 import { type Author, type InnerPost, lengthOf, type Media, type Post, photoIn, plainText } from "./post.ts";
 import styles from "./post-view.module.css";
+import { InMyLanguage } from "./translate-view.tsx";
+import type { Part } from "./translation.ts";
 import { longTime, shortCount, shortTime } from "./x-format.ts";
 import { BadgeIcon, BookmarkedIcon, LikesIcon, RepliesIcon, RepostsIcon, ViewsIcon } from "./x-icons.tsx";
 
@@ -58,7 +60,7 @@ export function WholePost({ post }: { readonly post: Post }) {
 	const { t, locale } = useMessages(messages);
 	return (
 		<article className={styles.whole} data-whole-post={post.id}>
-			{post.answers === undefined ? null : <Inner post={post.answers} />}
+			{post.answers === undefined ? null : <Inner of={post.id} part="answers" post={post.answers} />}
 			<header className={styles.wholeHead}>
 				<Avatar author={post.author} />
 				<div className={styles.stacked}>
@@ -94,24 +96,36 @@ function Content({ post, whole = false }: { readonly post: Post; readonly whole?
 					</a>
 				</div>
 			)}
-			<Text className={whole ? styles.wholeText : styles.text} post={post} />
-			<Attached post={post} whole={whole} />
-			{post.quoted === undefined ? null : <Inner post={post.quoted} />}
+			<InMyLanguage of={post.id} part="post" post={post} whole={whole}>
+				{(shown) => (
+					<>
+						<Text className={whole ? styles.wholeText : styles.text} post={shown} />
+						<Attached post={shown} whole={whole} />
+					</>
+				)}
+			</InMyLanguage>
+			{post.quoted === undefined ? null : <Inner of={post.id} part="quoted" post={post.quoted} />}
 			{post.quotedGone === undefined ? null : <div className={styles.gone}>{t("quotedGone")}</div>}
 		</>
 	);
 }
 
-/** A post inside another. */
-function Inner({ post }: { readonly post: InnerPost }) {
+/** A post inside another, `of`: the one it quotes or answers. */
+function Inner({ post, of, part }: { readonly post: InnerPost; readonly of: string; readonly part: Part }) {
 	return (
 		<div className={styles.inner} data-inner-post={post.id}>
 			<div className={styles.innerHead}>
 				<Avatar author={post.author} small />
 				<Byline post={post} />
 			</div>
-			<Text className={styles.text} post={post} />
-			<Attached post={post} whole={false} />
+			<InMyLanguage of={of} part={part} post={post} whole={false}>
+				{(shown) => (
+					<>
+						<Text className={styles.text} post={shown} />
+						<Attached post={shown} whole={false} />
+					</>
+				)}
+			</InMyLanguage>
 		</div>
 	);
 }

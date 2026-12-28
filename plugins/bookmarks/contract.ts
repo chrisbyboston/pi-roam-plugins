@@ -20,6 +20,7 @@ import { defineMentionType } from "@earendil-works/pi-roam/v1/mentions";
 import { messages } from "./messages.ts";
 import { bookmarksPlugin } from "./plugin.ts";
 import { Media, Post } from "./post.ts";
+import { Translation } from "./translation.ts";
 
 export const BookmarksApp = bookmarksPlugin.app("app");
 
@@ -126,10 +127,33 @@ export const AccountKindV1 = bookmarksPlugin.thing("account", {
 	seed: { name: "X account", input: {} },
 });
 
+const READ_V2 = [...READ_V1, "mediaUrl"] as const;
+
 /** Same-origin media URLs belong to a single sign-in. They never become part of a stored post or mention. */
-export const AccountKind = AccountKindV1.evolve((e) =>
-	e.addMethod("mediaUrl", obj({ address: str() }), union([str(), nul()]))
-		.changeTick("read", { gives: [...READ_V1, "mediaUrl"] }),
+export const AccountKindV2 = AccountKindV1.evolve((e) =>
+	e.addMethod("mediaUrl", obj({ address: str() }), union([str(), nul()])).changeTick("read", { gives: READ_V2 }),
+);
+
+/** Bookmark `post`, or the post it quotes or answers, to be read in language `to`; `whole`: with all of its article. */
+export const TranslationQuestion = obj({
+	post: str(),
+	part: oneOf("post", "quoted", "answers"),
+	whole: bool(),
+	to: str({ max: 35 }),
+});
+export type TranslationQuestion = Static<typeof TranslationQuestion>;
+
+/** `same`: nothing to translate. `noModel`: no model provider that could. */
+export const TranslationAnswer = union([
+	obj({ kind: lit("translated"), translation: Translation }),
+	obj({ kind: lit("same") }),
+	obj({ kind: lit("noModel") }),
+	obj({ kind: lit("failed") }),
+]);
+export type TranslationAnswer = Static<typeof TranslationAnswer>;
+
+export const AccountKind = AccountKindV2.evolve((e) =>
+	e.addMethod("translate", TranslationQuestion, TranslationAnswer).changeTick("read", { gives: [...READ_V2, "translate"] }),
 );
 
 /** A post in a message: the whole of it travels with the mention, so nobody looks it up again. */
