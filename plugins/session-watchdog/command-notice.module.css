@@ -14,6 +14,9 @@
 	/* Many quiet commands scroll here: they must not push the transcript off a phone. */
 	max-block-size: 35dvh;
 	overflow-y: auto;
+	/* Room for a compact button's press area, which reaches past its row: else a single line gets a scrollbar. */
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	margin-block: calc(-1 * var(--semantic-dimension-space-padding-x-small));
 	-webkit-user-select: text;
 	user-select: text;
 }

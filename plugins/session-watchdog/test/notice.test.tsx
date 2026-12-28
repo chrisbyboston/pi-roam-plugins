@@ -123,6 +123,9 @@ describe("running command notices", () => {
 		assert.equal(row.querySelector("code")?.textContent, "cargo build --release --all-targets");
 		await page.screen.findByText("Running for 2 min");
 		await page.screen.findByRole("button", { name: "Interrupt" });
+		const list = document.querySelector("[data-watchdog-commands]")!;
+		assert.equal(list.scrollHeight, list.clientHeight, "one line has nothing to scroll");
+		assert.equal(list.scrollWidth, list.clientWidth, "nor sideways");
 	});
 
 	it("shows a warning notice for quiet commands (including under 60 s) and wires Inspect", async (t) => {
