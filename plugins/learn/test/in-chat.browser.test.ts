@@ -1,10 +1,10 @@
-// Headless Chromium with a real model: Learn under an answer opens a lesson about it in a pane at the chat's right, at
-// work on the chat up to that answer; pressed again it opens the same lesson; and what is pressed in the pane acts on
-// the lesson, not on the chat beside it.
+// Headless Chromium with a stand-in model: Learn under an answer opens a lesson about it in a pane at the chat's
+// right, seeded with the chat up to that answer alone; pressed again it opens the same lesson; and what is pressed in
+// the pane acts on the lesson, not on the chat beside it.
+// Real-model tutor quality is verified in `in-chat.eval.test.ts`.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT,
 	callerKeyOf,
@@ -16,7 +16,7 @@ import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { openPage, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { answered, makeChat, ownerOf, piOf, plugins, readChat, wordsOf } from "../../../test-support/chats.ts";
-import { MODEL, realModels } from "../../../test-support/real-models.ts";
+import { standInProvider } from "../../../test-support/stand-in-provider.ts";
 import { openSubagentPage } from "../../../test-support/subagent-page.ts";
 import { LearnLibrary } from "../contract.ts";
 
@@ -49,6 +49,13 @@ const lessonIn = (pathname: string) => pathname.split(PANE)[1]!.split("/")[0] as
 
 for (const phone of [false, true])
 	test(`browser e2e: Learn opens a lesson about the answer beside the chat${phone ? ", on a phone" : ""}`, async () => {
+		const provider = await standInProvider({
+			models: [{ id: "mock-tutor", reasoning: true, thinking: "low" }],
+			answer: {
+				thinking: "Planning the explanation of retry waves and jitter.",
+				text: "Stand-in tutor explanation of the answer.",
+			},
+		});
 		const opened = await openPage(
 			{
 				plugins: plugins("answer-actions", "fork-chat", "learn"),
@@ -59,7 +66,7 @@ for (const phone of [false, true])
 		);
 		try {
 			const { server, browser } = opened;
-			const [model] = await realModels(server, [MODEL], ctx);
+			const [model] = await provider.addTo(server);
 			const chat = await makeChat(server, "Retry storms", model!, [
 				{ user: "Why did the queue melt down last night?" },
 				{
@@ -113,19 +120,22 @@ for (const phone of [false, true])
 			assert.match(context, /heron-6612/);
 			assert.doesNotMatch(context, /osprey-9034/);
 
-			// The tutor is at work, by itself.
-			const answer = await answered(server, lesson);
-			assert.match(answer, /retr|jitter|queue/i);
+			// The tutor starts by itself and receives the chat up to the chosen answer alone, on the chat's model/thinking.
+			await answered(server, lesson);
+			assert.equal(provider.requests.length, 1);
+			const [sent] = provider.requests;
+			assert.equal(sent!.model, model!.model);
+			assert.equal(sent!.reasoning_effort, "low");
+			assert.match(sent!.raw, /heron-6612/);
+			assert.match(sent!.raw, /Teach me this answer\./);
+			assert.doesNotMatch(sent!.raw, /osprey-9034/);
+
 			// However long the lesson, its message box stays in sight.
 			const box = await browser.evaluate<{ bottom: number; page: number }>(`({
 				bottom: document.querySelector('${pane} [data-composer]').getBoundingClientRect().bottom,
 				page: innerHeight,
 			})`);
 			assert.ok(box.bottom > 0 && box.bottom <= box.page, JSON.stringify(box));
-			if (process.env.SHOT !== undefined) {
-				await sleep(1500);
-				await browser.screenshot(`${process.env.SHOT}-${phone ? "phone" : "wide"}.png`);
-			}
 
 			// What the lesson opens (a run's steps) covers it in its pane, and Back shows the lesson again.
 			if (!phone) {
@@ -179,13 +189,14 @@ for (const phone of [false, true])
 			assert.deepEqual(server.pageErrors, []);
 		} finally {
 			await opened.close(ctx);
+			provider.close();
 		}
 	});
 
 test("browser e2e: Learn in a subagent's pane teaches the subagent's answer, in its folder", async () => {
-	const page = await openSubagentPage("answer-actions", "fork-chat", "learn");
+	const page = await openSubagentPage(["answer-actions", "fork-chat", "learn"]);
 	try {
-		const { server, browser, pane, setup, setupOf: ranOf } = page;
+		const { server, browser, pane, setup, setupOf: ranOf, provider } = page;
 		await browser.wait(`document.querySelector(${JSON.stringify(`${pane} [data-learn-answer]`)}) !== null`);
 		await browser.click(`${pane} [data-learn-answer]`);
 		await browser.wait(
@@ -196,6 +207,11 @@ test("browser e2e: Learn in a subagent's pane teaches the subagent's answer, in 
 		assert.ok(context.includes("harbor-4482"), "the subagent's answer");
 		assert.ok(!context.includes("ledger-7719"), "not the main conversation's of the same time");
 		assert.deepEqual(await ranOf(lesson), setup);
+		await answered(server, lesson);
+		assert.equal(provider.requests.length, 1);
+		assert.equal(provider.requests[0]!.model, setup.model.model);
+		assert.match(provider.requests[0]!.raw, /harbor-4482/);
+		assert.doesNotMatch(provider.requests[0]!.raw, /ledger-7719/);
 	} finally {
 		await page.close();
 	}

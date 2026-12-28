@@ -10,20 +10,34 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import {
 	BACKGROUND_CONTEXT,
+	type Context,
 	callerKeyOf,
 	type PersonId,
 	PI_WORKSPACE,
 	until,
 	Workspace,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { CredentialSignIn, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { builtInKindOf } from "@earendil-works/pi-roam/v1/providers";
 import { Gives } from "@earendil-works/pi-roam/v1/server";
-import { type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 import { ProviderUsage } from "../contract.ts";
 
 const ctx = BACKGROUND_CONTEXT;
+const HOOK_WAIT_MS = 15_000;
+
+/** Named wait for `before` hooks, where Pi Roam's per-case `within` has no test context to report on timeout. */
+async function waitInHook<T>(what: string, base: Context, run: (scoped: Context) => Promise<T>): Promise<T> {
+	const signal = AbortSignal.timeout(HOOK_WAIT_MS);
+	try {
+		return await run(withAbortSignal(signal, within(what, base)));
+	} catch (error) {
+		if (signal.aborted) throw new Error(`timed out after ${HOOK_WAIT_MS}ms waiting for ${what}`);
+		throw error;
+	}
+}
 const OPENROUTER_KEY = "sk-or-v1-hermetic-test-secret-key";
 const GOOGLE_KEY = "AIza-hermetic-test-google-key";
 
@@ -80,22 +94,22 @@ async function addApiKeyProvider(
 		const signIn = await asOwner.get(CredentialSignIn, {});
 		try {
 			const attempt = await signIn.start({ flow: flowOf(Kind), method: "api_key" }, asOwner);
-			const asked = await until(
-				signIn.attempt,
-				(a) =>
-					a !== null &&
-					a.attempt === attempt &&
-					(a.status === "done" || (a.status === "working" && a.prompt !== null)),
-				asOwner,
+			const asked = await waitInHook(`${providerType} credential sign-in prompt`, asOwner, (scoped) =>
+				until(
+					signIn.attempt,
+					(a) =>
+						a !== null &&
+						a.attempt === attempt &&
+						(a.status === "done" || (a.status === "working" && a.prompt !== null)),
+					scoped,
+				),
 			);
 			assert.ok(asked !== undefined && asked !== null);
 			if (asked.status === "working" && asked.prompt !== null) {
 				await signIn.answer({ prompt: asked.prompt.prompt, value: apiKey }, asOwner);
 			}
-			const finished = await until(
-				signIn.attempt,
-				(a) => a !== null && a.attempt === attempt && a.status !== "working",
-				asOwner,
+			const finished = await waitInHook(`${providerType} credential sign-in completion`, asOwner, (scoped) =>
+				until(signIn.attempt, (a) => a !== null && a.attempt === attempt && a.status !== "working", scoped),
 			);
 			assert.equal(finished?.status, "done", `sign-in for ${providerType} must succeed`);
 			const ws = await asOwner.get(Workspace, { workspace: pi });
@@ -123,7 +137,9 @@ before(async () => {
 	await server.host.root(async (root) => {
 		const gives = await root.get(Gives, { workspace: pi, callerKey: callerKeyOf({ kind: "person", person: owner }) });
 		try {
-			await until(gives.answers, (a) => Object.values(a).some((row) => row.kind.startsWith("pi.secrets.")), root);
+			await waitInHook("pi.secrets file vault to seed", root, (scoped) =>
+				until(gives.answers, (a) => Object.values(a).some((row) => row.kind.startsWith("pi.secrets.")), scoped),
+			);
 		} finally {
 			gives.release();
 		}
@@ -146,7 +162,11 @@ test("e2e: owner sees supported OpenRouter quota and unsupported Google reason, 
 	const snap = await ownerClient.root(async (asOwner) => {
 		const ref = await asOwner.get(ProviderUsage, { workspace: PI_WORKSPACE });
 		try {
-			const settled = await until(ref.snapshot, (s) => !s.refreshing && s.providers.length >= 2, asOwner);
+			const settled = await until(
+				ref.snapshot,
+				(s) => !s.refreshing && s.providers.length >= 2,
+				within("owner provider usage snapshot to settle", asOwner),
+			);
 			assert.ok(settled !== undefined);
 			return settled;
 		} finally {
@@ -184,7 +204,11 @@ test("e2e: stranger with no access to Global providers sees an empty list", asyn
 	const snap = await strangerClient.root(async (asStranger) => {
 		const ref = await asStranger.get(ProviderUsage, { workspace: PI_WORKSPACE });
 		try {
-			const settled = await until(ref.snapshot, (s) => !s.refreshing, asStranger);
+			const settled = await until(
+				ref.snapshot,
+				(s) => !s.refreshing,
+				within("stranger provider usage snapshot to settle", asStranger),
+			);
 			assert.ok(settled !== undefined);
 			return settled;
 		} finally {

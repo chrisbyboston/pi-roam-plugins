@@ -11,11 +11,25 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { type Context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
+import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { RELAY_COMMAND, type RelayAnswer, type RelayRequest } from "../plugins/model-relay/contract.ts";
 import { standInKey } from "../plugins/model-relay/forward.ts";
 
-/** What `scripts/check` runs on: real, cheap and fast. `PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another. */
+/** Must be `"1"` to import or call live model providers (`scripts/eval`, `scripts/eval-handoff`). */
+const LIVE_MODELS_ENV = "PI_ROAM_ALLOW_LIVE_MODELS";
+
+/** Refuses live model provider access unless explicitly opted in for evals. */
+function assertLiveModelsAllowed(where: string): void {
+	if (process.env[LIVE_MODELS_ENV] === "1") return;
+	throw new Error(
+		`Live model providers are disabled (${where}): deterministic tests may not reach a live provider. ` +
+			`Use test-support/stand-in-provider.ts or test-support/stand-in-model.ts, or run live evals with \`npm run eval\` (${LIVE_MODELS_ENV}=1).`,
+	);
+}
+
+assertLiveModelsAllowed("imported test-support/real-models.ts");
+
+/** What `npm run eval` runs on: real, cheap and fast. `PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another. */
 export const MODEL = process.env.PLUGINS_MODEL ?? "anthropic/claude-haiku-5-5:low";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -33,6 +47,7 @@ let socketPath: Promise<string> | undefined;
 
 /** Asks the relay in this machine's Pi. */
 async function relay(request: RelayRequest): Promise<RelayAnswer> {
+	assertLiveModelsAllowed("called relay()");
 	socketPath ??= promisify(execFile)("pi-roam", ["paths", "--json"]).then(({ stdout }) =>
 		join(JSON.parse(stdout).data, "server.sock"),
 	);
@@ -102,6 +117,7 @@ let address: Promise<string> | undefined;
 
 /** Gives `server` the providers of `names`, and answers each of those models as a session's choice, in order. */
 export async function realModels(server: TestServer, names: readonly string[], context: Context) {
+	assertLiveModelsAllowed("called realModels()");
 	const wanted = names.map(parsedModel);
 	const providers: Record<string, { apiKey: string; baseUrl: string }> = {};
 	for (const provider of new Set(wanted.map((one) => one.provider))) {
@@ -115,8 +131,12 @@ export async function realModels(server: TestServer, names: readonly string[], c
 	return server.host.root(async (root) => {
 		const workspace = (await root.get(Workspace, { workspace: "" as never })).info.value.workspace;
 		const offered = await root.get(SessionModels, { workspace, agents: "new" });
-		await until(offered.providers, (ids) => ids.length >= Object.keys(providers).length, root);
-		await until(offered.complete, (complete) => complete, root);
+		await until(
+			offered.providers,
+			(ids) => ids.length >= Object.keys(providers).length,
+			within("relayed model providers to appear", root),
+		);
+		await until(offered.complete, (complete) => complete, within("relayed model catalog to load", root));
 		const rows = await withTicks(offered, "worker")!.list({}, root);
 		return wanted.map(({ model, thinking }) => {
 			const row = rows.find(({ models }) => models.some((one) => one.model === model));

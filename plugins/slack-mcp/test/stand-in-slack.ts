@@ -72,6 +72,7 @@ export async function standInSlack() {
 	const asked: { readonly path: string; readonly token: string; readonly method: string }[] = [];
 	/** `rotateMs`: how long a new token lasts, with a refresh token (`null`: for good, without one). */
 	const now = { rotateMs: null as number | null, fail: new Map<Step, number>(), wait: new Map<Step, Promise<void>>() };
+	const arrived = new Map<Step, () => void>();
 	let made = 0;
 
 	const grantTo = (member: Member) => {
@@ -174,6 +175,7 @@ export async function standInSlack() {
 				.end(body === undefined ? undefined : JSON.stringify(body));
 		/** Waits and fails as `now` says; answers whether it failed. */
 		const held = async (step: Step): Promise<boolean> => {
+			arrived.get(step)?.();
 			await now.wait.get(step);
 			const status = now.fail.get(step);
 			if (status !== undefined) say(status, {});
@@ -328,14 +330,35 @@ export async function standInSlack() {
 		now,
 		/** Whose access tokens work now. */
 		signedIn: () => [...access.keys()].flatMap((token) => holderOf(token)?.team ?? []),
-		/** Keeps each `step` waiting until the function it answers is called. */
+		/** Keeps each `step` waiting until the function it answers is called (`entered` resolves on first arrival). */
 		hold: (step: Step) => {
+			const entered = Promise.withResolvers<void>();
 			const { promise, resolve } = Promise.withResolvers<void>();
 			now.wait.set(step, promise);
-			return () => {
+			arrived.set(step, entered.resolve);
+			const release = () => {
 				now.wait.delete(step);
+				arrived.delete(step);
 				resolve();
 			};
+			return Object.assign(release, { entered: entered.promise, release });
+		},
+		/** Resets mutable stand-in state between tests so each test starts clean. */
+		reset: () => {
+			now.rotateMs = null;
+			now.fail.clear();
+			now.wait.clear();
+			arrived.clear();
+			asked.length = 0;
+			codes.clear();
+			access.clear();
+			refresh.clear();
+			const dot = teams.get(DOTTEREL.teamId)!;
+			dot.channels[0]!.lastRead = "100.000000";
+			dot.channels[1]!.lastRead = "200.000000";
+			dot.channels[2]!.lastRead = "0000000000.000000";
+			const kes = teams.get(KESTREL.teamId)!;
+			kes.channels[0]!.lastRead = "500.000000";
 		},
 		close: () => {
 			delete process.env.SLACK_MCP_STAND_IN;

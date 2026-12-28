@@ -1,3 +1,12 @@
+// Deterministic server E2E tests for Session Inspector on a stand-in provider:
+// - Authorization (owner, viewer denied, editor on live vs Admin required on archived, private-only Diagnostics)
+// - Source isolation, system-entry delta replay, search/trace/around/entry/failures/summary views
+// - Archived subagents, forked subagent accounting, archived-session private SQLite copy & byte-for-byte preservation
+// - Real `inspect_session` and `codemode` tool calls executed through Pi Roam's worker pipeline and verified on
+//   the captured tool-result turn sent back to the stand-in provider
+// Real-model judgment (whether a model calls `inspect_session` unprompted across compaction) lives in
+// `inspect.eval.test.ts` and `evals/run.ts`.
+
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -28,17 +37,37 @@ import {
 	readChat,
 	wordsOf,
 } from "../../../test-support/chats.ts";
-import { MODEL, realModels } from "../../../test-support/real-models.ts";
+import { type CapturedRequest, standInProvider } from "../../../test-support/stand-in-provider.ts";
 import { FixtureWorker } from "../../../test-support/subagent-fixture/contract.ts";
 import { ForkWorker } from "../../fork-chat/contract.ts";
 import { ArchivedStores } from "../archived-store.ts";
 import { snapshot } from "../diagnostics.ts";
 import { Diagnostics, Inspector, InspectWorker, type Query } from "../inspect-contract.ts";
 
+/** Returns the text content of the newest tool message in `req`, or `undefined` if the last message is not a tool result. */
+function lastToolResult(req: CapturedRequest): string | undefined {
+	const last = req.messages.at(-1);
+	if (last?.role !== "tool") return undefined;
+	return typeof last.content === "string" ? last.content : JSON.stringify(last.content);
+}
+
 test("private inspection: authorization, source isolation, live snapshots, normal tools, reuse", async () => {
+	const toolResults: string[] = [];
+	const provider = await standInProvider({
+		models: [{ id: "mock-inspector", reasoning: true, thinking: "low" }],
+		answer: (req) => {
+			const toolOut = lastToolResult(req);
+			if (toolOut !== undefined) {
+				toolResults.push(toolOut);
+				return `Observed: ${toolOut.slice(0, 120)}`;
+			}
+			// First turn of each question calls the real `inspect_session` tool so the full pipeline runs end-to-end.
+			return { toolCalls: [{ name: "inspect_session", arguments: { view: "trace", limit: 20 } }] };
+		},
+	});
 	const server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "session-eval") }, ctx);
 	try {
-		const [model] = await realModels(server, [MODEL], ctx);
+		const [model] = await provider.addTo(server);
 		const owner = await ownerOf(server);
 		const source = await makeChat(server, "Importer", model!, [
 			{ user: "Run the import." },
@@ -103,7 +132,7 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 		const first = {
 			source,
 			model: model!,
-			text: "Use trace to identify why the import failed. Include the exact missing field and tool result entry ID. One sentence.",
+			text: "Use trace to identify why the import failed.",
 			request: "first",
 		};
 		await viewer.root(async (c) => {
@@ -143,15 +172,18 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 				}
 				await assert.rejects(() => worker.read({ view: "entry", at: 400 }, root));
 			}, ctx);
-			const answer = await answered(server, inspector);
-			if (process.env.SHOW) console.log(answer);
-			assert.match(answer, /blueberry-407/);
+			await answered(server, inspector);
+			assert.equal(toolResults.length, 1, "inspect_session tool ran and returned real trace");
+			assert.match(toolResults[0]!, /blueberry-407/);
+			assert.match(toolResults[0]!, /thinking-408/);
+
 			const history = await readChat(server, inspector);
 			assert.equal(wordsOf(history.filter((e) => e.kind === "pi.harness.input")).length, 1);
 			const [system] = history.find((e) => e.kind === "pi.system")!.model as [{ toolsAdded: { name: string }[] }];
 			const tools = system.toolsAdded.map((t) => t.name);
 			for (const name of ["inspect_session", "bash", "edit", "codemode"]) assert.ok(tools.includes(name), name);
 			assert.deepEqual(await readChat(server, source), before);
+
 			await addTo(server, source, [{ user: "Progress: marker banana-821" }]);
 			const updated = await readChat(server, source);
 			// Let the worker exit before the follow-up, so persistence is exercised too.
@@ -159,17 +191,13 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 			assert.equal((await server.workers(ctx))[inspector], undefined);
 
 			assert.equal(
-				await api.ask(
-					{
-						...first,
-						request: "again",
-						text: "Reread the trace. Quote the new progress marker only.",
-					},
-					c,
-				),
+				await api.ask({ ...first, request: "again", text: "Reread the trace for the new progress marker." }, c),
 				inspector,
 			);
-			assert.match(await answered(server, inspector), /banana-821/);
+			await answered(server, inspector);
+			assert.equal(toolResults.length, 2, "reused inspector ran inspect_session after worker restart");
+			assert.match(toolResults[1]!, /banana-821/);
+
 			// Exercise the same server method independently of which views the model chose. Merely
 			// having a worker or having been an inspector before sharing is not enough.
 			const agentView = (session: SessionId) =>
@@ -192,13 +220,15 @@ test("private inspection: authorization, source isolation, live snapshots, norma
 	} finally {
 		if (server.errors.length) console.error(server.errors);
 		await server.close(ctx);
+		provider.close();
 	}
 });
 
 test("root causes: the call, reasoning and instructions behind a failure, and where a wrong value began", async () => {
+	const provider = await standInProvider("ok");
 	const server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "session-eval") }, ctx);
 	try {
-		const [model] = await realModels(server, [MODEL], ctx);
+		const [model] = await provider.addTo(server);
 		const long = "x".repeat(40_000);
 		const source = await makeChat(server, "Deploy", model!, [
 			{ user: "Deploy the site." },
@@ -275,15 +305,36 @@ test("root causes: the call, reasoning and instructions behind a failure, and wh
 		assert.deepEqual(server.errors, []);
 	} finally {
 		await server.close(ctx);
+		provider.close();
 	}
 });
 
 test("archived: subagents and the session itself stay readable, unchanged, by an Admin", async () => {
+	let subagentConversation: ConversationKey | undefined;
+	const archivedToolResults: string[] = [];
+	const provider = await standInProvider({
+		models: [{ id: "mock-archive", reasoning: true, thinking: "low" }],
+		answer: (req) => {
+			const toolOut = lastToolResult(req);
+			if (toolOut !== undefined) {
+				archivedToolResults.push(toolOut);
+				return "done";
+			}
+			if (req.raw.includes("Which key expired?") && subagentConversation !== undefined) {
+				return {
+					toolCalls: [
+						{ name: "inspect_session", arguments: { view: "failures", conversation: subagentConversation } },
+					],
+				};
+			}
+			return "ready";
+		},
+	});
 	const fixture = join(import.meta.dirname, "../../../test-support/subagent-fixture");
 	const names = plugins("answer-actions", "fork-chat", "session-eval");
 	const server = await testServer({ plugins: [...names, fixture] }, ctx);
 	try {
-		const [model] = await realModels(server, [MODEL], ctx);
+		const [model] = await provider.addTo(server);
 		const owner = await ownerOf(server);
 		const pi = await piOf(server);
 		const source = await makeChat(server, "Release", model!, [
@@ -303,6 +354,7 @@ test("archived: subagents and the session itself stay readable, unchanged, by an
 			const overview = JSON.parse(await worker.read({ view: "overview" }, root)).result;
 			return { subagent: conversation, dir: overview.storage.dir as string };
 		}, ctx);
+		subagentConversation = subagent;
 		const fixtureSteps = [{ tool: "bash", args: { command: "sign" }, result: "signing key plum-318 expired" }];
 		const seeded = entriesOf(fixtureSteps);
 		Object.assign((seeded[1]!.model as object[])[0]!, { isError: true });
@@ -322,6 +374,9 @@ test("archived: subagents and the session itself stay readable, unchanged, by an
 		const read = (q: Query) => readAs(inspector, q);
 		const live = await read({ view: "failures", conversation: subagent });
 		assert.ok("json" in live && live.json.includes("plum-318"), "an archived subagent of a live session");
+		const mainFailures = await read({ view: "failures" });
+		assert.ok("json" in mainFailures && !mainFailures.json.includes("plum-318"), "main conversation stays separate");
+
 		// A fork inherits main's history, whose work is main's: only its own answer counts, two seconds long.
 		await server.host.root(async (root) => {
 			const forkedAt = (await readChat(server, source)).at(-1)!.oldId;
@@ -413,24 +468,45 @@ test("archived: subagents and the session itself stay readable, unchanged, by an
 		// The person's own question, end to end, once the source is gone from every list.
 		await server.host.root(async (root) => {
 			const author = { ...by, name: "Owner" };
-			const text = `Use inspect_session with view failures and conversation "${subagent}". Which key expired? Reply with its name only.`;
+			const text = `Use inspect_session with view failures and conversation "${subagent}". Which key expired?`;
 			await (await root.get(SessionControl, { session: inspector })).send(
 				{ text, author, requestId: "later" },
 				root,
 			);
 		}, ctx);
-		assert.match(await answered(server, inspector), /plum-318/);
+		await answered(server, inspector);
+		assert.equal(archivedToolResults.length, 1, "inspector read archived subagent through inspect_session tool");
+		assert.match(archivedToolResults[0]!, /plum-318/);
 		await archive(false);
 		assert.ok("json" in (await read({ view: "failures", conversation: subagent })), "read live again once restored");
+		assert.deepEqual(server.errors, []);
 	} finally {
 		await server.close(ctx);
+		provider.close();
 	}
 });
 
 test("long investigation: explicit failures across compaction and real Code Mode calls", async () => {
+	const toolResults: string[] = [];
+	const scriptCode =
+		'const all=await tools.inspect_session({view:"trace",limit:100}); if (JSON.stringify(all).length < 20000) throw new Error("too small to prove anything"); return all.result.newestFirst[0].messages[0].preview;';
+	const provider = await standInProvider({
+		models: [{ id: "mock-investigator", reasoning: true, thinking: "low" }],
+		answer: (req) => {
+			const toolOut = lastToolResult(req);
+			if (toolOut !== undefined) {
+				toolResults.push(toolOut);
+				return `Found: ${toolOut.slice(0, 120)}`;
+			}
+			if (req.raw.includes("Run Code Mode script")) {
+				return { toolCalls: [{ name: "codemode", arguments: { code: scriptCode } }] };
+			}
+			return { toolCalls: [{ name: "inspect_session", arguments: { view: "failures" } }] };
+		},
+	});
 	const server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "session-eval") }, ctx);
 	try {
-		const [model] = await realModels(server, [MODEL], ctx);
+		const [model] = await provider.addTo(server);
 		const owner = await ownerOf(server);
 		const source = await makeChat(server, "Build", model!, [{ user: "Compile the report." }]);
 		const fixture = entriesOf([
@@ -480,30 +556,19 @@ test("long investigation: explicit failures across compaction and real Code Mode
 				{ source, model: model!, request: "failure-summary", text: "Which tools failed, and what caused it?" },
 				c,
 			);
-			const answer = await answered(server, inspector);
-			if (process.env.SHOW) console.log(answer);
-			assert.match(answer, /cobalt-729/i);
-			assert.match(answer, /apricot-612/i);
+			await answered(server, inspector);
+			assert.equal(toolResults.length, 1);
+			assert.match(toolResults[0]!, /cobalt-729/i);
+			assert.match(toolResults[0]!, /apricot-612/i);
+
 			await addTo(server, source, [{ user: "Updated marker: kiwi-901" }]);
 			const count = (await readChat(server, inspector)).length;
-			await api.ask(
-				{
-					source,
-					model: model!,
-					request: "script-check",
-					// Every entry in one call: scripts get results whole, however many pages a model would read them in.
-					text: `Use Code Mode, not a direct tool call. Run this script exactly, then reply with just the new marker: const all=await tools.inspect_session({view:"trace",limit:100}); if (JSON.stringify(all).length < 20000) throw new Error("too small to prove anything"); return all.result.newestFirst[0].messages[0].preview;`,
-				},
-				c,
-			);
-			const second = await answered(server, inspector);
+			await api.ask({ source, model: model!, request: "script-check", text: "Run Code Mode script" }, c);
+			await answered(server, inspector);
+			assert.equal(toolResults.length, 2);
+			assert.match(toolResults[1]!, /kiwi-901/);
+
 			const results = (await readChat(server, inspector)).slice(count).filter((e) => e.kind === "pi.tool-result");
-			if (process.env.SHOW)
-				console.log(
-					second,
-					wordsOf(results).map((s) => s.slice(0, 260)),
-				);
-			assert.match(second, /kiwi-901/);
 			const messages = results.flatMap(
 				(e) =>
 					e.model as {
@@ -525,5 +590,6 @@ test("long investigation: explicit failures across compaction and real Code Mode
 		assert.deepEqual(server.errors, []);
 	} finally {
 		await server.close(ctx);
+		provider.close();
 	}
 });

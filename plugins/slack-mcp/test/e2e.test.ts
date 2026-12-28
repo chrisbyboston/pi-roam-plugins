@@ -1,12 +1,11 @@
-// Slack accounts on a real Pi Roam server with a stand-in Slack. Two organizations' projects each sign in through
-// their own Slack app: every chat's agents act as their project's account only, also after a restart, and signing one
-// out touches no other. Tokens renew by themselves, a sign-in cancelled or deleted midway leaves nothing behind, one
-// Pi forgets ends at Slack too, and no secret is ever told or on disk in plain text.
+// Slack accounts on a real Pi Roam server with a stand-in Slack. Every test creates its own isolated projects on a
+// shared server so it passes alone and in any order. Concurrency correctness is proven by holding and releasing
+// explicit interleaving points (`standInSlack.hold` and `slowVault`); timing sweeps live in `races.stress.test.ts`.
 
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, afterEach, before, test } from "node:test";
+import { after, afterEach, before, type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT,
@@ -25,6 +24,7 @@ import { OAUTH_CALLBACK_PATH } from "@earendil-works/pi-roam/v1/server/auth";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { slowVault } from "../../../test-support/slow-vault.ts";
 import { type AccountId, AccountKind } from "../contract.ts";
 import { slackPlugin } from "../plugin.ts";
 import { SignIns } from "../sign-ins.ts";
@@ -39,24 +39,18 @@ type Placed = { readonly workspace: WorkspaceId; readonly thing: AccountId; read
 let server: TestServer;
 let slack: Awaited<ReturnType<typeof standInSlack>>;
 let owner: PersonId;
-let dotterel: Placed;
-let kestrel: Placed;
 
 before(async () => {
 	slack = await standInSlack();
 	server = await testServer({ plugins: plugins("slack-mcp") }, ctx);
 	owner = await ownerOf(server);
-	dotterel = await place("Dotterel");
-	kestrel = await place("Kestrel");
 });
 afterEach(() => {
-	slack.now.rotateMs = null;
-	slack.now.fail.clear();
-	slack.now.wait.clear();
+	slack.reset();
 });
 after(async () => {
 	await server?.close(ctx);
-	await slack.close();
+	await slack?.close();
 });
 
 const by = () => ({ kind: "person", person: owner }) as const;
@@ -77,6 +71,21 @@ const place = async (name: string): Promise<Placed> => {
 	}, ctx);
 	return { workspace, thing, chat };
 };
+
+/** Creates a fresh project with a Slack account and chat, automatically cleaned up when `t` ends. */
+async function freshProject(t: TestContext, name: string, member?: Member): Promise<Placed> {
+	const placed = await place(name);
+	t.after(async () => {
+		const store = await thingsStore(server.host, ctx);
+		await store.removeWorkspace({ workspace: placed.workspace }, ctx).catch(() => undefined);
+		await server.host.root(async (root) => {
+			const { accounts } = await root.get(SignIns, {});
+			await until(accounts, (now) => now[placed.thing] === undefined, within(`${name}'s cleanup`, root));
+		}, ctx);
+	});
+	if (member !== undefined) await signIn(placed, member);
+	return placed;
+}
 
 /** Saves `member`'s Slack app at `at` and starts a sign-in; answers the address its browser tab opens. */
 const start = (at: Placed, member: Member): Promise<string> =>
@@ -155,7 +164,8 @@ async function whoAmI({ chat, workspace }: Pick<Placed, "chat" | "workspace">) {
 const tokenOf = (at: Placed) =>
 	server.host.root(async (root) => (await root.get(SignIns, {})).token({ account: at.thing }, root), ctx);
 
-test("e2e: an app and a sign-in make a connected MCP server, and the account says whose it is", async () => {
+test("e2e: an app and a sign-in make a connected MCP server, and the account says whose it is", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel");
 	await withAccount(server, owner, dotterel, async (account) => {
 		assert.equal(account.connection!.value.kind, "needsApp");
 		assert.equal(account.callback!.value, OAUTH_CALLBACK_PATH);
@@ -175,8 +185,9 @@ test("e2e: an app and a sign-in make a connected MCP server, and the account say
 	assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
 });
 
-test("e2e: two organizations' agents each act in their own Slack, and can't reach the other's, also after a restart", async () => {
-	await signIn(kestrel, KESTREL);
+test("e2e: two organizations' agents each act in their own Slack, and can't reach the other's, also after a restart", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
 	const both = async () => {
 		slack.asked.length = 0;
 		assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
@@ -193,7 +204,9 @@ test("e2e: two organizations' agents each act in their own Slack, and can't reac
 	assert.deepEqual(await made(), servers);
 });
 
-test("e2e: signing one organization out ends it at Slack, and the other's connection goes on untouched", async () => {
+test("e2e: signing one organization out ends it at Slack, and the other's connection goes on untouched", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
 	await withMcp(kestrel.workspace, (other, theirs) =>
 		withMcp(dotterel.workspace, async (mcp, own) => {
 			await until(other.status!, ({ kind }) => kind === "connected", within("the other MCP server", theirs));
@@ -219,18 +232,20 @@ test("e2e: signing one organization out ends it at Slack, and the other's connec
 	assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
 });
 
-test("e2e: the token one person has through one app ends only with the last project using it", async () => {
-	const second = await place("Dotterel too");
-	await signIn(second, DOTTEREL);
+test("e2e: the token one person has through one app ends only with the last project using it", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
+	const second = await freshProject(t, "Dotterel too", DOTTEREL);
 	await signOut(second);
 	assert.deepEqual(slack.signedIn().sort(), ["Dotterel", "Kestrel"]);
 	assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
 	await signOut(dotterel);
 	assert.deepEqual(slack.signedIn(), ["Kestrel"]);
-	await signIn(dotterel, DOTTEREL);
+	assert.equal(await whoAmI(kestrel), "whoami: chris.r@Kestrel");
 });
 
-test("e2e: Slack failing to end a sign-in doesn't keep it here, and is said", async () => {
+test("e2e: Slack failing to end a sign-in doesn't keep it here, and is said", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
 	slack.now.fail.set("revoke", 503);
 	await signOut(dotterel);
 	assert.equal(await tokenOf(dotterel), null);
@@ -240,25 +255,30 @@ test("e2e: Slack failing to end a sign-in doesn't keep it here, and is said", as
 	assert.equal(await problemOf(dotterel), null);
 });
 
-test("e2e: a token about to expire is renewed once for all who ask", async () => {
+test("e2e: a token about to expire is renewed once for all who ask", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel");
 	slack.now.rotateMs = 1_000;
-	await signOut(dotterel);
-	const release = slack.hold("refresh");
-	await signIn(dotterel, DOTTEREL);
-	slack.now.rotateMs = 43_200_000;
-	slack.asked.length = 0;
-	const asking = Promise.all([tokenOf(dotterel), tokenOf(dotterel), tokenOf(dotterel)]);
-	release();
-	const [first, ...others] = await asking;
-	assert.ok(first !== null && slack.access.has(first));
-	assert.deepEqual(others, [first, first]);
-	assert.ok(slack.asked.filter(({ method }) => method === "refresh_token").length <= 1);
-	assert.equal(slack.refresh.size, 1);
-	assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
+	const hold = slack.hold("refresh");
+	try {
+		await signIn(dotterel, DOTTEREL);
+		slack.now.rotateMs = 43_200_000;
+		slack.asked.length = 0;
+		const asking = Promise.all([tokenOf(dotterel), tokenOf(dotterel), tokenOf(dotterel)]);
+		await hold.entered;
+		hold.release();
+		const [first, ...others] = await asking;
+		assert.ok(first !== null && slack.access.has(first));
+		assert.deepEqual(others, [first, first]);
+		assert.equal(slack.asked.filter(({ method }) => method === "refresh_token").length, 1);
+		assert.equal(slack.refresh.size, 1);
+		assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
+	} finally {
+		hold.release();
+	}
 });
 
-test("e2e: a renewal that fails while the token runs out is tried again, without anyone signing in", async () => {
-	await signOut(dotterel);
+test("e2e: a renewal that fails while the token runs out is tried again, without anyone signing in", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel");
 	const lasts = 10_000;
 	slack.now.rotateMs = lasts;
 	slack.now.fail.set("refresh", 503);
@@ -267,16 +287,24 @@ test("e2e: a renewal that fails while the token runs out is tried again, without
 	await withMcp(dotterel.workspace, async (mcp, own) => {
 		// Failing to renew it, the token it has still serves.
 		await until(mcp.status!, ({ kind }) => kind === "connected", within("the MCP server", own));
-		const release = slack.hold("refresh");
-		slack.asked.length = 0;
-		await mcp.reconnect!(own);
-		await eventually(() => slack.asked.some(({ method }) => method === "refresh_token"), "the renewal");
-		assert.ok(Date.now() < ended, "it began while the token worked");
-		await sleep(ended + 500 - Date.now());
-		slack.now.rotateMs = 43_200_000;
-		release();
-		const settled = within("the failure", own);
-		const { kind } = await until(mcp.status!, (now) => now.kind === "failed" || now.kind === "signIn", settled);
+		const hold = slack.hold("refresh");
+		try {
+			slack.asked.length = 0;
+			await mcp.reconnect!(own);
+			await hold.entered;
+			assert.ok(Date.now() < ended, "it began while the token worked");
+			// Wall-clock wait for the rotating token's real expiry (`SPENT_MS = 5s`, `lasts = 10s`).
+			await sleep(Math.max(0, ended + 500 - Date.now()));
+			slack.now.rotateMs = 43_200_000;
+			hold.release();
+		} finally {
+			hold.release();
+		}
+		const { kind } = await until(
+			mcp.status!,
+			(now) => now.kind === "failed" || now.kind === "signIn",
+			within("the failure", own),
+		);
 		assert.equal(kind, "failed");
 		slack.now.fail.clear();
 		await until(mcp.status!, (now) => now.kind === "connected", within("the MCP server again", own));
@@ -284,76 +312,199 @@ test("e2e: a renewal that fails while the token runs out is tried again, without
 	assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
 });
 
-test("e2e: signing out ends a sign-in whose token had expired, by renewing it first", async () => {
-	await signOut(dotterel);
+test("e2e: signing out ends a sign-in whose token had expired, by renewing it first", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel");
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
 	slack.now.rotateMs = 500;
-	const release = slack.hold("refresh");
-	await signIn(dotterel, DOTTEREL);
-	await sleep(600);
-	slack.now.rotateMs = 43_200_000;
-	const out = signOut(dotterel);
-	release();
-	await out;
+	const hold = slack.hold("refresh");
+	try {
+		await signIn(dotterel, DOTTEREL);
+		// Wall-clock wait for the 500ms rotating token to expire before sign-out triggers renewal.
+		await sleep(600);
+		slack.now.rotateMs = 43_200_000;
+		const out = signOut(dotterel);
+		await hold.entered;
+		hold.release();
+		await out;
+	} finally {
+		hold.release();
+	}
 	assert.deepEqual(slack.signedIn(), ["Kestrel"]);
 	assert.equal(await problemOf(dotterel), null);
+	assert.equal(await whoAmI(kestrel), "whoami: chris.r@Kestrel");
 });
 
-test("e2e: a sign-in cancelled at any moment is kept whole or leaves nothing, and none follows the cancel", async () => {
-	await signOut(dotterel);
-	const at = await place("Cancels");
-	const outcomes = new Set<string>();
-	for (let delay = 0; delay <= 60; delay += 3) {
-		const url = await start(at, DOTTEREL);
-		const release = slack.hold("whoAmI");
-		await approve(url);
-		await sleep(5);
-		release();
-		await sleep(delay);
-		await withAccount(server, owner, at, (account, own) => account.cancelSignIn!({}, own));
-		const kind = await withAccount(server, owner, at, async (account) => account.connection!.value.kind);
-		outcomes.add(kind);
-		const servers = (await serversIn(at.workspace)).length;
-		await sleep(40);
-		const later = await withAccount(server, owner, at, async (account) => account.connection!.value.kind);
-		assert.equal(later, kind, `${delay} ms: a sign-in followed the cancel`);
-		assert.equal((await serversIn(at.workspace)).length, servers);
-		assert.equal(servers, kind === "signedIn" ? 1 : 0, `${delay} ms: ${kind} with ${servers} servers`);
-		assert.equal(slack.signedIn().includes("Dotterel"), kind === "signedIn", `${delay} ms: ${kind} at Slack`);
-		// The next round starts without a server.
-		const store = await thingsStore(server.host, ctx);
-		for (const { thing, workspace } of await serversIn(at.workspace)) await store.remove({ thing, workspace }, ctx);
-		await ends(at, "signedOut");
-		await eventually(() => !slack.signedIn().includes("Dotterel"), "the sign-in's end at Slack");
+test("e2e: cancelling a sign-in while held at exchange, whoAmI, or publish leaves no server and no Slack grant", async (t) => {
+	const at = await freshProject(t, "Cancels");
+	const cancel = () => withAccount(server, owner, at, (account, own) => account.cancelSignIn!({}, own));
+	const kindOf = () => withAccount(server, owner, at, async (account) => account.connection!.value.kind);
+
+	const waitAborted = () =>
+		server.host.root(async (root) => {
+			const { signingIn } = await root.get(SignIns, {});
+			await until(signingIn, (now) => now[at.thing] === undefined, within("cancelSignIn to abort attempt", root));
+		}, ctx);
+
+	// 1. Held at `exchange` (before Slack returns a grant to Pi).
+	{
+		const hold = slack.hold("exchange");
+		try {
+			await approve(await start(at, DOTTEREL));
+			await hold.entered;
+			const cancelling = cancel();
+			await waitAborted();
+			hold.release();
+			await cancelling;
+		} finally {
+			hold.release();
+		}
+		assert.equal(await kindOf(), "signedOut");
+		assert.equal(await tokenOf(at), null);
+		assert.deepEqual(await serversIn(at.workspace), []);
+		assert.equal(
+			slack.asked.some(({ path }) => path === "/api/auth.test"),
+			false,
+			"aborted exchange never proceeds to whoAmI",
+		);
+		slack.access.clear();
 	}
-	assert.deepEqual([...outcomes].sort(), ["signedIn", "signedOut"], "both sides of the race ran");
+
+	// 2. Held at `whoAmI` (after Slack issued a live grant).
+	{
+		const hold = slack.hold("whoAmI");
+		try {
+			await approve(await start(at, DOTTEREL));
+			await hold.entered;
+			assert.deepEqual(slack.signedIn(), ["Dotterel"], "Slack issued the grant before whoAmI");
+			const cancelling = cancel();
+			await waitAborted();
+			hold.release();
+			await cancelling;
+		} finally {
+			hold.release();
+		}
+		assert.equal(await kindOf(), "signedOut");
+		assert.deepEqual(await serversIn(at.workspace), []);
+		assert.deepEqual(slack.signedIn(), [], "cancelled sign-in revoked the grant at Slack");
+	}
+
+	// 3. Held inside `publish` at `secrets.put` (after `makeThing` already created the MCP server).
+	{
+		const holdWhoAmI = slack.hold("whoAmI");
+		let vault: ReturnType<typeof slowVault> | undefined;
+		try {
+			await approve(await start(at, DOTTEREL));
+			await holdWhoAmI.entered;
+			vault = slowVault();
+			holdWhoAmI.release();
+			await vault.stored;
+			assert.equal((await serversIn(at.workspace)).length, 1, "MCP server was made before vault write");
+			const cancelling = cancel();
+			await waitAborted();
+			vault.answer();
+			await cancelling;
+		} finally {
+			holdWhoAmI.release();
+			vault?.restore();
+		}
+		assert.equal(await kindOf(), "signedOut");
+		assert.deepEqual(await serversIn(at.workspace), [], "uncommitted MCP server was removed");
+		assert.deepEqual(slack.signedIn(), [], "cancelled sign-in revoked the grant at Slack");
+	}
 });
 
-test("e2e: an account deleted at any moment of a sign-in takes its MCP server and its sign-in at Slack along", async () => {
+test("e2e: deleting an account while its sign-in is held at whoAmI or publish leaves no MCP server and no Slack grant", async (t) => {
 	const store = await thingsStore(server.host, ctx);
-	await signOut(dotterel);
-	const { workspace, chat } = await place("Deletes");
-	for (let delay = 0; delay <= 60; delay += 6) {
-		const at = { workspace, chat, thing: await addAccount(server, owner, workspace) };
-		const url = await start(at, DOTTEREL);
-		const release = slack.hold("whoAmI");
-		await approve(url);
-		await sleep(5);
-		release();
-		await sleep(delay);
-		await store.remove({ thing: at.thing, workspace }, ctx);
+	const base = await freshProject(t, "Deletes");
+
+	const removeAndWait = async (thing: AccountId) => {
+		await store.remove({ thing, workspace: base.workspace }, ctx);
 		await server.host.root(async (root) => {
 			const { accounts } = await root.get(SignIns, {});
-			await until(accounts, (now) => now[at.thing] === undefined, within("the account's end", root));
+			await until(accounts, (now) => now[thing] === undefined, within("the account's end", root));
 		}, ctx);
-		await eventually(async () => (await serversIn(workspace)).length === 0, `${delay} ms: its MCP server's end`);
-		await eventually(() => !slack.signedIn().includes("Dotterel"), `${delay} ms: its end at Slack`);
-		await sleep(30);
-		assert.deepEqual(await serversIn(workspace), []);
+	};
+
+	const waitAborted = (thing: AccountId) =>
+		server.host.root(async (root) => {
+			const { signingIn } = await root.get(SignIns, {});
+			await until(signingIn, (now) => now[thing] === undefined, within("remove to abort attempt", root));
+		}, ctx);
+
+	// 1. Deleted while held at `whoAmI`.
+	{
+		const at = { ...base, thing: await addAccount(server, owner, base.workspace) };
+		const hold = slack.hold("whoAmI");
+		try {
+			await approve(await start(at, DOTTEREL));
+			await hold.entered;
+			const removing = removeAndWait(at.thing);
+			await waitAborted(at.thing);
+			hold.release();
+			await removing;
+		} finally {
+			hold.release();
+		}
+		assert.deepEqual(await serversIn(base.workspace), []);
+		await eventually(() => !slack.signedIn().includes("Dotterel"), "whoAmI-held delete ends grant at Slack");
+	}
+
+	// 2. Deleted while held inside `publish` at `secrets.put` (after `makeThing` created the MCP server).
+	{
+		const at = { ...base, thing: await addAccount(server, owner, base.workspace) };
+		const holdWhoAmI = slack.hold("whoAmI");
+		let vault: ReturnType<typeof slowVault> | undefined;
+		let removeSettled = false;
+		try {
+			await approve(await start(at, DOTTEREL));
+			await holdWhoAmI.entered;
+			vault = slowVault();
+			holdWhoAmI.release();
+			await vault.stored;
+			assert.equal((await serversIn(base.workspace)).length, 1, "MCP server existed mid-publish");
+			const removing = removeAndWait(at.thing).finally(() => {
+				removeSettled = true;
+			});
+			await waitAborted(at.thing);
+			await sleep(25);
+			assert.equal(removeSettled, false, "account removal must wait for in-flight publish");
+			vault.answer();
+			await removing;
+		} finally {
+			holdWhoAmI.release();
+			vault?.restore();
+		}
+		assert.equal(removeSettled, true);
+		assert.deepEqual(await serversIn(base.workspace), [], "MCP server removed with account");
+		await eventually(() => !slack.signedIn().includes("Dotterel"), "publish-held delete ends grant at Slack");
 	}
 });
 
-test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async () => {
-	await signIn(dotterel, DOTTEREL);
+test("e2e: deleting the MCP server while a rotating token refresh is held signs out and revokes the renewed token", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel");
+	slack.now.rotateMs = 1_000;
+	const hold = slack.hold("refresh");
+	try {
+		await signIn(dotterel, DOTTEREL);
+		slack.now.rotateMs = 43_200_000;
+		const refreshing = tokenOf(dotterel);
+		await hold.entered;
+		const store = await thingsStore(server.host, ctx);
+		const { thing, workspace } = await serverIn(dotterel.workspace);
+		await store.remove({ thing, workspace }, ctx);
+		await ends(dotterel, "signedOut");
+		hold.release();
+		assert.equal(await refreshing, null, "refresh after serverGone must not return a token");
+	} finally {
+		hold.release();
+	}
+	assert.equal(await tokenOf(dotterel), null);
+	await eventually(() => !slack.signedIn().includes("Dotterel"), "renewed token revoked at Slack after serverGone");
+});
+
+test("e2e: unreads, conversationInfo and markRead work per project and refuse cross-project access", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
 	const asWorker = <T>(
 		at: Placed,
 		target: Placed,
@@ -427,8 +578,9 @@ test("e2e: unreads, conversationInfo and markRead work per project and refuse cr
 	assert.equal(kesAfter.lastRead, "500.000000");
 });
 
-test("e2e: its MCP server deleted, an account alone signs out; signing in again makes the server again", async () => {
-	await signIn(dotterel, DOTTEREL);
+test("e2e: its MCP server deleted, an account alone signs out; signing in again makes the server again", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
 	const store = await thingsStore(server.host, ctx);
 	const { thing, workspace } = await serverIn(dotterel.workspace);
 	await store.remove({ thing, workspace }, ctx);
@@ -438,7 +590,9 @@ test("e2e: its MCP server deleted, an account alone signs out; signing in again 
 	assert.equal(await whoAmI(dotterel), "whoami: chris@Dotterel");
 });
 
-test("e2e: a project deleted takes only its own Slack along; no secret was ever on disk but sealed", async () => {
+test("e2e: a project deleted takes only its own Slack along; no secret was ever on disk but sealed", async (t) => {
+	const dotterel = await freshProject(t, "Dotterel", DOTTEREL);
+	const kestrel = await freshProject(t, "Kestrel", KESTREL);
 	const store = await thingsStore(server.host, ctx);
 	await store.removeWorkspace({ workspace: kestrel.workspace }, ctx);
 	await eventually(() => !slack.signedIn().includes("Kestrel"), "Kestrel's end at Slack");

@@ -1,85 +1,57 @@
 #!/usr/bin/env bash
-# Everything that must hold before a push. Handoff's tests run on a real model, through this machine's own Pi
-# (plugins/model-relay); how good its summaries are is scripts/eval-handoff's question, and how well Session Inspector
-# finds causes scripts/eval-inspector's: run each when its prompt or what it sends changes.
+# Authoritative deterministic check suite (`npm run check`): needs no running Pi Roam, no signed-in provider,
+# and no model quota. Discovers every test file and TLA+ spec by its layer convention.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_ROOT/scripts/pi-roam-modules"
-cd "$REPO_ROOT/plugins"
+cd "$REPO_ROOT"
+
+export PI_ROAM_ALLOW_LIVE_MODELS=0
+export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-chrome || true)}"
 
 echo "==> Checking types, Biome and plugin rules"
 "$REPO_ROOT/scripts/check-code"
 
-echo "==> Running unit & property-based tests"
-python3 -B provider-usage/test/google_bridge_test.py
-node --test \
-	answer-actions/test/compose.test.ts \
-	answer-actions/test/chat-text.property.test.ts \
-	fork-chat/test/naming.test.ts \
-	fork-chat/test/entries.property.test.ts \
-	fork-chat/test/orchestrator.test.ts \
-	slack-mcp/test/oauth.property.test.ts \
-	slack-mcp/test/unreads.test.ts \
-	handoff-chat/test/prompt.property.test.ts \
-	handoff-chat/test/lineage.property.test.ts \
-	handoff-chat/test/orchestrator.test.ts \
-	model-relay/test/forward.property.test.ts \
-	model-shortlist/test/shortlist.property.test.ts \
-	provider-usage/test/adapters.property.test.ts \
-	provider-usage/test/cache.test.ts \
-	provider-usage/test/format.test.ts \
-	provider-usage/test/google.test.ts \
-	learn/test/answer-lesson.test.ts \
-	learn/test/fit-height.test.ts \
-	learn/test/keyboard-fit.test.ts \
-	learn/test/lesson-of.test.ts \
-	learn/test/run-failure.test.ts \
-	learn/test/short-title.test.ts \
-	learn/test/side-views.test.ts \
-	dictation/test/context-terms.test.ts \
-	bookmarks/test/order.property.test.ts \
-	session-eval/test/prompt.test.ts
+echo "==> Verifying test layer discovery"
+node "$REPO_ROOT/scripts/discover-tests.ts" --verify
 
-echo "==> Model-checking the TLA+ specs and their mutants"
+discover_nonempty() {
+	local layer="$1"
+	local raw
+	raw="$(node "$REPO_ROOT/scripts/discover-tests.ts" --list "$layer")"
+	if [ -z "$raw" ]; then
+		echo "error: test layer '$layer' discovered 0 files" >&2
+		exit 1
+	fi
+	printf '%s\n' "$raw"
+}
+
+run_layer() {
+	local label="$1" layer="$2" timeout_ms="$3"
+	shift 3
+	local raw
+	raw="$(discover_nonempty "$layer")"
+	local files=()
+	mapfile -t files <<<"$raw"
+	echo "==> Running $label (${#files[@]} files, timeout ${timeout_ms}ms)"
+	exec_with_pi_roam --test --test-timeout="$timeout_ms" "$@" "${files[@]}"
+}
+
+py_raw="$(discover_nonempty python)"
+mapfile -t py_files <<<"$py_raw"
+echo "==> Running Python unit tests (${#py_files[@]} files, timeout 15s)"
+for py_file in "${py_files[@]}"; do
+	timeout 15s python3 -B "$py_file"
+done
+
+run_layer "unit tests" unit 10000
+run_layer "property tests" property 15000
+
+echo "==> Model-checking discovered TLA+ specs and mutants"
 "$REPO_ROOT/scripts/check-tla"
-"$REPO_ROOT/plugins/handoff-chat/spec/check.sh"
 
-echo "==> Running server and Chromium tests, on real models"
-export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-chrome || true)}"
-exec_with_pi_roam --test --test-timeout=120000 \
-	answer-actions/test/isolation.browser.test.ts \
-	bookmarks/test/translation.property.test.ts \
-	bookmarks/test/translate.e2e.test.ts \
-	bookmarks/test/translate.browser.test.ts \
-	dictation/test/e2e.test.ts \
-	dictation/test/browser.test.ts \
-	fork-chat/test/e2e.test.ts \
-	fork-chat/test/browser.test.ts \
-	fork-chat/test/subagent.browser.test.ts \
-	guest-home/test/browser.test.ts \
-	guest-home/test/apps.browser.test.ts \
-	github-mcp/test/expiry.property.test.ts \
-	github-mcp/test/e2e.test.ts \
-	github-mcp/test/races.test.ts \
-	github-mcp/test/browser.test.ts \
-	slack-mcp/test/e2e.test.ts \
-	slack-mcp/test/browser.test.ts \
-	handoff-chat/test/eval.test.ts \
-	handoff-chat/test/e2e.test.ts \
-	handoff-chat/test/sidequest.e2e.test.ts \
-	handoff-chat/test/browser.test.ts \
-	handoff-chat/test/subagent.browser.test.ts \
-	learn/test/in-chat.browser.test.ts \
-	model-shortlist/test/browser.test.ts \
-	provider-usage/test/e2e.test.ts \
-	provider-usage/test/browser.test.ts \
-	bookmarks/test/x-post.test.ts \
-	bookmarks/test/e2e.test.ts \
-	bookmarks/test/browser.test.ts \
-	session-eval/test/evidence.test.ts \
-	session-eval/test/browser.test.ts \
-	session-eval/test/inspect.e2e.test.ts \
-	session-eval/test/inspect.browser.test.ts \
-	session-eval/test/subagent.browser.test.ts \
-	todos/test/browser.test.ts
+run_layer "server E2E tests" server 45000
+# Every file starts a Pi and bundles its plugins. With a file per core (20) they starve each other: 2 of 2 runs timed out,
+# where 9 at once passed 2 of 2 in about the same time.
+run_layer "Chromium browser tests" browser 60000 --test-concurrency=9
