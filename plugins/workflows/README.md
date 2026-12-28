@@ -14,9 +14,10 @@ You need Linux with `bwrap` and `git`, Node.js 24.22.1 or later, `gh` signed in 
 pi-roam plugin install ./plugins/workflows --yes
 ```
 
-**2. Make a CI worker.** The repository needs an executable `./scripts/check`.
+**2. Make a CI worker.** The repository needs an executable `./scripts/check`. Tools the check needs beyond those in `/usr`, such as another Node.js, go into `tools` (see the `@dispatch/ci` README).
 
 ```sh
+npm install --global @dispatch/ci     # once it is published; until then set ciCommand in step 3 to its cli.js
 mkdir -p ~/.local/share/workflows-ci && cd ~/.local/share/workflows-ci
 dispatch-ci keygen --out worker.key   # prints publicKeyPem, for step 3
 cat > config.json <<'END'
@@ -52,7 +53,7 @@ END
 
 An edit applies at once. `pi-roam config check` reports a profile that can't be used.
 
-**4. Add the settings.** In the Settings of a project, or of Global, add **Workflows** and save each part:
+**4. Add the settings.** Open the Settings of a project, or of Global, choose **New here**, then **Workflows**, then **Make**. Each part has a **Save** of its own:
 
 - **Repository**: pick `app (owner/app)`, the base branch and the required checks (`./scripts/check`).
 - **Merge policy**: without one, nothing merges. For `coding`:
@@ -66,7 +67,7 @@ An edit applies at once. `pi-roam config check` reports a profile that can't be 
 
 - **Roles**: `coding` needs `test-lead`, `coder`, `code-reviewer` and `pr-maker`, each with a model. The tools field takes names such as `read, edit, write, bash`; left blank, a role gets them all. `pr-maker` pushes the branch and opens the pull request, so say so in its instructions.
 
-**5. Run it.** In a session of that project, ask: *Run the coding workflow: add a seat limit.* Open **+ → Workflows** to follow it.
+**5. Run it.** In a session of that project, ask: *Run the coding workflow: add a seat limit.* The session needs no folder of its own. Open **+ → Workflows** to follow it. For plain requests to start the workflow too, add an **Instructions** text there that says so.
 
 ## Who decides what
 
