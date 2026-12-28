@@ -278,7 +278,11 @@ export function serveSidequestStore(host: FacetHost<PiRoamPrincipal>): void {
 				const updated = await self.tx(async (tx) => {
 					const existing = await tx.get(sidequests, { session });
 					if (existing === undefined) return null;
-					const next: SidequestRecord = { ...toRecord(existing as unknown as Record<string, unknown>), name, status: "ready" };
+					const next: SidequestRecord = {
+						...toRecord(existing as unknown as Record<string, unknown>),
+						name,
+						status: "ready",
+					};
 					tx.put(sidequests, toTableRow(next));
 					await bump(tx);
 					return next;

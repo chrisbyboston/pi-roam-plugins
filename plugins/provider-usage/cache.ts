@@ -139,7 +139,11 @@ export class UsageCache {
 			return true;
 		}
 		// Serve fresh successful sample within TTL.
-		if (entry.error === null && entry.sample !== null && now - entry.sample.fetchedAt < (entry.sample.freshForMs ?? this.#freshTtlMs)) {
+		if (
+			entry.error === null &&
+			entry.sample !== null &&
+			now - entry.sample.fetchedAt < (entry.sample.freshForMs ?? this.#freshTtlMs)
+		) {
 			return true;
 		}
 		return false;
@@ -155,7 +159,7 @@ export class UsageCache {
 		}>,
 	): Promise<ProviderQuota> {
 		const entry: CacheEntry = previous ?? {
-		scope,
+			scope,
 			tokenFingerprint: null,
 			sample: null,
 			error: null,
@@ -213,7 +217,8 @@ export class UsageCache {
 				result.error.code === "rate_limited"
 					? RATE_LIMIT_BACKOFF_MS
 					: Math.min(BASE_ERROR_BACKOFF_MS * 2 ** (entry.failures - 1), MAX_ERROR_BACKOFF_MS);
-			const nextRetry = result.retryAt !== undefined ? Math.max(result.retryAt, settledAt + 1000) : settledAt + fallbackDelay;
+			const nextRetry =
+				result.retryAt !== undefined ? Math.max(result.retryAt, settledAt + 1000) : settledAt + fallbackDelay;
 			entry.retryAt = nextRetry as EpochMs;
 		}
 		return this.#toQuota(desc, entry, false);

@@ -40,7 +40,16 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 
 ## Checks
 
-Run the full check suite (manifest checks, unit/property-based tests, the TLA+ spec and its mutants, orchestrator cleanup tests, hermetic server E2E, and real headless Chromium UI click E2E):
+TypeScript, Biome and Pi Roam's plugin rules, over every plugin or the folders you name:
+
+```sh
+npm run check
+npm run check -- plugins/<plugin-name>
+```
+
+It installs the versions `package-lock.json` pins (TypeScript, Biome, and the Pi Roam the plugins are checked and tested against) when they are missing. Don't use a `tsc` or `biome` from elsewhere: other versions report other things. In a plugin's folder, `npm run format` formats it. A new plugin copies its `tsconfig.json`, `biome.json` and `scripts` from another one here and lists no `devDependencies`. After updating Pi Roam: `npm install --save-exact --save-dev @earendil-works/pi-roam@<version>`.
+
+Run the full check suite (all of that, unit/property-based tests, the TLA+ spec and its mutants, orchestrator cleanup tests, hermetic server E2E, and real headless Chromium UI click E2E):
 
 ```sh
 ./scripts/check

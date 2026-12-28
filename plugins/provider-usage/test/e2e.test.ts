@@ -82,7 +82,10 @@ async function addApiKeyProvider(
 			const attempt = await signIn.start({ flow: flowOf(Kind), method: "api_key" }, asOwner);
 			const asked = await until(
 				signIn.attempt,
-				(a) => a !== null && a.attempt === attempt && (a.status === "done" || (a.status === "working" && a.prompt !== null)),
+				(a) =>
+					a !== null &&
+					a.attempt === attempt &&
+					(a.status === "done" || (a.status === "working" && a.prompt !== null)),
 				asOwner,
 			);
 			assert.ok(asked !== undefined && asked !== null);
@@ -97,7 +100,7 @@ async function addApiKeyProvider(
 			assert.equal(finished?.status, "done", `sign-in for ${providerType} must succeed`);
 			const ws = await asOwner.get(Workspace, { workspace: pi });
 			try {
-				await ws.makeThing({ kind: Kind.name, name, input: { attempt } }, asOwner);
+				await ws.makeThing!({ kind: Kind.name, name, input: { attempt } }, asOwner);
 			} finally {
 				ws.release();
 			}
@@ -110,7 +113,7 @@ async function addApiKeyProvider(
 before(async () => {
 	await new Promise<void>((resolve) => mockUpstream.listen(0, "127.0.0.1", resolve));
 	const port = (mockUpstream.address() as AddressInfo).port;
-	process.env["PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS"] = JSON.stringify({
+	process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS = JSON.stringify({
 		openrouter: `http://127.0.0.1:${port}`,
 	});
 	server = await testServer({ plugins: plugins("provider-usage") }, ctx);
@@ -130,7 +133,7 @@ before(async () => {
 });
 
 after(async () => {
-	delete process.env["PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS"];
+	delete process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS;
 	await server?.close(ctx);
 	mockUpstream.close();
 });

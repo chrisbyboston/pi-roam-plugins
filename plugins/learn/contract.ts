@@ -4,7 +4,20 @@
 // - `LessonWorker` runs on each session's worker (server-only): reads the chat a lesson is about, and gives the lesson
 //   that chat to start from.
 
-import { bool, editor, int, method, obj, opt, Server, Session, SessionId, type Static, str, viewer } from "@earendil-works/pi-roam/v1";
+import {
+	bool,
+	editor,
+	int,
+	method,
+	obj,
+	opt,
+	Server,
+	Session,
+	SessionId,
+	type Static,
+	str,
+	viewer,
+} from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { learnPlugin } from "./plugin.ts";
@@ -52,10 +65,7 @@ export const LessonWorker = learnPlugin.remote("lesson-worker", {
 	admission: obj({}),
 	methods: {
 		/** The answer at `timestamp` of `conversation` (left out: the main one), and the chat before it. */
-		readUpTo: method(
-			obj({ conversation: opt(ConversationKey), timestamp: int({ min: 0 }) }),
-			AnswerInChat,
-		),
+		readUpTo: method(obj({ conversation: opt(ConversationKey), timestamp: int({ min: 0 }) }), AnswerInChat),
 		/** Starts this session's main conversation from `context`. */
 		startFrom: method(obj({ context: str({ min: 1 }) })),
 	},

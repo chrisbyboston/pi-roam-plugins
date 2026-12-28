@@ -42,8 +42,28 @@ test("summarizeForChip picks tightest global remaining percentage and severity",
 		providerQuota({
 			name: "Anthropic",
 			windows: [
-				{ id: "five_hour", label: "Session (5h)", usedPercent: 30, remainingPercent: 70, resetsAt: null, durationMins: 300, model: null, active: true, limitReached: false },
-				{ id: "seven_day", label: "Weekly (7d)", usedPercent: 84, remainingPercent: 16, resetsAt: null, durationMins: 10080, model: null, active: true, limitReached: false },
+				{
+					id: "five_hour",
+					label: "Session (5h)",
+					usedPercent: 30,
+					remainingPercent: 70,
+					resetsAt: null,
+					durationMins: 300,
+					model: null,
+					active: true,
+					limitReached: false,
+				},
+				{
+					id: "seven_day",
+					label: "Weekly (7d)",
+					usedPercent: 84,
+					remainingPercent: 16,
+					resetsAt: null,
+					durationMins: 10080,
+					model: null,
+					active: true,
+					limitReached: false,
+				},
 			],
 		}),
 		providerQuota({
@@ -51,8 +71,28 @@ test("summarizeForChip picks tightest global remaining percentage and severity",
 			name: "OpenAI Codex",
 			providerType: "openai-codex",
 			windows: [
-				{ id: "codex:primary", label: "Session (5h)", usedPercent: 50, remainingPercent: 50, resetsAt: null, durationMins: 300, model: null, active: null, limitReached: false },
-				{ id: "code_review:primary", label: "Code review", usedPercent: 98, remainingPercent: 2, resetsAt: null, durationMins: 10080, model: "code_review", active: null, limitReached: false },
+				{
+					id: "codex:primary",
+					label: "Session (5h)",
+					usedPercent: 50,
+					remainingPercent: 50,
+					resetsAt: null,
+					durationMins: 300,
+					model: null,
+					active: null,
+					limitReached: false,
+				},
+				{
+					id: "code_review:primary",
+					label: "Code review",
+					usedPercent: 98,
+					remainingPercent: 2,
+					resetsAt: null,
+					durationMins: 10080,
+					model: "code_review",
+					active: null,
+					limitReached: false,
+				},
 			],
 		}),
 		providerQuota({
@@ -108,12 +148,21 @@ test("severity thresholds and formatting helpers", () => {
 
 test("chat scope follows the exact account and model, not the lowest quota in the workspace", () => {
 	const window = (remaining: number, model: string | null = null) => ({
-		id: model ?? "weekly", label: model ?? "Weekly", model, remainingPercent: remaining,
-		usedPercent: 100 - remaining, resetsAt: null, durationMins: 10080, active: true, limitReached: false,
+		id: model ?? "weekly",
+		label: model ?? "Weekly",
+		model,
+		remainingPercent: remaining,
+		usedPercent: 100 - remaining,
+		resetsAt: null,
+		durationMins: 10080,
+		active: true,
+		limitReached: false,
 	});
-	const codex = providerQuota({ name: "Codex", providerType: "openai-codex", windows: [
-		window(99), window(1, "code_review"), window(2, "other-model"), { ...window(0), active: false },
-	] });
+	const codex = providerQuota({
+		name: "Codex",
+		providerType: "openai-codex",
+		windows: [window(99), window(1, "code_review"), window(2, "other-model"), { ...window(0), active: false }],
+	});
 	const other = { ...codex, provider: "01900000-0000-7000-8000-000000000002" as ThingId, windows: [window(14)] };
 	const astra = { provider: codex.provider, model: "gpt-6.3-astra" };
 	assert.equal(summarizeForChip([other, codex], astra).tightestRemaining, 99);
@@ -121,7 +170,10 @@ test("chat scope follows the exact account and model, not the lowest quota in th
 	assert.equal(summarizeForChip([other, codex], { ...astra, provider: other.provider }).tightestRemaining, 14);
 	assert.equal(summarizeForChip([other, codex], null).tightestRemaining, null);
 	assert.equal(summarizeForChip([other], astra).tightestRemaining, null);
-	assert.equal(summarizeForChip([other, { ...codex, windows: [window(1, "code_review")] }], astra).tightestRemaining, null);
+	assert.equal(
+		summarizeForChip([other, { ...codex, windows: [window(1, "code_review")] }], astra).tightestRemaining,
+		null,
+	);
 	for (const status of ["stale", "error", "unsupported", "needs_sign_in"] as const) {
 		const current = summarizeForChip([other, { ...codex, status }], astra);
 		assert.equal(current.tightestRemaining, null);

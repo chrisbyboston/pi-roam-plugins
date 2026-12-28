@@ -93,7 +93,11 @@ test("property: lineageFieldsForChild preserves root origin and increments depth
 			assert.equal(chain.at(-1)?.session, edge.session, "chain ends at self");
 			assert.equal(chain[0]?.parentSession, root, "chain begins directly under root");
 			assert.equal(edge.rootEntryId, chain[0]!.parentEntryId, "rootEntryId matches first branch point");
-			assert.equal(edge.rootConversation, chain[0]!.parentConversation, "rootConversation matches first branch point");
+			assert.equal(
+				edge.rootConversation,
+				chain[0]!.parentConversation,
+				"rootConversation matches first branch point",
+			);
 			for (let i = 1; i < chain.length; i += 1) {
 				assert.equal(chain[i]!.parentSession, chain[i - 1]!.session, "chain edges connect in order");
 				assert.equal(chain[i]!.depth, chain[i - 1]!.depth + 1, "depth increments by 1 per hop");
@@ -111,7 +115,10 @@ test("ancestorsOf terminates cleanly on synthetic cycles", () => {
 	]);
 	const chain = ancestorsOf(map, sid("a"));
 	assert.equal(chain.length, 2);
-	assert.deepEqual(chain.map((e) => e.session), [sid("b"), sid("a")]);
+	assert.deepEqual(
+		chain.map((e) => e.session),
+		[sid("b"), sid("a")],
+	);
 });
 
 test("property: unpromotedDescendants matches unpromoted reachability and stops strictly at promoted nodes", () => {
@@ -206,7 +213,9 @@ test("property: sidebarNesting never hides promoted rows or orphans unpromoted r
 			for (let i = 1; i < list.length; i += 1) {
 				const prev = list[i - 1]!;
 				const cur = list[i]!;
-				assert.ok(prev.createdAt < cur.createdAt || (prev.createdAt === cur.createdAt && prev.session <= cur.session));
+				assert.ok(
+					prev.createdAt < cur.createdAt || (prev.createdAt === cur.createdAt && prev.session <= cur.session),
+				);
 			}
 		}
 	}

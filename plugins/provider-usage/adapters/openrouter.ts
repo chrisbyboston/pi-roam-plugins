@@ -25,9 +25,7 @@ function formatUsd(amount: number): string {
 }
 
 /** Parses `GET /api/v1/key` JSON into normalized window + credit spend figures. */
-export function parseOpenRouterKey(
-	value: unknown,
-):
+export function parseOpenRouterKey(value: unknown):
 	| {
 			readonly ok: true;
 			readonly identity: ProviderIdentity;
@@ -35,19 +33,22 @@ export function parseOpenRouterKey(
 			readonly extraUsage: ExtraUsage | null;
 	  }
 	| { readonly ok: false; readonly error: QuotaError } {
-	if (!isRecord(value) || !isRecord(value["data"])) {
-		return { ok: false, error: { code: "invalid_response", message: "OpenRouter returned an unfamiliar key usage schema." } };
+	if (!isRecord(value) || !isRecord(value.data)) {
+		return {
+			ok: false,
+			error: { code: "invalid_response", message: "OpenRouter returned an unfamiliar key usage schema." },
+		};
 	}
-	const data = value["data"];
-	const label = nonEmptyString(data["label"]);
-	const isFreeTier = typeof data["is_free_tier"] === "boolean" ? data["is_free_tier"] : null;
-	const limit = nonNegativeNumber(data["limit"]);
-	const limitRemaining = nonNegativeNumber(data["limit_remaining"]);
-	const limitReset = nonEmptyString(data["limit_reset"]);
-	const usage = nonNegativeNumber(data["usage"]);
-	const usageDaily = nonNegativeNumber(data["usage_daily"]);
-	const usageWeekly = nonNegativeNumber(data["usage_weekly"]);
-	const usageMonthly = nonNegativeNumber(data["usage_monthly"]);
+	const data = value.data;
+	const label = nonEmptyString(data.label);
+	const isFreeTier = typeof data.is_free_tier === "boolean" ? data.is_free_tier : null;
+	const limit = nonNegativeNumber(data.limit);
+	const limitRemaining = nonNegativeNumber(data.limit_remaining);
+	const limitReset = nonEmptyString(data.limit_reset);
+	const usage = nonNegativeNumber(data.usage);
+	const usageDaily = nonNegativeNumber(data.usage_daily);
+	const usageWeekly = nonNegativeNumber(data.usage_weekly);
+	const usageMonthly = nonNegativeNumber(data.usage_monthly);
 
 	const windows: QuotaWindow[] = [];
 	if (limit !== null && limit > 0) {
@@ -55,15 +56,8 @@ export function parseOpenRouterKey(
 		const usedPercent = clampPercent((used / limit) * 100);
 		const remainingPercent = usedPercent === null ? null : clampPercent(100 - usedPercent);
 		const durationMins =
-			limitReset === "daily"
-				? 1440
-				: limitReset === "weekly"
-					? 10080
-					: limitReset === "monthly"
-						? 43200
-						: null;
-		const windowLabel =
-			limitReset !== null ? `Key limit (${limitReset})` : "Key credit limit";
+			limitReset === "daily" ? 1440 : limitReset === "weekly" ? 10080 : limitReset === "monthly" ? 43200 : null;
+		const windowLabel = limitReset !== null ? `Key limit (${limitReset})` : "Key credit limit";
 		windows.push({
 			id: "credit_limit",
 			label: windowLabel,
@@ -86,7 +80,7 @@ export function parseOpenRouterKey(
 		limit !== null || usage !== null || noteParts.length > 0
 			? {
 					enabled: true,
-					unlimited: limit === null ? true : false,
+					unlimited: limit === null,
 					currency: "USD",
 					used: usage,
 					limit,

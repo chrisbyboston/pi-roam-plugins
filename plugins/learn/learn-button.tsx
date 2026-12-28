@@ -16,8 +16,8 @@ import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import type { AnswerActionProps } from "../answer-actions/contract.web.ts";
 import { LearnApp, LessonService } from "./contract.ts";
 import { LessonPane } from "./contract.web.ts";
-import { useLearnInline } from "./learn-context.ts";
 import styles from "./learn.module.css";
+import { useLearnInline } from "./learn-context.ts";
 import { messages } from "./messages.ts";
 
 const EMPTY_PARAMS = {};

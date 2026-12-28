@@ -5,7 +5,10 @@ import { shortTitleFromText } from "../short-title.ts";
 describe("shortTitleFromText", () => {
 	it("strips conversational openers and trailing filler", () => {
 		assert.equal(shortTitleFromText("Explain how a TCP 3-way handshake works", "New lesson"), "TCP 3-way handshake");
-		assert.equal(shortTitleFromText("Can you teach me about Redis eviction policies?", "New lesson"), "Redis eviction policies");
+		assert.equal(
+			shortTitleFromText("Can you teach me about Redis eviction policies?", "New lesson"),
+			"Redis eviction policies",
+		);
 		assert.equal(shortTitleFromText("What is a B-tree?", "New lesson"), "B-tree");
 		assert.equal(shortTitleFromText("How does DNS resolution work?", "New lesson"), "DNS resolution");
 	});

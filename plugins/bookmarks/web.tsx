@@ -1,7 +1,15 @@
 // The Bookmarks plugin's web facet: the app, how a post shows in a message, and the X account's settings.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { appView, ForumIcon, ImageIcon, KeepIcon, pageHold, thingPage, workspacePage } from "@earendil-works/pi-roam/v1/web";
+import {
+	appView,
+	ForumIcon,
+	ImageIcon,
+	KeepIcon,
+	pageHold,
+	thingPage,
+	workspacePage,
+} from "@earendil-works/pi-roam/v1/web";
 import { mentionType } from "@earendil-works/pi-roam/v1/web/mentions";
 import { appRoute } from "./app-route.ts";
 import { BookmarksAppView } from "./bookmarks-app.tsx";

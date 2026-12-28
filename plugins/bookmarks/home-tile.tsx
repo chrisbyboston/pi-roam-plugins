@@ -28,7 +28,9 @@ function Tile() {
 			if (target?.isConnected) return;
 			// On first run the provider connection runs through the second row. Follow the setup instead.
 			const map = document.querySelector<HTMLElement>("[data-home-app] [data-map]");
-			target = map?.querySelector("[data-map-wires]") ? map : map?.querySelector('[data-app-tile="coding"]')?.parentElement ?? null;
+			target = map?.querySelector("[data-map-wires]")
+				? map
+				: (map?.querySelector('[data-app-tile="coding"]')?.parentElement ?? null);
 			setHost(target);
 		};
 		find();
@@ -38,12 +40,23 @@ function Tile() {
 	}, []);
 	if (!host) return null;
 	return createPortal(
-		<button className={styles.tile} data-bookmarks-tile="" onClick={() => navigate(homePath([], BookmarksApp))} type="button">
+		<button
+			className={styles.tile}
+			data-bookmarks-tile=""
+			onClick={() => navigate(homePath([], BookmarksApp))}
+			type="button"
+		>
 			<svg aria-hidden="true" viewBox="0 0 39 39">
 				<path fill="var(--semantic-color-logo-symbol-1)" d="M0 0h7v7H0z M8 0h7v7H8z M16 0h7v7h-7z M0 8h7v7H0z" />
 				<path fill="var(--semantic-color-logo-symbol-4)" d="M0 16h7v7H0z M0 24h7v7H0z M0 32h7v7H0z M8 24h7v7H8z" />
-				<path fill="var(--semantic-color-logo-symbol-2)" d="M24 0h7v7h-7z M32 0h7v7h-7z M32 8h7v7h-7z M32 16h7v7h-7z" />
-				<path fill="var(--semantic-color-logo-symbol-3)" d="M16 16h7v7h-7z M24 24h7v7h-7z M32 24h7v7h-7z M32 32h7v7h-7z" />
+				<path
+					fill="var(--semantic-color-logo-symbol-2)"
+					d="M24 0h7v7h-7z M32 0h7v7h-7z M32 8h7v7h-7z M32 16h7v7h-7z"
+				/>
+				<path
+					fill="var(--semantic-color-logo-symbol-3)"
+					d="M16 16h7v7h-7z M24 24h7v7h-7z M32 24h7v7h-7z M32 32h7v7h-7z"
+				/>
 			</svg>
 			{t("app")}
 		</button>,

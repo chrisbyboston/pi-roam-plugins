@@ -6,9 +6,9 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	type Command,
+	Components,
 	command,
 	componentOf,
-	Components,
 	MonitoringIcon,
 	pageHold,
 	useCommand,
@@ -24,11 +24,7 @@ import { UsageModalRoute } from "./usage-modal.tsx";
 const OpenProviderUsage: Command = {
 	id: providerUsagePlugin.id("open"),
 	title: messages.message("command"),
-	searchTerms: [
-		messages.message("searchQuota"),
-		messages.message("searchLimits"),
-		messages.message("searchResets"),
-	],
+	searchTerms: [messages.message("searchQuota"), messages.message("searchLimits"), messages.message("searchResets")],
 	icon: MonitoringIcon,
 };
 
@@ -50,7 +46,12 @@ function UsageBar(model: TitleBarViewProps) {
 		<BuiltIn
 			{...model}
 			items={items.filter((item) => item !== usage)}
-			connection={<>{connection}{usage.node}</>}
+			connection={
+				<>
+					{connection}
+					{usage.node}
+				</>
+			}
 		/>
 	);
 }

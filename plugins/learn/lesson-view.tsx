@@ -1,11 +1,7 @@
 // A lesson as the Learn app and the Learn pane beside a chat both show it.
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import {
-	MainConversationOf,
-	type MainConversationTold,
-	NOT_TOLD,
-} from "@earendil-works/pi-roam/v1/web/sessions";
+import { MainConversationOf, type MainConversationTold, NOT_TOLD } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
 	AttachDrop,
 	type Quote,

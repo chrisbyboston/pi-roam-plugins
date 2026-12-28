@@ -1,7 +1,14 @@
 // A Pi whose X account is signed in to a stand-in for X, as its admin signs it in.
 
 import assert from "node:assert/strict";
-import { BACKGROUND_CONTEXT, type Ctx, type IdOf, type PersonId, type Reference, until } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	type Ctx,
+	type IdOf,
+	type PersonId,
+	type Reference,
+	until,
+} from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
@@ -17,15 +24,19 @@ type AccountId = IdOf<typeof AccountKind>;
 /** The account's thing, once it and the vault its secrets go to are made. */
 export const accountOf = (server: TestServer): Promise<AccountId> =>
 	server.host.root(async (root) => {
-		const [vault, account] = await Promise.all([FileVaultKind, AccountKind].map(({ name }) => root.get(OneThing, { kind: name })));
+		const [vault, account] = await Promise.all(
+			[FileVaultKind, AccountKind].map(({ name }) => root.get(OneThing, { kind: name })),
+		);
 		await until(vault!.thing, (id) => id !== "", within("the vault", root));
 		await until(account!.thing, (id) => id !== "", within("the X account", root));
 		return account!.thing.value as AccountId;
 	}, ctx);
 
 /** Runs `use` with the store, as the server. */
-export const withStore = <T>(server: TestServer, use: (store: Reference<typeof BookmarksStore>, ctx: Ctx) => Promise<T>) =>
-	server.host.root(async (root) => use(await root.get(BookmarksStore, {}), root), ctx);
+export const withStore = <T>(
+	server: TestServer,
+	use: (store: Reference<typeof BookmarksStore>, ctx: Ctx) => Promise<T>,
+) => server.host.root(async (root) => use(await root.get(BookmarksStore, {}), root), ctx);
 
 /** Runs `use` with the account as `person` holds it. */
 export async function withAccount<T>(
@@ -35,11 +46,9 @@ export async function withAccount<T>(
 ): Promise<T> {
 	const workspace = await piOf(server);
 	const thing = await accountOf(server);
-	return server.host.root(
-		async (root) => use(await root.get(AccountKind.contract, { workspace, thing }), root),
-		ctx,
-		{ principal: { kind: "person", person, name: "Someone" } },
-	);
+	return server.host.root(async (root) => use(await root.get(AccountKind.contract, { workspace, thing }), root), ctx, {
+		principal: { kind: "person", person, name: "Someone" },
+	});
 }
 
 /** Names the app and signs in, the browser's part played by `fetch`; resolves once the bookmarks were read. */

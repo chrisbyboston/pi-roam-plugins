@@ -9,7 +9,7 @@
 	border-radius: var(--semantic-dimension-radius-medium);
 	background: var(--semantic-color-background-canvas);
 	color: var(--semantic-color-text-primary);
-	font: 600 1.125rem/1.5rem var(--semantic-font-family-ui);
+	font: 600 1.125rem / 1.5rem var(--semantic-font-family-ui);
 	cursor: pointer;
 }
 

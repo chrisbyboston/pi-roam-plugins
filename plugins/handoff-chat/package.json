@@ -13,6 +13,7 @@
 	},
 	"scripts": {
 		"test": "node --test \"test/*.test.ts\"",
-		"check": "pi-roam plugin check ."
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"format": "biome check --write ."
 	}
 }

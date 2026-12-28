@@ -5,12 +5,27 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { BACKGROUND_CONTEXT, callerKeyOf, type PersonId, type SessionId, type Static } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	callerKeyOf,
+	type PersonId,
+	type SessionId,
+	type Static,
+} from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { answered, chatNames, makeChat, ownerOf, plugins, readChat, type Step, wordsOf } from "../../../test-support/chats.ts";
+import {
+	answered,
+	chatNames,
+	makeChat,
+	ownerOf,
+	plugins,
+	readChat,
+	type Step,
+	wordsOf,
+} from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
 import { type HandoffRequest, HandoffService } from "../contract.ts";
 import { MAX_TITLE_LENGTH } from "../prompt.ts";
@@ -45,7 +60,10 @@ type Asked = Omit<Static<typeof HandoffRequest>, "session" | "timestamp">;
 /** Hands `source` off as `person`. */
 async function handOff(person: PersonId, timestamp: number, asked: Asked = {}) {
 	const client = await server.client({ kind: "person", person, name: "Owner" }, ctx);
-	return client.root(async (c) => (await c.get(HandoffService, {})).handoff({ session: source, timestamp, ...asked }, c), ctx);
+	return client.root(
+		async (c) => (await c.get(HandoffService, {})).handoff({ session: source, timestamp, ...asked }, c),
+		ctx,
+	);
 }
 
 /** The model `session` runs on. */
@@ -64,7 +82,11 @@ test("e2e: a handoff starts a chat from what the old one settled up to that answ
 	assert.ok((await chatNames(server)).includes(made.name), "the chat has the name answered");
 
 	const entries = await readChat(server, made.session);
-	assert.deepEqual(entries.map(({ kind }) => kind), ["pi.reset"], "it waits for its first message");
+	assert.deepEqual(
+		entries.map(({ kind }) => kind),
+		["pi.reset"],
+		"it waits for its first message",
+	);
 	assert.deepEqual(await modelOf(made.session), model, "it runs on the old chat's model");
 	const [summary] = wordsOf(entries) as [string];
 	assert.doesNotMatch(summary, /^\W*title\b/i, "the title is the chat's name, not in the summary");
@@ -73,7 +95,9 @@ test("e2e: a handoff starts a chat from what the old one settled up to that answ
 
 	// The summarizer had nothing to act with: no tools were ever described to it.
 	const helpers = await Promise.all(
-		Array.from({ length: 20 }, (_, key) => readChat(server, made.session, String(key + 1) as ConversationKey).catch(() => [])),
+		Array.from({ length: 20 }, (_, key) =>
+			readChat(server, made.session, String(key + 1) as ConversationKey).catch(() => []),
+		),
 	);
 	const [asked] = helpers.filter((read) => read.some(({ kind }) => kind === "pi.harness.input"));
 	assert.ok(asked, "the summary's own conversation");
@@ -96,7 +120,10 @@ test("e2e: asked to start, the new chat works on what the person typed, on the m
 
 test("e2e: a focus alone shapes the summary, and the new chat waits", async () => {
 	const { session } = await handOff(await ownerOf(server), ANSWERED_AT, { instructions: "Rotate the staging secret" });
-	assert.deepEqual((await readChat(server, session)).map(({ kind }) => kind), ["pi.reset"]);
+	assert.deepEqual(
+		(await readChat(server, session)).map(({ kind }) => kind),
+		["pi.reset"],
+	);
 });
 
 test("e2e: a refused handoff makes no chat", async () => {

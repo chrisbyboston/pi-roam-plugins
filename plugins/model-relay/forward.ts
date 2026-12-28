@@ -38,7 +38,11 @@ export function targetOf(base: string, path: string): URL | undefined {
 const CONNECTION = new Set(["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "cookie"]);
 
 /** The request's headers with the login's `key` where the caller put the stand-in. */
-export function headersWith(sent: Readonly<Record<string, string>>, standIn: string, key: string): Record<string, string> {
+export function headersWith(
+	sent: Readonly<Record<string, string>>,
+	standIn: string,
+	key: string,
+): Record<string, string> {
 	const account = accountOf(key);
 	return Object.fromEntries(
 		Object.entries(sent).flatMap(([name, value]) => {
@@ -52,10 +56,12 @@ export function headersWith(sent: Readonly<Record<string, string>>, standIn: str
 /** The headers of an answer worth passing on: `fetch` decoded its body, and a cookie is the login's. */
 export function answerHeaders(headers: Headers): Record<string, string> {
 	const kept = ["content-type", "retry-after", "retry-after-ms", "request-id", "x-request-id"];
-	return Object.fromEntries(kept.flatMap((name) => {
-		const value = headers.get(name);
-		return value === null ? [] : [[name, value]];
-	}));
+	return Object.fromEntries(
+		kept.flatMap((name) => {
+			const value = headers.get(name);
+			return value === null ? [] : [[name, value]];
+		}),
+	);
 }
 
 /** The ChatGPT account `token` names, if it is such a token. */

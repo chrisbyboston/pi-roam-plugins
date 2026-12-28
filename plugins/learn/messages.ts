@@ -42,7 +42,8 @@ export const messages = learnPlugin.messages({
 		cantStartHere: "Unable to start a new chat here right now.",
 		chooseModelFirst: "Choose a model before starting a chat.",
 		failedLabel: "The answer failed",
-		failedSpending: "This model’s provider has reached its spending limit. Switch to another provider to keep learning.",
+		failedSpending:
+			"This model’s provider has reached its spending limit. Switch to another provider to keep learning.",
 		failedBusy: "This model is busy or over its usage limit. Wait a moment, or switch models.",
 		failedSignIn: "Pi couldn’t sign in to this model’s provider. Switch models, or check the sign-in under Models.",
 		failedProvider: "This model’s provider is having trouble. Try again, or switch models.",

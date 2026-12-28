@@ -8,10 +8,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_ROOT/scripts/pi-roam-modules"
 cd "$REPO_ROOT/plugins"
 
-echo "==> Checking plugin manifests & rules"
-for plugin in answer-actions fork-chat github-mcp slack-mcp handoff-chat model-relay model-shortlist provider-usage learn dictation bookmarks; do
-	pi-roam plugin check "$plugin"
-done
+echo "==> Checking types, Biome and plugin rules"
+"$REPO_ROOT/scripts/check-code"
 
 echo "==> Running unit & property-based tests"
 python3 -B provider-usage/test/google_bridge_test.py

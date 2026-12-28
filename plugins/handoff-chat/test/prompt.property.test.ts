@@ -124,9 +124,21 @@ test("summaryThinkingLevelOf keeps off and caps reasoning levels at low", () => 
 const SUMMARY = "## Goal\nShip it.\n\n## Next Steps\n1. Title: the page needs one.";
 
 test("splitTitle takes the title off the summary, however the model dressed it up", () => {
-	for (const line of ["Title: Rotate the staging secret", "**Title:** Rotate the staging secret", "# Title: \"Rotate the staging secret.\"", "title : [Rotate the staging secret]"])
-		assert.deepEqual(splitTitle(`${line}\n\n${SUMMARY}`), { title: "Rotate the staging secret", summary: SUMMARY }, line);
-	assert.deepEqual(splitTitle(`Here it is:\n\nTitle: Fix \`login\`\n${SUMMARY}`), { title: "Fix login", summary: `Here it is:\n\n${SUMMARY}` });
+	for (const line of [
+		"Title: Rotate the staging secret",
+		"**Title:** Rotate the staging secret",
+		'# Title: "Rotate the staging secret."',
+		"title : [Rotate the staging secret]",
+	])
+		assert.deepEqual(
+			splitTitle(`${line}\n\n${SUMMARY}`),
+			{ title: "Rotate the staging secret", summary: SUMMARY },
+			line,
+		);
+	assert.deepEqual(splitTitle(`Here it is:\n\nTitle: Fix \`login\`\n${SUMMARY}`), {
+		title: "Fix login",
+		summary: `Here it is:\n\n${SUMMARY}`,
+	});
 });
 
 test("splitTitle finds no title where the model gave none, and keeps the summary whole", () => {
@@ -138,7 +150,10 @@ test("splitTitle finds no title where the model gave none, and keeps the summary
 test("property: a title is one short line cut at a word, and no summary text is lost", () => {
 	const rng = mulberry32(20261226);
 	for (let i = 0; i < 500; i += 1) {
-		const words = Array.from({ length: randomInt(rng, 1, 14) }, () => randomBase(rng).replace(/[^a-z0-9]/gi, "") || "x");
+		const words = Array.from(
+			{ length: randomInt(rng, 1, 14) },
+			() => randomBase(rng).replace(/[^a-z0-9]/gi, "") || "x",
+		);
 		const { title, summary } = splitTitle(`Title: ${words.join("  ")}\n${SUMMARY}`);
 		assert.equal(summary, SUMMARY);
 		assert.ok(title !== undefined && title.length > 0 && title.length <= MAX_TITLE_LENGTH, title);
@@ -146,12 +161,16 @@ test("property: a title is one short line cut at a word, and no summary text is 
 		assert.ok(whole.startsWith(title));
 		if (whole.length <= MAX_TITLE_LENGTH) assert.equal(title, whole);
 		// Cut inside a word only where the word alone is most of the title.
-		else assert.ok(whole[title.length] === " " || title.lastIndexOf(" ") <= MAX_TITLE_LENGTH / 2, `${title}|${whole}`);
+		else
+			assert.ok(whole[title.length] === " " || title.lastIndexOf(" ") <= MAX_TITLE_LENGTH / 2, `${title}|${whole}`);
 	}
 });
 
 test("nameFromPrompt: the first line with words, as short as a title; none where nothing was asked", () => {
-	assert.equal(nameFromPrompt("\n  Which codes should we alert on?  \nA short list."), "Which codes should we alert on?");
+	assert.equal(
+		nameFromPrompt("\n  Which codes should we alert on?  \nA short list."),
+		"Which codes should we alert on?",
+	);
 	assert.equal(nameFromPrompt("word ".repeat(40))!.length <= MAX_TITLE_LENGTH, true);
 	assert.equal(nameFromPrompt(undefined), undefined);
 	assert.equal(nameFromPrompt(" \n "), undefined);

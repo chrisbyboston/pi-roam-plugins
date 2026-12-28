@@ -5,8 +5,8 @@
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
-	appView,
 	AutoAwesomeIcon,
+	appView,
 	Components,
 	componentOf,
 	MenuBookIcon,
@@ -21,8 +21,8 @@ import { CodingRailFilter } from "./coding-filter.tsx";
 import { LearnApp, LearnLibrary, TutorKind } from "./contract.ts";
 import { LessonPane } from "./contract.web.ts";
 import { LearnThingItem } from "./inline-item.tsx";
-import { LearnButton } from "./learn-button.tsx";
 import { LearnAppView } from "./learn-app.tsx";
+import { LearnButton } from "./learn-button.tsx";
 import { LearnHomeTile } from "./learn-tile.tsx";
 import { LessonPaneView, LessonTabName, lessonRoute } from "./lesson-pane.tsx";
 import { messages } from "./messages.ts";

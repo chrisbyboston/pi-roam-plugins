@@ -4,15 +4,15 @@
 import {
 	allow,
 	BACKGROUND_CONTEXT,
+	type Ctx,
 	callerKeyOf,
 	constant,
-	type Ctx,
 	deny,
 	type FacetHost,
 	forbidden,
 	invalid,
-	PI_WORKSPACE,
 	type PersonId,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type SessionId,
 	sessionOf,
@@ -20,7 +20,14 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { Gives, makeThing, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	Gives,
+	makeThing,
+	makeWorkspace,
+	ServerRuntime,
+	SessionAccess,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type AgentThingId, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { setupOf } from "../answer-actions/contract.server.ts";
@@ -132,9 +139,7 @@ export function serveLessons(host: FacetHost<PiRoamPrincipal>): void {
 		},
 		{
 			admit: (_params, principal: PiRoamPrincipal) =>
-				constant(
-					principal.kind === "person" ? allow({}) : deny("learn: signed-in people only"),
-				),
+				constant(principal.kind === "person" ? allow({}) : deny("learn: signed-in people only")),
 		},
 	);
 }

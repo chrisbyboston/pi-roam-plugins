@@ -1,7 +1,13 @@
 // The right pane at a post: the post itself, the chats about it, and a message box that holds it already. The first
 // message starts a chat in the Bookmarks place and opens it in this pane.
 
-import { type Context, sessionOf, type SessionId, type WorkspaceId, awaitWithContext } from "@earendil-works/pi-roam/v1";
+import {
+	awaitWithContext,
+	type Context,
+	type SessionId,
+	sessionOf,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { mentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import { type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -24,7 +30,7 @@ import styles from "./bookmarks.module.css";
 import { ChipWatchContext, chipWatch } from "./chip-watch.ts";
 import { BookmarksLibrary, PICTURES_MAX, PictureMention, PostMention } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { picturesOf, type Post } from "./post.ts";
+import { type Post, picturesOf } from "./post.ts";
 import { WholePost } from "./post-view.tsx";
 
 /** What makes a workspace in a place the reader may make them in. */
@@ -70,7 +76,8 @@ export function NewChat({
 	// The post goes into the box once, as the box opens: a draft kept from before holds it already.
 	useEffect(() => {
 		const soon = requestAnimationFrame(() => {
-			if (watch.chipsOf(post.id) === 0) composer.current?.insert(chipsOf(post, t("by", post.author.name), (at) => t("picture", at)));
+			if (watch.chipsOf(post.id) === 0)
+				composer.current?.insert(chipsOf(post, t("by", post.author.name), (at) => t("picture", at)));
 		});
 		return () => cancelAnimationFrame(soon);
 	}, [post, watch, t]);
@@ -122,7 +129,9 @@ export function NewChat({
 						<Composer
 							draft={`bookmarks/${post.id}`}
 							footer={footer}
-							location={location?.kind === "folder" ? location.location : location === undefined ? undefined : null}
+							location={
+								location?.kind === "folder" ? location.location : location === undefined ? undefined : null
+							}
 							placeholder={t("placeholder")}
 							ref={composer}
 							send={send}

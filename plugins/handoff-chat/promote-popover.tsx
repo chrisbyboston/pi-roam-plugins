@@ -2,7 +2,7 @@
 // the answer it started from, and no longer goes when that chat is archived or deleted.
 
 import { Button, IconButton, Input, Popover, Tooltip } from "@earendil-works/elanor-react";
-import { BACKGROUND_CONTEXT, type SessionId, withCancel, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, type SessionId, type WorkspaceId, withCancel } from "@earendil-works/pi-roam/v1";
 import { ArrowUpwardIcon, useAction, useHeld, useMessages, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { type FormEvent, useEffect, useState } from "react";
 import { type DestinationRow, type SidequestRow, SidequestView } from "./contract.ts";
@@ -82,7 +82,12 @@ export function PromoteButton({
 					render={
 						<Popover.Trigger
 							render={
-								<IconButton aria-label={t("promoteTitle")} data-sidequest-promote="" density="compact" hierarchy="tertiary">
+								<IconButton
+									aria-label={t("promoteTitle")}
+									data-sidequest-promote=""
+									density="compact"
+									hierarchy="tertiary"
+								>
 									<ArrowUpwardIcon />
 								</IconButton>
 							}
@@ -97,8 +102,13 @@ export function PromoteButton({
 			</Tooltip.Root>
 			<Popover.Portal>
 				<Popover.Positioner align="end" side="bottom" sideOffset={4}>
-					<Popover.Popup aria-label={t("promoteTitle")} className={styles.popover} data-sidequest-promote-popover="">
+					<Popover.Popup
+						aria-label={t("promoteTitle")}
+						className={styles.popover}
+						data-sidequest-promote-popover=""
+					>
 						<form className={styles.promoteForm} onSubmit={submit}>
+							{/* biome-ignore lint/a11y/noLabelWithoutControl: Input renders the input this label holds. */}
 							<label className={styles.field}>
 								{t("promoteName")}
 								<Input

@@ -63,7 +63,11 @@ export function baseNameForHandoff(name: string): string {
  * Compute the next handoff session name: `<base> (handoff 1)`, `<base> (handoff 2)`, etc.
  * Picks the smallest unused positive integer iterator among existing sibling names.
  */
-export function nextHandoffName(sourceName: string, siblingNames: Iterable<string>, maxLength = MAX_NAME_LENGTH): string {
+export function nextHandoffName(
+	sourceName: string,
+	siblingNames: Iterable<string>,
+	maxLength = MAX_NAME_LENGTH,
+): string {
 	const rawBase = baseNameForHandoff(sourceName);
 	const prefix = `${rawBase} (handoff `;
 	const used = new Set<number>();
@@ -139,7 +143,11 @@ export function extractAssistantText(entry: Pick<EntryRecord, "model"> | undefin
 	if (message === undefined || message === null || message.role !== "assistant") return "";
 	if (!Array.isArray(message.content)) return "";
 	return message.content
-		.flatMap((part) => (part !== null && typeof part === "object" && part.type === "text" && typeof part.text === "string" ? [part.text] : []))
+		.flatMap((part) =>
+			part !== null && typeof part === "object" && part.type === "text" && typeof part.text === "string"
+				? [part.text]
+				: [],
+		)
 		.join("")
 		.trim();
 }

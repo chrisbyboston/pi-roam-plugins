@@ -5,7 +5,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BACKGROUND_CONTEXT, callerKeyOf, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	callerKeyOf,
+	type SessionId,
+	Workspace,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { openPage, type TestServer } from "@earendil-works/pi-roam/v1/testing";
@@ -56,7 +62,11 @@ for (const phone of [false, true])
 			const [model] = await realModels(server, [MODEL], ctx);
 			const chat = await makeChat(server, "Retry storms", model!, [
 				{ user: "Why did the queue melt down last night?" },
-				{ assistant: "Every worker of heron-6612 retried at once, so each wave hit the queue together. Add jitter.", at: AT },
+				{
+					assistant:
+						"Every worker of heron-6612 retried at once, so each wave hit the queue together. Add jitter.",
+					at: AT,
+				},
 				{ user: "And the disk alert?" },
 				{ assistant: "Unrelated: log rotation was off on osprey-9034.", at: AT + 5000 },
 			]);
@@ -68,7 +78,9 @@ for (const phone of [false, true])
 			// The first answer's.
 			await browser.evaluate(`${button}[0].setAttribute("data-first", "")`);
 			await browser.click("[data-first]");
-			await browser.wait(`location.pathname.includes(${JSON.stringify(PANE)}) || document.querySelector("[role=alert]") !== null`);
+			await browser.wait(
+				`location.pathname.includes(${JSON.stringify(PANE)}) || document.querySelector("[role=alert]") !== null`,
+			);
 			const lesson = lessonIn(await browser.evaluate<string>("location.pathname"));
 			const pane = `[data-transcript-session="${lesson}"]`;
 			await browser.wait(`document.querySelector('${pane}')?.textContent.includes("Teach me this answer.")`);
@@ -82,14 +94,20 @@ for (const phone of [false, true])
 			})`);
 			assert.ok(at.pane.width >= 340 && at.pane.height >= 400, JSON.stringify(at));
 			if (!phone) {
-				assert.ok(at.chat !== undefined && at.chat > 0 && at.chat < at.pane.left, "the chat still shows, at its left");
+				assert.ok(
+					at.chat !== undefined && at.chat > 0 && at.chat < at.pane.left,
+					"the chat still shows, at its left",
+				);
 				assert.ok(at.pane.right > at.page - 24, "at the right edge");
 			}
 
 			// A lesson in the Learn library, on the chat's model and folder, from the chat up to the answer alone.
 			const { libraries, lessons } = await lessonsOf(server);
 			assert.equal(libraries.length, 1);
-			assert.deepEqual(lessons.map((row) => row.workspace), [lesson]);
+			assert.deepEqual(
+				lessons.map((row) => row.workspace),
+				[lesson],
+			);
 			assert.deepEqual(await setupOf(server, lesson), await setupOf(server, chat));
 			const context = wordsOf((await readChat(server, lesson)).filter(({ kind }) => kind === "pi.reset")).join("");
 			assert.match(context, /heron-6612/);
@@ -113,7 +131,9 @@ for (const phone of [false, true])
 			if (!phone) {
 				const steps = `[...document.querySelectorAll('${pane} button')].find((one) => /\\d steps?/.test(one.textContent))`;
 				await browser.wait(`${steps} !== undefined`);
-				await browser.evaluate(`(${steps}.setAttribute("data-steps", ""), ${steps}.scrollIntoView({ block: "center" }))`);
+				await browser.evaluate(
+					`(${steps}.setAttribute("data-steps", ""), ${steps}.scrollIntoView({ block: "center" }))`,
+				);
 				await browser.click("[data-steps]");
 				await browser.wait(`document.querySelector('${pane} [data-learn-side] [data-transcript-steps]') !== null`);
 				const covers = await browser.evaluate<boolean>(`(() => {
@@ -143,8 +163,12 @@ for (const phone of [false, true])
 
 			// The same lesson in the Learn app.
 			await opened.open(`/w/${await piOf(server)}/${libraries[0]!.workspace}/${lesson}?app=chrisbyboston.learn.app`);
-			await browser.wait(`document.querySelector('[data-learn-app] ${pane}')?.textContent.includes("Teach me this answer.")`);
-			await browser.wait(`document.querySelector('[data-learn-app] [data-composer]')?.getBoundingClientRect().bottom <= innerHeight`);
+			await browser.wait(
+				`document.querySelector('[data-learn-app] ${pane}')?.textContent.includes("Teach me this answer.")`,
+			);
+			await browser.wait(
+				`document.querySelector('[data-learn-app] [data-composer]')?.getBoundingClientRect().bottom <= innerHeight`,
+			);
 
 			// An address without a lesson says so; it doesn't break the chat.
 			await opened.open(`/w/${await piOf(server)}/${chat}/-/${PANE.slice(0, -1)}?app=pi.coding.app`);
@@ -164,7 +188,9 @@ test("browser e2e: Learn in a subagent's pane teaches the subagent's answer, in 
 		const { server, browser, pane, setup, setupOf: ranOf } = page;
 		await browser.wait(`document.querySelector(${JSON.stringify(`${pane} [data-learn-answer]`)}) !== null`);
 		await browser.click(`${pane} [data-learn-answer]`);
-		await browser.wait(`location.pathname.includes(${JSON.stringify(PANE)}) || document.querySelector("[role=alert]") !== null`);
+		await browser.wait(
+			`location.pathname.includes(${JSON.stringify(PANE)}) || document.querySelector("[role=alert]") !== null`,
+		);
 		const lesson = lessonIn(await browser.evaluate<string>("location.pathname"));
 		const context = wordsOf((await readChat(server, lesson)).filter(({ kind }) => kind === "pi.reset")).join("");
 		assert.ok(context.includes("harbor-4482"), "the subagent's answer");

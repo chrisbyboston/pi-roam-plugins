@@ -23,7 +23,12 @@ test("browser e2e: a button that throws leaves Copy, the answer and the other bu
 	await mkdir(broken);
 	await writeFile(
 		join(broken, "plugin.json"),
-		JSON.stringify({ name: "chrisbyboston.test-broken-action", version: "0.1.0", title: "Broken", description: "Throws." }),
+		JSON.stringify({
+			name: "chrisbyboston.test-broken-action",
+			version: "0.1.0",
+			title: "Broken",
+			description: "Throws.",
+		}),
 	);
 	// First by order: what comes after it must still show.
 	await writeFile(

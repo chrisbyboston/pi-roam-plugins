@@ -37,7 +37,8 @@ export default defineFacet((_host, self) => {
 		available: () => ({ kind: "readable" }),
 		expand: async ({ picture }, _at, budget, ctx) => {
 			const image = budget.images < 1 ? undefined : await pictureAt(picture.image, ctx);
-			if (image === undefined) return { kind: "failed", reason: `the picture at ${picture.image} could not be fetched` };
+			if (image === undefined)
+				return { kind: "failed", reason: `the picture at ${picture.image} could not be fetched` };
 			const alt = picture.alt === undefined ? [] : [{ type: "text" as const, text: `Described as: ${picture.alt}` }];
 			return { kind: "expanded", attributes: [], content: [...alt, image] };
 		},

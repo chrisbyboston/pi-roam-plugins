@@ -4,7 +4,7 @@ import { IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { CallSplitIcon, useAction, useHeld, useLinks, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { useCallback, useState } from "react";
-import { answerAction, type AnswerActionProps } from "../answer-actions/contract.web.ts";
+import { type AnswerActionProps, answerAction } from "../answer-actions/contract.web.ts";
 import { ForkService } from "./contract.ts";
 
 const EMPTY_PARAMS = {};

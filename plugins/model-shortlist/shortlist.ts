@@ -45,7 +45,8 @@ export function listed(shortlist: readonly ShortlistedModel[], named: Named): bo
 /** The entries of `shortlist` that `rows` no longer offer: a model retired, a provider signed out. */
 export function gone(rows: readonly Rows[], shortlist: readonly ShortlistedModel[]): readonly ShortlistedModel[] {
 	return shortlist.filter(
-		(one) => !rows.some((row) => row.provider === one.provider && row.models.some(({ model }) => model === one.model)),
+		(one) =>
+			!rows.some((row) => row.provider === one.provider && row.models.some(({ model }) => model === one.model)),
 	);
 }
 

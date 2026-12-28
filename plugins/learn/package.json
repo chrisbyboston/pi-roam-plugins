@@ -11,6 +11,7 @@
 		"@earendil-works/pi-roam": "^1.11.0"
 	},
 	"scripts": {
-		"check": "pi-roam plugin check ."
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"format": "biome check --write ."
 	}
 }

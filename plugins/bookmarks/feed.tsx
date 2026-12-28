@@ -93,7 +93,9 @@ export function Feed({
 				<Connect account={account} />
 			) : (
 				<>
-					{problem === null ? null : <ProblemNotice onAgain={signedIn ? () => void look(true) : undefined} problem={problem} />}
+					{problem === null ? null : (
+						<ProblemNotice onAgain={signedIn ? () => void look(true) : undefined} problem={problem} />
+					)}
 					<ErrorLine text={refresh.error} />
 					{posts.rows.map((post) => (
 						<PostView
@@ -129,7 +131,8 @@ function Further({ account, stopped }: { readonly account: HeldAccount; readonly
 		if (element === null || read === undefined || !idle) return;
 		const near = new IntersectionObserver(
 			([entry]) => {
-				if (entry?.isIntersecting === true) void run((ctx) => (here ? read.more({}, ctx) : read.readOlder({}, ctx)));
+				if (entry?.isIntersecting === true)
+					void run((ctx) => (here ? read.more({}, ctx) : read.readOlder({}, ctx)));
 			},
 			{ root: element.closest("[data-bookmarks-feed]"), rootMargin: "1200px" },
 		);

@@ -22,6 +22,8 @@ export function placeOf(element: Element): AnswerPlace {
 	const own = pane !== null && (shown === null || shown.contains(pane));
 	return {
 		session: (session ?? undefined) as SessionId | undefined,
-		conversation: ((own ? pane.getAttribute("data-subagents-pane") : null) ?? undefined) as ConversationKey | undefined,
+		conversation: ((own ? pane.getAttribute("data-subagents-pane") : null) ?? undefined) as
+			| ConversationKey
+			| undefined,
 	};
 }

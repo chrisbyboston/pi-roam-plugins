@@ -25,8 +25,8 @@ import {
 	windowSeverity,
 } from "./format.ts";
 import { messages } from "./messages.ts";
-import { useUsageContext } from "./usage-context.ts";
 import styles from "./usage.module.css";
+import { useUsageContext } from "./usage-context.ts";
 
 export function UsageModalRoute({ close }: ModalRouteProps<undefined>) {
 	const { held, snapshot, active } = useUsageContext();
@@ -64,7 +64,6 @@ export function UsageModalRoute({ close }: ModalRouteProps<undefined>) {
 						disabled={held.kind !== "ready" || busy}
 						hierarchy="secondary"
 						onClick={onRefresh}
-						size="small"
 					>
 						<RefreshIcon />
 						{busy ? t("refreshing") : t("refresh")}
@@ -106,7 +105,11 @@ export function UsageModalRoute({ close }: ModalRouteProps<undefined>) {
 	);
 }
 
-function ProviderCard({ provider, nowMs, current }: {
+function ProviderCard({
+	provider,
+	nowMs,
+	current,
+}: {
 	readonly provider: ProviderQuota;
 	readonly nowMs: number;
 	readonly current: boolean;
@@ -126,7 +129,8 @@ function ProviderCard({ provider, nowMs, current }: {
 					<ProviderMark kind={provider.kind} name={provider.name} size="20px" />
 					<div className={styles.providerNames}>
 						<span className={styles.providerName}>
-							{provider.name}{current ? ` · ${t("currentChat")}` : null}
+							{provider.name}
+							{current ? ` · ${t("currentChat")}` : null}
 						</span>
 						{provider.accountLabel ? <span className={styles.accountLabel}>{provider.accountLabel}</span> : null}
 					</div>
@@ -168,7 +172,9 @@ function ProviderCard({ provider, nowMs, current }: {
 				provider.extraUsage.remaining !== null ||
 				provider.extraUsage.note !== null) ? (
 				<div className={styles.subSection} data-provider-usage-extra="">
-					<span className={styles.subHeading}>{provider.providerType === "google" ? t("prepaidHeading") : t("extraUsageHeading")}</span>
+					<span className={styles.subHeading}>
+						{provider.providerType === "google" ? t("prepaidHeading") : t("extraUsageHeading")}
+					</span>
 					<span className={styles.subValue}>{formatExtraUsage(provider.extraUsage)}</span>
 				</div>
 			) : null}
@@ -199,7 +205,7 @@ function ProviderCard({ provider, nowMs, current }: {
 									<span className={styles.metaText}>
 										{grant.expiresAt != null
 											? `Expires ${formatResetTime(grant.expiresAt, nowMs)}`
-											: grant.unavailableReason ?? (grant.usableNow === true ? "Ready" : "")}
+											: (grant.unavailableReason ?? (grant.usableNow === true ? "Ready" : ""))}
 									</span>
 								</div>
 							))}

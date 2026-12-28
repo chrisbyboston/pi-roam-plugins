@@ -4,8 +4,8 @@
 import {
 	admin,
 	bool,
-	lit,
 	listOf,
+	lit,
 	method,
 	nul,
 	obj,
@@ -153,7 +153,9 @@ export const TranslationAnswer = union([
 export type TranslationAnswer = Static<typeof TranslationAnswer>;
 
 export const AccountKind = AccountKindV2.evolve((e) =>
-	e.addMethod("translate", TranslationQuestion, TranslationAnswer).changeTick("read", { gives: [...READ_V2, "translate"] }),
+	e
+		.addMethod("translate", TranslationQuestion, TranslationAnswer)
+		.changeTick("read", { gives: [...READ_V2, "translate"] }),
 );
 
 /** A post in a message: the whole of it travels with the mention, so nobody looks it up again. */

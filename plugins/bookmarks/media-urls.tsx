@@ -8,7 +8,13 @@ import type { HeldAccount } from "./account.ts";
 type Resolve = (address: string) => Promise<string | undefined>;
 const Resolver = createContext<Resolve | undefined>(undefined);
 
-export function MediaUrls({ read, children }: { readonly read: HeldAccount["can"]["read"]; readonly children: ReactNode }) {
+export function MediaUrls({
+	read,
+	children,
+}: {
+	readonly read: HeldAccount["can"]["read"];
+	readonly children: ReactNode;
+}) {
 	const { overlap } = useAction(read);
 	const resolve = useMemo<Resolve | undefined>(() => {
 		if (!read) return undefined;

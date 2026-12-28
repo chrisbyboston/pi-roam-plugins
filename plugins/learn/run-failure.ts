@@ -26,7 +26,11 @@ export function failureOf(view: unknown): RunFailure | null | undefined {
 
 /** What `text` (a provider's raw error) is about. The order matters: a spending cap also answers 429. */
 export function kindOf(text: string): FailureKind {
-	if (/spend(ing)?[ _-]?(cap|limit)|billing|insufficient[ _](quota|funds|credit)|credit balance|exceeded your current quota/i.test(text))
+	if (
+		/spend(ing)?[ _-]?(cap|limit)|billing|insufficient[ _](quota|funds|credit)|credit balance|exceeded your current quota/i.test(
+			text,
+		)
+	)
 		return "spending";
 	if (/\b429\b|rate[ _-]?limit|too many requests|overloaded|\b529\b|usage limit/i.test(text)) return "busy";
 	if (/\b401\b|\b403\b|unauthori[sz]ed|invalid.{0,12}(api.?key|token)|authentication|expired.{0,12}token/i.test(text))

@@ -51,9 +51,11 @@ export default defineFacet((host) => {
 				mediaUrl: async ({ address }, ctx) => {
 					// The account is shared across the person's devices. Bind to the calling sign-in, not the account's.
 					const caller = ctx.principal;
-					if (caller?.kind !== "person" || caller.signIn === undefined || mediaAt(address) === undefined) return null;
+					if (caller?.kind !== "person" || caller.signIn === undefined || mediaAt(address) === undefined)
+						return null;
 					// A lazy image can load much later; video players fetch a new range on each seek.
-					return (await signIns.urlToken({ signIn: caller.signIn, path: mediaPath(address), lasts: "day" }, ctx)).url;
+					return (await signIns.urlToken({ signIn: caller.signIn, path: mediaPath(address), lasts: "day" }, ctx))
+						.url;
 				},
 				translate: async ({ to, ...question }, ctx) => {
 					const language = languageOf(to);
@@ -71,7 +73,9 @@ export default defineFacet((host) => {
 				signIn: (_args, ctx) => {
 					// X sends the person back to where they are now, so the page's own address decides.
 					if (ctx.admittedOrigin === undefined)
-						throw invalid("args", "bookmarks: a sign-in starts from a page", { message: messages.message("wrongOrigin") });
+						throw invalid("args", "bookmarks: a sign-in starts from a page", {
+							message: messages.message("wrongOrigin"),
+						});
 					return store.signIn({ thing, origin: ctx.admittedOrigin }, ctx);
 				},
 				signOut: (_args, ctx) => store.signOut({ thing }, ctx),

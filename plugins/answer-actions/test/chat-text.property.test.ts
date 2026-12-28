@@ -97,7 +97,9 @@ test("property: a chat too long to send keeps every word said, and gives up tool
 });
 
 test("words alone too long keep the start, where the rules are, and the end, where the work is", () => {
-	const entries = Array.from({ length: 400 }, (_, index) => ({ model: [{ role: "user", content: `turn ${index} ${"words ".repeat(20)}` }] })) as never;
+	const entries = Array.from({ length: 400 }, (_, index) => ({
+		model: [{ role: "user", content: `turn ${index} ${"words ".repeat(20)}` }],
+	})) as never;
 	const sent = chatText(entries, 10_000);
 	assert.ok(sent.length <= 10_000 && sent.length > 9_000);
 	assert.ok(sent.startsWith("[User]: turn 0 ") && sent.includes("turn 399 ") && sent.includes("characters left out"));
@@ -109,13 +111,20 @@ test("property: answerAt finds the newest answer of that time, on whichever page
 	for (let trial = 0; trial < 200; trial++) {
 		const entries = Array.from({ length: randomInt(rng, 0, 300) }, (_, id) => {
 			const role = rng() < 0.5 ? "assistant" : "user";
-			return { id, kind: role === "assistant" ? "pi.assistant" : "pi.user", model: [{ role, timestamp: randomInt(rng, 0, 60) }] };
+			return {
+				id,
+				kind: role === "assistant" ? "pi.assistant" : "pi.user",
+				model: [{ role, timestamp: randomInt(rng, 0, 60) }],
+			};
 		});
 		const conversation = {
 			entries: async (_query: unknown, size: number, cursor: number | undefined) => {
 				const from = cursor ?? 0;
 				const newestFirst = [...entries].reverse();
-				return { items: newestFirst.slice(from, from + size), next: from + size < entries.length ? from + size : undefined };
+				return {
+					items: newestFirst.slice(from, from + size),
+					next: from + size < entries.length ? from + size : undefined,
+				};
 			},
 		};
 		const at = randomInt(rng, 0, 60);

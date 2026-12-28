@@ -55,18 +55,18 @@ export function parseAnthropicProfile(value: unknown): ProviderIdentity {
 		return { plan: null, accountLabel: null };
 	}
 	const obj = value as Record<string, unknown>;
-	const account = isRecord(obj["account"]) ? obj["account"] : undefined;
-	const org = isRecord(obj["organization"]) ? obj["organization"] : undefined;
+	const account = isRecord(obj.account) ? obj.account : undefined;
+	const org = isRecord(obj.organization) ? obj.organization : undefined;
 
-	const email = nonEmptyString(account?.["email"]) ?? nonEmptyString(obj["email"]);
-	const orgName = nonEmptyString(org?.["name"]);
+	const email = nonEmptyString(account?.email) ?? nonEmptyString(obj.email);
+	const orgName = nonEmptyString(org?.name);
 	const accountLabel = email ?? orgName;
 
 	const rawTier =
-		nonEmptyString(org?.["rate_limit_tier"]) ??
-		nonEmptyString(org?.["organization_type"]) ??
-		nonEmptyString(obj["rate_limit_tier"]) ??
-		nonEmptyString(obj["plan"]);
+		nonEmptyString(org?.rate_limit_tier) ??
+		nonEmptyString(org?.organization_type) ??
+		nonEmptyString(obj.rate_limit_tier) ??
+		nonEmptyString(obj.plan);
 	const plan = rawTier === null ? null : formatAnthropicPlan(rawTier);
 
 	return { plan, accountLabel };
@@ -91,11 +91,11 @@ function parseWindow(
 	durationMins: number | null,
 	model: string | null,
 ): QuotaWindow {
-	const rawUsed = data["percent"] !== undefined ? data["percent"] : data["utilization"];
+	const rawUsed = data.percent !== undefined ? data.percent : data.utilization;
 	const usedPercent = clampPercent(rawUsed);
 	const remainingPercent = usedPercent === null ? null : clampPercent(100 - usedPercent);
-	const resetsAt = parseTimestampMs(data["resets_at"]);
-	const active = typeof data["is_active"] === "boolean" ? data["is_active"] : null;
+	const resetsAt = parseTimestampMs(data.resets_at);
+	const active = typeof data.is_active === "boolean" ? data.is_active : null;
 	const limitReached = usedPercent !== null ? usedPercent >= 100 : null;
 	return {
 		id,
@@ -117,7 +117,9 @@ function parseWindow(
  */
 export function parseAnthropicUsage(
 	value: unknown,
-): { readonly ok: true; readonly windows: QuotaWindow[]; readonly extraUsage: ExtraUsage | null } | { readonly ok: false; readonly error: QuotaError } {
+):
+	| { readonly ok: true; readonly windows: QuotaWindow[]; readonly extraUsage: ExtraUsage | null }
+	| { readonly ok: false; readonly error: QuotaError } {
 	if (!isRecord(value)) {
 		return { ok: false, error: { code: "invalid_response", message: "Anthropic usage must be a JSON object." } };
 	}
@@ -135,7 +137,7 @@ export function parseAnthropicUsage(
 		windows.push(parseWindow(key, label, entry, durationMins, null));
 	}
 
-	const rawLimits = value["limits"];
+	const rawLimits = value.limits;
 	if (rawLimits !== undefined && rawLimits !== null) {
 		if (!Array.isArray(rawLimits)) {
 			return { ok: false, error: { code: "invalid_response", message: "Anthropic limits must be an array." } };
@@ -149,14 +151,17 @@ export function parseAnthropicUsage(
 		for (let i = 0; i < rawLimits.length; i++) {
 			const entry = rawLimits[i];
 			if (!isRecord(entry)) {
-				return { ok: false, error: { code: "invalid_response", message: "Anthropic limit entry must be an object." } };
+				return {
+					ok: false,
+					error: { code: "invalid_response", message: "Anthropic limit entry must be an object." },
+				};
 			}
-			const scope = isRecord(entry["scope"]) ? entry["scope"] : undefined;
-			const scopeModel = scope && isRecord(scope["model"]) ? scope["model"] : undefined;
-			const model = nonEmptyString(scopeModel?.["id"]) ?? nonEmptyString(scopeModel?.["display_name"]);
-			const display = nonEmptyString(scopeModel?.["display_name"]) ?? model;
-			const kind = nonEmptyString(entry["kind"]) ?? `limit_${i}`;
-			const group = typeof entry["group"] === "string" ? entry["group"] : "";
+			const scope = isRecord(entry.scope) ? entry.scope : undefined;
+			const scopeModel = scope && isRecord(scope.model) ? scope.model : undefined;
+			const model = nonEmptyString(scopeModel?.id) ?? nonEmptyString(scopeModel?.display_name);
+			const display = nonEmptyString(scopeModel?.display_name) ?? model;
+			const kind = nonEmptyString(entry.kind) ?? `limit_${i}`;
+			const group = typeof entry.group === "string" ? entry.group : "";
 			const durationMins = group === "weekly" ? 10080 : group === "session" || group === "five_hour" ? 300 : null;
 			const hasScope = scope !== undefined;
 			const globalId =
@@ -188,20 +193,23 @@ export function parseAnthropicUsage(
 
 	const recognized = "limits" in value || "five_hour" in value || "seven_day" in value;
 	if (windows.length === 0 && !recognized) {
-		return { ok: false, error: { code: "invalid_response", message: "Anthropic returned an unfamiliar usage schema." } };
+		return {
+			ok: false,
+			error: { code: "invalid_response", message: "Anthropic returned an unfamiliar usage schema." },
+		};
 	}
 
 	windows.sort((a, b) => windowRank(a.id) - windowRank(b.id) || a.id.localeCompare(b.id));
 
-	const rawExtra = value["extra_usage"];
+	const rawExtra = value.extra_usage;
 	let extraUsage: ExtraUsage | null = null;
 	if (isRecord(rawExtra)) {
-		const enabled = typeof rawExtra["is_enabled"] === "boolean" ? rawExtra["is_enabled"] : null;
-		const limit = nonNegativeNumber(rawExtra["monthly_limit"]);
-		const used = nonNegativeNumber(rawExtra["used_credits"]);
-		const usedPercent = clampPercent(rawExtra["utilization"]);
+		const enabled = typeof rawExtra.is_enabled === "boolean" ? rawExtra.is_enabled : null;
+		const limit = nonNegativeNumber(rawExtra.monthly_limit);
+		const used = nonNegativeNumber(rawExtra.used_credits);
+		const usedPercent = clampPercent(rawExtra.utilization);
 		const remaining = limit !== null && used !== null ? Math.max(0, limit - used) : null;
-		const currency = nonEmptyString(rawExtra["currency"]);
+		const currency = nonEmptyString(rawExtra.currency);
 		extraUsage = {
 			enabled,
 			unlimited: null,
@@ -227,59 +235,59 @@ export function parseAnthropicResets(value: unknown): {
 	readonly resetError: QuotaError | null;
 } {
 	if (!isRecord(value)) return { resets: null, resetError: null };
-	const block = value["cedar_ember"];
+	const block = value.cedar_ember;
 	if (block === undefined || block === null) return { resets: null, resetError: null };
 
 	const invalid: QuotaError = {
 		code: "invalid_resets",
 		message: "Anthropic returned an unfamiliar reset-grant schema; reset availability is unknown.",
 	};
-	if (!isRecord(block) || !Array.isArray(block["grants"])) {
+	if (!isRecord(block) || !Array.isArray(block.grants)) {
 		return { resets: null, resetError: invalid };
 	}
 
 	const grants: ResetGrant[] = [];
 	const seen = new Set<string>();
-	for (const entry of block["grants"]) {
+	for (const entry of block.grants) {
 		if (!isRecord(entry)) return { resets: null, resetError: invalid };
-		const id = nonEmptyString(entry["id"]);
+		const id = nonEmptyString(entry.id);
 		if (id === null || seen.has(id)) return { resets: null, resetError: invalid };
 		seen.add(id);
 
-		const rawCount = entry["resets_left"];
+		const rawCount = entry.resets_left;
 		if (typeof rawCount !== "number" || !Number.isInteger(rawCount) || rawCount < 0) {
 			return { resets: null, resetError: invalid };
 		}
 
-		const rawClears = entry["clears"];
+		const rawClears = entry.clears;
 		if (!Array.isArray(rawClears) || !rawClears.every((item): item is string => typeof item === "string")) {
 			return { resets: null, resetError: invalid };
 		}
 		const clears = [...new Set(rawClears)].sort();
 		const kind = classifyAnthropicGrant(clears);
-		const paused = typeof entry["paused"] === "boolean" ? entry["paused"] : null;
-		const usable = typeof entry["usable_now"] === "boolean" ? entry["usable_now"] : null;
-		const startsAt = entry["starts_at"] == null ? null : parseTimestampMs(entry["starts_at"]);
-		const expiresAt = entry["ends_at"] == null ? null : parseTimestampMs(entry["ends_at"]);
-		if (entry["starts_at"] != null && startsAt === null) return { resets: null, resetError: invalid };
-		if (entry["ends_at"] != null && expiresAt === null) return { resets: null, resetError: invalid };
+		const paused = typeof entry.paused === "boolean" ? entry.paused : null;
+		const usable = typeof entry.usable_now === "boolean" ? entry.usable_now : null;
+		const startsAt = entry.starts_at == null ? null : parseTimestampMs(entry.starts_at);
+		const expiresAt = entry.ends_at == null ? null : parseTimestampMs(entry.ends_at);
+		if (entry.starts_at != null && startsAt === null) return { resets: null, resetError: invalid };
+		if (entry.ends_at != null && expiresAt === null) return { resets: null, resetError: invalid };
 
 		grants.push({
 			id,
-			label: nonEmptyString(entry["label"]) ?? "Reset",
+			label: nonEmptyString(entry.label) ?? "Reset",
 			kind,
 			clears,
 			count: rawCount,
 			startsAt,
 			expiresAt,
 			usableNow: paused === true ? false : usable,
-			unavailableReason: nonEmptyString(entry["unavailable_reason"]) ?? (paused === true ? "Paused" : null),
+			unavailableReason: nonEmptyString(entry.unavailable_reason) ?? (paused === true ? "Paused" : null),
 		});
 	}
 
-	const eligible = typeof block["eligible"] === "boolean" ? block["eligible"] : null;
-	const ineligibleReason = nonEmptyString(block["ineligible_reason"]);
-	const cooldownUntil = block["cooldown_until"] == null ? null : parseTimestampMs(block["cooldown_until"]);
+	const eligible = typeof block.eligible === "boolean" ? block.eligible : null;
+	const ineligibleReason = nonEmptyString(block.ineligible_reason);
+	const cooldownUntil = block.cooldown_until == null ? null : parseTimestampMs(block.cooldown_until);
 	const availableCount = grants.reduce((sum, g) => sum + g.count, 0);
 
 	return {
@@ -311,7 +319,10 @@ function classifyAnthropicGrant(clears: readonly string[]): string {
 }
 
 function humanizeBucketKey(key: string): string {
-	const cleaned = key.replace(/^seven_day_/, "Weekly · ").replace(/^five_hour_/, "Session · ").replace(/_/g, " ");
+	const cleaned = key
+		.replace(/^seven_day_/, "Weekly · ")
+		.replace(/^five_hour_/, "Session · ")
+		.replace(/_/g, " ");
 	return cleaned.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 }
 

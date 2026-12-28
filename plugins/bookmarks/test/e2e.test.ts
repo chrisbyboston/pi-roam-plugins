@@ -59,7 +59,8 @@ beforeEach(() => {
 	x.forgotten.clear();
 });
 
-const many = (count: number, from = 0) => Array.from({ length: count }, (_, at) => saved(String(9000 - from - at), `Post ${from + at}`));
+const many = (count: number, from = 0) =>
+	Array.from({ length: count }, (_, at) => saved(String(9000 - from - at), `Post ${from + at}`));
 const ids = () => x.saved.map((one) => String(one.tweet.id));
 const reads = () => x.asked.filter((asked) => asked.includes("/bookmarks"));
 const refresh = async (now = true) => {
@@ -149,7 +150,14 @@ test("e2e: X omitting next_token prematurely (Dec 2026 short-page bug) never wip
 
 		// X hits its short-page bug with 4 new bookmarks plus deep post #140 re-bookmarked to the top, and NO next_token.
 		const deep = x.saved.splice(140, 1)[0]!;
-		x.saved = [saved("9901", "Fresh 1"), saved("9902", "Fresh 2"), saved("9903", "Fresh 3"), saved("9904", "Fresh 4"), deep, ...x.saved];
+		x.saved = [
+			saved("9901", "Fresh 1"),
+			saved("9902", "Fresh 2"),
+			saved("9903", "Fresh 3"),
+			saved("9904", "Fresh 4"),
+			deep,
+			...x.saved,
+		];
 		x.dropNextToken = true;
 		await refresh(true);
 		const after = await keptIds(server, owner);
@@ -253,7 +261,11 @@ test("e2e: cursor recovery preserves exact order when new bookmarks span multipl
 			Date.now = realNow;
 		}
 		const after = await keptIds(server, owner);
-		assert.deepEqual(after, ids().slice(0, 200), "all 120 new saves stay above the 50 cached posts, followed by older posts");
+		assert.deepEqual(
+			after,
+			ids().slice(0, 200),
+			"all 120 new saves stay above the 50 cached posts, followed by older posts",
+		);
 	});
 });
 
@@ -284,7 +296,10 @@ test("e2e: 100 cached of 220 with expired cursor and truncated 100-item recovery
 			[20, 15],
 			[0, 20],
 		] as const) {
-			x.saved = [...Array.from({ length: count }, (_, i) => saved(String(9950 - start - i), `Extra ${start + i}`)), ...x.saved];
+			x.saved = [
+				...Array.from({ length: count }, (_, i) => saved(String(9950 - start - i), `Extra ${start + i}`)),
+				...x.saved,
+			];
 			await refresh(true);
 		}
 		assert.equal((await keptIds(server, owner)).length, 100);
@@ -332,14 +347,22 @@ test("e2e: re-bookmarking the 150th post after arming confirmation, or seeing 1 
 		// Next confirmation returns only 70 posts including 1 new save: must still stay suspect, not done.
 		x.dropNextToken = false;
 		await refresh(true);
-		assert.equal(await withStore(server, async (store) => store.older.value), true, "re-bookmarked tail stayed suspect");
+		assert.equal(
+			await withStore(server, async (store) => store.older.value),
+			true,
+			"re-bookmarked tail stayed suspect",
+		);
 		x.saved = [saved("9998", "One new during short confirmation"), ...full.slice(0, 69)];
 		await older();
 
 		// X heals completely: refresh reopens backfill and recovers all remaining older bookmarks.
 		x.saved = [saved("9998", "One new during short confirmation"), ...full];
 		await refresh(true);
-		assert.equal(await withStore(server, async (store) => store.older.value), true, "short confirmation with new post stayed suspect");
+		assert.equal(
+			await withStore(server, async (store) => store.older.value),
+			true,
+			"short confirmation with new post stayed suspect",
+		);
 		await older();
 		await older();
 		assert.equal((await keptIds(server, owner)).length, 221);
@@ -391,7 +414,11 @@ test("e2e: confirmation walk truncated to 70 of 150 cached posts stays suspect a
 		// X restores full list: refresh reopens backfill and recovers all 220 bookmarks.
 		x.saved = full;
 		await refresh(true);
-		assert.equal(await withStore(server, async (store) => store.older.value), true, "70/150 confirmation stayed suspect");
+		assert.equal(
+			await withStore(server, async (store) => store.older.value),
+			true,
+			"70/150 confirmation stayed suspect",
+		);
 		await older();
 		await older();
 		assert.deepEqual(await keptIds(server, owner), ids());
@@ -444,7 +471,11 @@ test("e2e: confirmation walk truncated short of the prior cached extent stays su
 		// X recovers for real: refresh reopens backfill and recovers all 220 bookmarks.
 		x.dropNextToken = false;
 		await refresh(true);
-		assert.equal(await withStore(server, async (store) => store.older.value), true, "short confirmation stayed suspect");
+		assert.equal(
+			await withStore(server, async (store) => store.older.value),
+			true,
+			"short confirmation stayed suspect",
+		);
 		await older();
 		await older();
 		assert.deepEqual(await keptIds(server, owner), ids());
@@ -465,7 +496,10 @@ test("e2e: 801 locally retained bookmarks against an 800-bookmark X API window r
 			[20, 15],
 			[0, 20],
 		] as const) {
-			x.saved = [...Array.from({ length: count }, (_, i) => saved(String(9950 - start - i), `Win ${start + i}`)), ...x.saved];
+			x.saved = [
+				...Array.from({ length: count }, (_, i) => saved(String(9950 - start - i), `Win ${start + i}`)),
+				...x.saved,
+			];
 			await refresh(true);
 		}
 		assert.equal((await keptIds(server, owner)).length, 800);
@@ -476,7 +510,11 @@ test("e2e: 801 locally retained bookmarks against an 800-bookmark X API window r
 		// The suspicious 100-item terminal page triggered confirmation (`older === true`): assert it actually runs!
 		assert.equal(await withStore(server, async (store) => store.older.value), true, "confirmation walk is armed");
 		await older();
-		assert.equal(await withStore(server, async (store) => store.older.value), false, "800-item window confirmed done");
+		assert.equal(
+			await withStore(server, async (store) => store.older.value),
+			false,
+			"800-item window confirmed done",
+		);
 
 		// Subsequent refreshes never reopen backfill again.
 		const callsAfterConfirm = reads().length;
@@ -580,7 +618,11 @@ test("e2e: exact 150-bookmark complete backfill confirms end at most once and ne
 
 		// Subsequent refreshes never reopen backfill again.
 		await refresh(true);
-		assert.equal(await withStore(server, async (store) => store.older.value), false, "confirmed completion stays closed");
+		assert.equal(
+			await withStore(server, async (store) => store.older.value),
+			false,
+			"confirmed completion stays closed",
+		);
 		const callsAfterRefresh = reads().length;
 		await older();
 		assert.equal(reads().length, callsAfterRefresh, "zero redundant backfill calls after confirmation");
@@ -833,7 +875,9 @@ test("e2e: only Pi Admins see bookmarks or sign in (Editors and Viewers are refu
 		await assert.rejects(withAccount(server, cal.person, async (account) => assert.ok(account.posts)));
 		await withAccount(server, owner, async (account) => {
 			assert.equal(typeof account.setApp, "function");
-			const shown = JSON.stringify([account.connection, account.clientId, account.hasSecret, account.problem].map((one) => one!.value));
+			const shown = JSON.stringify(
+				[account.connection, account.clientId, account.hasSecret, account.problem].map((one) => one!.value),
+			);
 			for (const secret of [CLIENT.secret, x.access, x.refresh]) assert.ok(!shown.includes(secret));
 		});
 	});
@@ -846,11 +890,14 @@ test("e2e: a page still on account v1 can read its posts after media signing is 
 		const workspace = await piOf(server);
 		const thing = await accountOf(server);
 		const client = await server.client({ kind: "person", person: owner, name: "Owner" }, ctx);
-		await client.root(async (root) => {
-			const old = await root.get(AccountKindV1.contract, { workspace, thing });
-			assert.equal(old.connection!.value.kind, "signedIn");
-			assert.equal((await old.post!({ id: "9000" }, root))?.id, "9000");
-		}, withAbortSignal(AbortSignal.timeout(8000), ctx));
+		await client.root(
+			async (root) => {
+				const old = await root.get(AccountKindV1.contract, { workspace, thing });
+				assert.equal(old.connection!.value.kind, "signedIn");
+				assert.equal((await old.post!({ id: "9000" }, root))?.id, "9000");
+			},
+			withAbortSignal(AbortSignal.timeout(8000), ctx),
+		);
 	});
 });
 
@@ -860,7 +907,9 @@ test("e2e: the media route serves X's media whole and in parts, only to signed-i
 			fetch(`http://127.0.0.1:${server.port}${mediaPath(of)}`, {
 				headers: {
 					...headers,
-					...(as ? { Authorization: `Bearer ${server.token({ kind: "person", person: as, name: "Reader" })}` } : {}),
+					...(as
+						? { Authorization: `Bearer ${server.token({ kind: "person", person: as, name: "Reader" })}` }
+						: {}),
 				},
 			});
 		const picture = "https://pbs.twimg.com/media/a.png?name=small";

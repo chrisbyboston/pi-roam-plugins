@@ -157,7 +157,11 @@ function InlineVisualEmbed({
 	const height = useFitHeight(box, target.thing, isWidget);
 
 	return (
-		<div className={styles.inlineVisual} data-learn-inline-visual={target.thing} data-tall={tall ? "true" : undefined}>
+		<div
+			className={styles.inlineVisual}
+			data-learn-inline-visual={target.thing}
+			data-tall={tall ? "true" : undefined}
+		>
 			<div className={styles.inlineVisualHead}>
 				<div className={styles.inlineVisualTitle}>
 					<span className={styles.inlineVisualIcon} aria-hidden="true">

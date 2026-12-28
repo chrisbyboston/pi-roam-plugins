@@ -6,11 +6,13 @@ import type { Author, InnerPost, Media, Post, Run } from "./post.ts";
 
 type Json = { readonly [key: string]: unknown };
 
-const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
+const isObject = (value: unknown): value is Json =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
 const object = (value: unknown): Json => (isObject(value) ? value : {});
 const list = (value: unknown): readonly Json[] => (Array.isArray(value) ? value.filter(isObject) : []);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
-const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
+const count = (value: unknown): number =>
+	typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
 
 /** One page of bookmarks: its posts in X's order, ids X can't show now, articles missing their body, and the next cursor. */
 export type Page = {
@@ -51,7 +53,9 @@ export function pageOf(answer: unknown): Page {
 		incompleteArticles,
 		next: next === "" ? undefined : next,
 		languages: new Map(
-			[...list(data), ...around.posts.values()].map((row) => [text(row.id), text(row.lang)] as const).filter((one) => !one.includes("")),
+			[...list(data), ...around.posts.values()]
+				.map((row) => [text(row.id), text(row.lang)] as const)
+				.filter((one) => !one.includes("")),
 		),
 	};
 }
@@ -132,7 +136,10 @@ function innerOf(row: Json, around: Around, { quotedId = "", isReply = false } =
 			? {}
 			: {
 					poll: {
-						options: list(poll.options).map((option) => ({ label: text(option.label), votes: count(option.votes) })),
+						options: list(poll.options).map((option) => ({
+							label: text(option.label),
+							votes: count(option.votes),
+						})),
 						closed: poll.voting_status === "closed",
 					},
 				}),
@@ -142,7 +149,12 @@ function innerOf(row: Json, around: Around, { quotedId = "", isReply = false } =
 function authorOf(row: Json, around: Around): Author {
 	const person = object(around.people.get(text(row.author_id)));
 	const type = text(person.verified_type);
-	const badge = type === "business" || type === "government" || type === "blue" ? type : person.verified === true ? "blue" : "none";
+	const badge =
+		type === "business" || type === "government" || type === "blue"
+			? type
+			: person.verified === true
+				? "blue"
+				: "none";
 	return {
 		name: text(person.name) || text(person.username) || "X",
 		username: text(person.username),
@@ -171,7 +183,9 @@ function mediaOf(row: Json | undefined): Media[] {
 			height: count(row.height),
 			...(video === "" ? {} : { video }),
 			...(alt === "" ? {} : { alt }),
-			...(kind === "video" && count(row.duration_ms) > 0 ? { seconds: Math.round(count(row.duration_ms) / 1000) } : {}),
+			...(kind === "video" && count(row.duration_ms) > 0
+				? { seconds: Math.round(count(row.duration_ms) / 1000) }
+				: {}),
 		},
 	];
 }
@@ -227,10 +241,19 @@ type Drawn = { readonly drawn: (to: string) => boolean; readonly card: string | 
  * A post's text in runs. Links are found by their words: X counts their places in more than one way. Left out is
  * what X leaves out: addresses of what is drawn below, and the names a reply starts with.
  */
-function runsOf(raw: string, entities: readonly Json[], links: ReadonlyMap<string, Link>, { drawn, card, isReply }: Drawn): Run[] {
+function runsOf(
+	raw: string,
+	entities: readonly Json[],
+	links: ReadonlyMap<string, Link>,
+	{ drawn, card, isReply }: Drawn,
+): Run[] {
 	const named = (list_: string, key: string) =>
 		new Set(entities.flatMap((one) => list(one[list_])).map((one) => text(one[key]).toLowerCase()));
-	const [people, hashtags, cashtags] = [named("mentions", "username"), named("hashtags", "tag"), named("cashtags", "tag")];
+	const [people, hashtags, cashtags] = [
+		named("mentions", "username"),
+		named("hashtags", "tag"),
+		named("cashtags", "tag"),
+	];
 	const source = isReply ? raw.replace(/^(?:@\w{1,15}\s+)+/, "") : raw;
 	const runs: Run[] = [];
 	const say = (words: string) => {
@@ -283,4 +306,5 @@ export function webAddress(value: string): string | undefined {
 }
 
 /** X writes three characters of its texts as HTML does. */
-const unescaped = (value: string): string => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+const unescaped = (value: string): string =>
+	value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");

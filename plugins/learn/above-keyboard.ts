@@ -14,7 +14,12 @@ export function useAboveKeyboard(app: RefObject<HTMLElement | null>): void {
 		const fit = () => {
 			const element = app.current;
 			if (element === null) return;
-			const fits = fitAbove(document.documentElement.clientHeight, viewport.height, viewport.offsetTop, viewport.scale);
+			const fits = fitAbove(
+				document.documentElement.clientHeight,
+				viewport.height,
+				viewport.offsetTop,
+				viewport.scale,
+			);
 			element.style.blockSize = fits === null ? "" : `${fits.height}px`;
 			element.style.transform = fits === null || fits.top === 0 ? "" : `translateY(${fits.top}px)`;
 			if (fits !== null && window.scrollY > 0) window.scrollTo(0, 0);

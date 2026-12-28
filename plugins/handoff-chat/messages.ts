@@ -18,7 +18,8 @@ export const messages = handoffChatPlugin.messages({
 		fromDeleted: "From a deleted chat",
 		fromHidden: "From a chat you can't open",
 		jump: "Go to the answer it started from",
-		explain: "Pi sums up the chat to this point and takes your message from there. The chat you came from stays as it is.",
+		explain:
+			"Pi sums up the chat to this point and takes your message from there. The chat you came from stays as it is.",
 		placeholder: "What should this sidequest do?",
 		justSummarize: "Start without a message",
 		summarizing: "Summing up the chat…",

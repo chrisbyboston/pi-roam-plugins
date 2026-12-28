@@ -54,7 +54,8 @@ export const messages = bookmarksPlugin.messages({
 		noTranslator: "Sign in to a model provider to see this post in your language.",
 		quotedGone: "This post is no longer on X",
 		connectTitle: "See your X bookmarks here",
-		connectText: "Sign in to X once. Pi may then read your bookmarks, and nothing else: it can’t post, like or bookmark.",
+		connectText:
+			"Sign in to X once. Pi may then read your bookmarks, and nothing else: it can’t post, like or bookmark.",
 		signIn: "Sign in to X",
 		signInAgain: "Sign in to X again",
 		signingIn: "Finish signing in on X’s page, then come back here.",
@@ -62,9 +63,11 @@ export const messages = bookmarksPlugin.messages({
 		signOut: "Sign out",
 		signedInAs: "Signed in as",
 		appTitle: "Your X developer app",
-		appText: "Pi reads bookmarks through an app of your own at X. In its settings there, turn on OAuth 2.0 (Read permission), set Website URL to any public URL you own (such as https://x.com/yourhandle), and add this callback address:",
+		appText:
+			"Pi reads bookmarks through an app of your own at X. In its settings there, turn on OAuth 2.0 (Read permission), set Website URL to any public URL you own (such as https://x.com/yourhandle), and add this callback address:",
 		appConsole: "Open X’s developer console",
-		appCost: "X bills your app’s prepaid credits per returned resource ($0.001 per bookmark as an Owned Read, plus expanded authors, media and quoted posts; repeated reads on the same UTC day are deduplicated). Set a spend limit in X’s developer console.",
+		appCost:
+			"X bills your app’s prepaid credits per returned resource ($0.001 per bookmark as an Owned Read, plus expanded authors, media and quoted posts; repeated reads on the same UTC day are deduplicated). Set a spend limit in X’s developer console.",
 		copy: "Copy",
 		copied: "Copied",
 		clientId: "Client ID",

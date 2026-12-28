@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type AddressInfo, connect } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { type Context, until, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
+import { type Context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { RELAY_COMMAND, type RelayAnswer, type RelayRequest } from "../plugins/model-relay/contract.ts";
@@ -33,18 +33,27 @@ let socketPath: Promise<string> | undefined;
 
 /** Asks the relay in this machine's Pi. */
 async function relay(request: RelayRequest): Promise<RelayAnswer> {
-	socketPath ??= promisify(execFile)("pi-roam", ["paths", "--json"]).then(({ stdout }) => join(JSON.parse(stdout).data, "server.sock"));
+	socketPath ??= promisify(execFile)("pi-roam", ["paths", "--json"]).then(({ stdout }) =>
+		join(JSON.parse(stdout).data, "server.sock"),
+	);
 	const path = await socketPath;
 	const line = await new Promise<string>((resolve, reject) => {
-		const socket = connect(path, () => socket.write(`${JSON.stringify({ kind: "command", name: RELAY_COMMAND, args: request })}\n`));
+		const socket = connect(path, () =>
+			socket.write(`${JSON.stringify({ kind: "command", name: RELAY_COMMAND, args: request })}\n`),
+		);
 		let text = "";
 		socket.setEncoding("utf8");
-		socket.on("data", (chunk) => void (text += chunk));
+		socket.on("data", (chunk) => {
+			text += chunk;
+		});
 		socket.on("end", () => resolve(text));
-		socket.on("error", (error) => reject(new Error(`real models need this machine's Pi running (pi-roam): ${error.message}`)));
+		socket.on("error", (error) =>
+			reject(new Error(`real models need this machine's Pi running (pi-roam): ${error.message}`)),
+		);
 	});
 	const answer = JSON.parse(line) as { kind: string; value?: RelayAnswer; error?: string };
-	if (answer.kind === "unknown") throw new Error("real models need the model-relay plugin: pi-roam plugin install plugins/model-relay");
+	if (answer.kind === "unknown")
+		throw new Error("real models need the model-relay plugin: pi-roam plugin install plugins/model-relay");
 	if (answer.kind !== "answer") throw new Error(`the relay failed: ${answer.error ?? answer.kind}`);
 	return answer.value!;
 }
@@ -62,12 +71,25 @@ async function relayAddress() {
 		const chunks: Buffer[] = [];
 		for await (const chunk of request) chunks.push(chunk as Buffer);
 		const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, String(value)]));
-		const answer = await relay({ kind: "send", provider, path, headers, body: Buffer.concat(chunks).toString("base64") });
+		const answer = await relay({
+			kind: "send",
+			provider,
+			path,
+			headers,
+			body: Buffer.concat(chunks).toString("base64"),
+		});
 		if (answer.kind === "sent") response.writeHead(answer.status, answer.headers).end(answer.body);
-		else response.writeHead(400).end(JSON.stringify({ error: { message: answer.kind === "refused" ? answer.why : `no ${provider} login` } }));
+		else
+			response
+				.writeHead(400)
+				.end(
+					JSON.stringify({ error: { message: answer.kind === "refused" ? answer.why : `no ${provider} login` } }),
+				);
 	};
 	const server = createServer((request, response) => {
-		handle(request, response).catch((error: unknown) => response.writeHead(502).end(JSON.stringify({ error: { message: String(error) } })));
+		handle(request, response).catch((error: unknown) =>
+			response.writeHead(502).end(JSON.stringify({ error: { message: String(error) } })),
+		);
 	});
 	// Codex tries a WebSocket first, then sends the request plainly.
 	server.on("upgrade", (_request, socket) => socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"));
@@ -84,7 +106,8 @@ export async function realModels(server: TestServer, names: readonly string[], c
 	const providers: Record<string, { apiKey: string; baseUrl: string }> = {};
 	for (const provider of new Set(wanted.map((one) => one.provider))) {
 		const login = await relay({ kind: "login", provider });
-		if (login.kind !== "login" || login.working !== "yes") throw new Error(`this machine's Pi has no working ${provider} login`);
+		if (login.kind !== "login" || login.working !== "yes")
+			throw new Error(`this machine's Pi has no working ${provider} login`);
 		address ??= relayAddress();
 		providers[provider] = { apiKey: standInKey(provider, login.method), baseUrl: `${await address}/${provider}` };
 	}
@@ -97,7 +120,10 @@ export async function realModels(server: TestServer, names: readonly string[], c
 		const rows = await withTicks(offered, "worker")!.list({}, root);
 		return wanted.map(({ model, thinking }) => {
 			const row = rows.find(({ models }) => models.some((one) => one.model === model));
-			if (row === undefined) throw new Error(`no provider offers ${model}: ${JSON.stringify(rows.map(({ name, models }) => [name, models.map((one) => one.model)]))}`);
+			if (row === undefined)
+				throw new Error(
+					`no provider offers ${model}: ${JSON.stringify(rows.map(({ name, models }) => [name, models.map((one) => one.model)]))}`,
+				);
 			return { provider: row.provider as ProviderId, model, thinking };
 		});
 	}, context);

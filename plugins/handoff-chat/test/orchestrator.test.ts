@@ -135,7 +135,10 @@ test("a chat that can't be named, or got no title, keeps its first name and stil
 	const unnamed = handoffWith({ nameSession: async () => Promise.reject(new Error("rename refused")) });
 	assert.equal((await unnamed.result).name, "Chat (handoff 1)");
 	assert.deepEqual(unnamed.did, ["log naming", "start"]);
-	const untitled = handoffWith({ runHandoff: async () => null, nameSession: async () => assert.fail("nothing to name it") });
+	const untitled = handoffWith({
+		runHandoff: async () => null,
+		nameSession: async () => assert.fail("nothing to name it"),
+	});
 	assert.equal((await untitled.result).name, "Chat (handoff 1)");
 	assert.deepEqual(untitled.did, ["start"]);
 });

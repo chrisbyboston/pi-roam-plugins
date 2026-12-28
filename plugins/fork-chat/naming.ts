@@ -30,6 +30,9 @@ export function nextForkName(sourceName: string, siblingNames: Iterable<string>,
 	let n = 1;
 	while (used.has(n)) n += 1;
 	const suffix = ` (${n})`;
-	const base = rawBase.length + suffix.length > maxLength ? rawBase.slice(0, Math.max(1, maxLength - suffix.length)).trimEnd() : rawBase;
+	const base =
+		rawBase.length + suffix.length > maxLength
+			? rawBase.slice(0, Math.max(1, maxLength - suffix.length)).trimEnd()
+			: rawBase;
 	return `${base}${suffix}`;
 }

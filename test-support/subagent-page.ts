@@ -24,7 +24,10 @@ export const MAIN: readonly Step[] = [
 ];
 export const SUBAGENT: readonly Step[] = [
 	{ user: "Rename the session cache key." },
-	{ assistant: "Renamed the session cache key to harbor-4482 in src/cache.ts. The old entries still need clearing.", at: ANSWERED_AT },
+	{
+		assistant: "Renamed the session cache key to harbor-4482 in src/cache.ts. The old entries still need clearing.",
+		at: ANSWERED_AT,
+	},
 ];
 
 /** Opens the page on the subagent's pane, with the plugins named. */

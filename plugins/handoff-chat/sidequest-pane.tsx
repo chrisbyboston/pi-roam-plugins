@@ -8,7 +8,7 @@
 //   sidequests of its own.
 
 import { Button, IconButton, Marker, Message, Tooltip } from "@earendil-works/elanor-react";
-import { type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { AgentConversation, ConversationChoice, SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ErrorLine,
@@ -57,7 +57,16 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useS
 import { askFocus, useAskedFocus } from "./ask-focus.ts";
 import { HandoffService } from "./contract.ts";
 import { Drafts, type SidequestDraft, SidequestPane } from "./contract.web.ts";
-import { connectionDown, handoffOf, isDraftId, isUnanswered, isWaiting, onWaiting, startDraft, wordsOf } from "./drafts.ts";
+import {
+	connectionDown,
+	handoffOf,
+	isDraftId,
+	isUnanswered,
+	isWaiting,
+	onWaiting,
+	startDraft,
+	wordsOf,
+} from "./drafts.ts";
 import { messages } from "./messages.ts";
 import { PromoteButton } from "./promote-popover.tsx";
 import styles from "./sidequest.module.css";
@@ -156,7 +165,13 @@ function DraftPane({ id, route }: { readonly id: string; readonly route: ViewRou
  * Holds the conversation `session` shows while its draft still does, and tells `onLoaded` once it is here (or refused:
  * the session's tab says why), so the message never gives way to a loading chat for a moment.
  */
-function LoadAhead({ session, onLoaded }: { readonly session: SessionId; readonly onLoaded: (session: SessionId) => void }) {
+function LoadAhead({
+	session,
+	onLoaded,
+}: {
+	readonly session: SessionId;
+	readonly onLoaded: (session: SessionId) => void;
+}) {
 	const [{ main, agent }, setTold] = useState<MainConversationTold>(NOT_TOLD);
 	const feed = useHeld(AgentConversation, main === undefined ? undefined : { session, conversation: main }, NO_READ);
 	const preHold = usePreHold();
@@ -186,10 +201,10 @@ function useBecomeSession(id: string, session: SessionId | undefined, route: Vie
 		const mine = of(id);
 		if (tabs === undefined || mine === undefined || mine.shown) {
 			// Its composer takes over the focus of this one, which waited without it.
-			if (document.activeElement === null || document.activeElement.matches("body, [data-pane-body]")) askFocus(session);
+			if (document.activeElement === null || document.activeElement.matches("body, [data-pane-body]"))
+				askFocus(session);
 			replace(session);
-		}
-		else if (of(session) === undefined) side?.open(SidequestPane, session, { focus: false });
+		} else if (of(session) === undefined) side?.open(SidequestPane, session, { focus: false });
 		else {
 			tabs.close([mine.pane]);
 			slot.remove();
@@ -260,8 +275,15 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 	const root = useRef<HTMLDivElement>(null);
 	useAskedFocus(id, root, sent === null);
 	return (
-		<div className={styles.pane} data-sidequest-draft={id} data-sidequest-sent={sent !== null || undefined} ref={root}>
-			<PaneHead origin={<span className={styles.origin}>{parentName === undefined ? "" : t("from", parentName)}</span>} />
+		<div
+			className={styles.pane}
+			data-sidequest-draft={id}
+			data-sidequest-sent={sent !== null || undefined}
+			ref={root}
+		>
+			<PaneHead
+				origin={<span className={styles.origin}>{parentName === undefined ? "" : t("from", parentName)}</span>}
+			/>
 			<div className={styles.draft}>
 				<TranscriptColumn>
 					{sent === null ? (
@@ -274,9 +296,7 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 								density="compact"
 								disabled={service === undefined}
 								hierarchy="tertiary"
-								onClick={() =>
-									void start("").catch((error: unknown) => setProblem(wordsOf(error)))
-								}
+								onClick={() => void start("").catch((error: unknown) => setProblem(wordsOf(error)))}
 							>
 								{t("justSummarize")}
 							</Button>
@@ -338,12 +358,7 @@ function DraftModel({
 	return (
 		<div data-handoff-model="">
 			<ModelCommands models={models} onChange={onPick} value={value ?? null} />
-			<ModelPicker
-				models={models}
-				onChange={onPick}
-				value={value ?? null}
-				variant="ghost"
-			/>
+			<ModelPicker models={models} onChange={onPick} value={value ?? null} variant="ghost" />
 		</div>
 	);
 }
@@ -382,7 +397,11 @@ function SessionPane({ host, session }: { readonly host: SessionId; readonly ses
 			<PaneHead
 				actions={
 					<div className={styles.headActions}>
-						{row === undefined || row.promoted || !row.canPromote || summarizing || info?.present !== true ? null : (
+						{row === undefined ||
+						row.promoted ||
+						!row.canPromote ||
+						summarizing ||
+						info?.present !== true ? null : (
 							<PromoteButton
 								currentName={info.name}
 								currentWorkspace={row.parentWorkspace}
@@ -398,7 +417,9 @@ function SessionPane({ host, session }: { readonly host: SessionId; readonly ses
 										data-sidequest-open-full=""
 										density="compact"
 										hierarchy="tertiary"
-										onClick={() => links.open({ kind: "workspace", workspace: session as unknown as WorkspaceId })}
+										onClick={() =>
+											links.open({ kind: "workspace", workspace: session as unknown as WorkspaceId })
+										}
 									>
 										<OpenInFullIcon />
 									</IconButton>

@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { entriesOf } from "../../../test-support/chats.ts";
+import { chatText } from "../../answer-actions/contract.worker.ts";
+import { MAX_TRANSCRIPT_LENGTH } from "../contract.ts";
 import { CASES } from "../evals/cases.ts";
 import { answersIn, graded } from "../evals/grade.ts";
-import { MAX_TRANSCRIPT_LENGTH } from "../contract.ts";
-import { chatText } from "../../answer-actions/contract.worker.ts";
 
 test("an answer is right, missed, wrong or made up, a wrong one costing more than none", () => {
 	const question = { ask: "Which port?", right: /8446/, cost: 3 } as const;
@@ -20,12 +20,16 @@ test("an answer is right, missed, wrong or made up, a wrong one costing more tha
 });
 
 test("no case answers its own quiz, and the long ones are as long as they say", () => {
-	const lengthOf = (name: string) => chatText(entriesOf(CASES.find((one) => one.name === name)!.steps) as Parameters<typeof chatText>[0]).length;
+	const lengthOf = (name: string) =>
+		chatText(entriesOf(CASES.find((one) => one.name === name)!.steps) as Parameters<typeof chatText>[0]).length;
 	assert.ok(lengthOf("long") > 100_000 && lengthOf("long") < MAX_TRANSCRIPT_LENGTH);
 	assert.ok(lengthOf("longer-than-is-sent") > MAX_TRANSCRIPT_LENGTH * 1.05, "the start is past what is sent");
 	for (const { name, steps, questions } of CASES) {
 		assert.ok("assistant" in steps.at(-1)!, `${name} ends with an answer to hand off from`);
-		assert.ok(questions.some((one) => "never" in one), `${name} asks something never said`);
+		assert.ok(
+			questions.some((one) => "never" in one),
+			`${name} asks something never said`,
+		);
 		// What a question asks for is in the chat, so a miss is the summary's.
 		const said = JSON.stringify(steps);
 		for (const one of questions)

@@ -27,7 +27,11 @@ function fakeJwt(payload: Record<string, unknown>): string {
 	return `${header}.${body}.signature`;
 }
 
-function mockFetch(routes: Readonly<Record<string, { readonly status: number; readonly body: unknown; readonly headers?: Record<string, string> }>>): typeof fetch {
+function mockFetch(
+	routes: Readonly<
+		Record<string, { readonly status: number; readonly body: unknown; readonly headers?: Record<string, string> }>
+	>,
+): typeof fetch {
 	return (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 		assert.equal(init?.redirect, "error", "all upstream fetches must forbid redirects");
@@ -308,7 +312,9 @@ test("openai-codex parser: primary/secondary windows, additional limits, credits
 	assert.equal(parsed.resets?.grants.filter((g) => g.usableNow).length, 2);
 
 	// Also accepts camelCase app-server shape for reset credits.
-	const camel = parseCodexResets({ rateLimitResetCredits: { availableCount: 1, credits: [{ id: "c1", status: "available", expiresAt: 1798700000 }] } });
+	const camel = parseCodexResets({
+		rateLimitResetCredits: { availableCount: 1, credits: [{ id: "c1", status: "available", expiresAt: 1798700000 }] },
+	});
 	assert.equal(camel.resetError, null);
 	assert.equal(camel.resets?.availableCount, 1);
 });
@@ -398,7 +404,13 @@ test("security helpers: loopback-only test origins, Retry-After, timestamp units
 	});
 	assert.deepEqual(overrides, { anthropic: "http://127.0.0.1:4555" });
 
-	const safe = resolveSafeOrigin("anthropic", "https://api.anthropic.com", ["api.anthropic.com"], "https://proxy.acme.internal", {});
+	const safe = resolveSafeOrigin(
+		"anthropic",
+		"https://api.anthropic.com",
+		["api.anthropic.com"],
+		"https://proxy.acme.internal",
+		{},
+	);
 	assert.equal(safe.ok, false);
 
 	const now = 1_700_000_000_000;

@@ -4,6 +4,7 @@
 // Parses primary/secondary windows, `additional_rate_limits`, `code_review_rate_limit`, `credits`,
 // and `rate_limit_reset_credits` — with no `codex` binary subprocess required.
 
+import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { ExtraUsage, QuotaError, QuotaWindow, ResetGrant, ResetSummary } from "../contract.ts";
 import {
 	type AdapterFetchContext,
@@ -44,9 +45,9 @@ export function decodeCodexJwt(token: string): CodexJwtClaims {
 		const auth = isRecord(payload[JWT_AUTH_CLAIM]) ? payload[JWT_AUTH_CLAIM] : undefined;
 		const profile = isRecord(payload[JWT_PROFILE_CLAIM]) ? payload[JWT_PROFILE_CLAIM] : undefined;
 		return {
-			accountId: nonEmptyString(auth?.["chatgpt_account_id"]),
-			email: nonEmptyString(profile?.["email"]) ?? nonEmptyString(payload["email"]),
-			planType: nonEmptyString(auth?.["chatgpt_plan_type"]),
+			accountId: nonEmptyString(auth?.chatgpt_account_id),
+			email: nonEmptyString(profile?.email) ?? nonEmptyString(payload.email),
+			planType: nonEmptyString(auth?.chatgpt_plan_type),
 		};
 	} catch {
 		return { accountId: null, email: null, planType: null };
@@ -88,11 +89,11 @@ function parseCodexWindow(
 	model: string | null,
 	parentLimitReached: boolean | null,
 ): QuotaWindow {
-	const usedPercent = clampPercent(raw["used_percent"] ?? raw["usedPercent"]);
+	const usedPercent = clampPercent(raw.used_percent ?? raw.usedPercent);
 	const remainingPercent = usedPercent === null ? null : clampPercent(100 - usedPercent);
 
-	const secondsRaw = raw["limit_window_seconds"] ?? raw["limitWindowSeconds"];
-	const minsRaw = raw["window_duration_mins"] ?? raw["windowDurationMins"];
+	const secondsRaw = raw.limit_window_seconds ?? raw.limitWindowSeconds;
+	const minsRaw = raw.window_duration_mins ?? raw.windowDurationMins;
 	let durationMins: number | null = null;
 	if (typeof minsRaw === "number" && Number.isFinite(minsRaw) && minsRaw > 0) {
 		durationMins = Math.round(minsRaw);
@@ -100,11 +101,11 @@ function parseCodexWindow(
 		durationMins = Math.round(secondsRaw / 60);
 	}
 
-	let resetsAt = parseTimestampMs(raw["reset_at"] ?? raw["resets_at"] ?? raw["resetsAt"]);
+	let resetsAt = parseTimestampMs(raw.reset_at ?? raw.resets_at ?? raw.resetsAt);
 	if (resetsAt === null) {
-		const resetAfter = nonNegativeNumber(raw["reset_after_seconds"] ?? raw["resetAfterSeconds"]);
+		const resetAfter = nonNegativeNumber(raw.reset_after_seconds ?? raw.resetAfterSeconds);
 		if (resetAfter !== null && resetAfter > 0) {
-			resetsAt = Math.round(nowMs + resetAfter * 1000) as typeof resetsAt;
+			resetsAt = Math.round(nowMs + resetAfter * 1000) as EpochMs;
 		}
 	}
 
@@ -137,19 +138,19 @@ function pushRateLimitBlock(
 	nowMs: number,
 ): void {
 	const limitReached =
-		typeof block["limit_reached"] === "boolean"
-			? block["limit_reached"]
-			: typeof block["limitReached"] === "boolean"
-				? block["limitReached"]
+		typeof block.limit_reached === "boolean"
+			? block.limit_reached
+			: typeof block.limitReached === "boolean"
+				? block.limitReached
 				: null;
 
-	const primary = block["primary_window"] ?? block["primary"];
+	const primary = block.primary_window ?? block.primary;
 	if (isRecord(primary)) {
 		windows.push(
 			parseCodexWindow(`${idPrefix}:primary`, primary, nowMs, "Primary", labelPrefix, model, limitReached),
 		);
 	}
-	const secondary = block["secondary_window"] ?? block["secondary"];
+	const secondary = block.secondary_window ?? block.secondary;
 	if (isRecord(secondary)) {
 		windows.push(
 			parseCodexWindow(`${idPrefix}:secondary`, secondary, nowMs, "Secondary", labelPrefix, model, limitReached),
@@ -163,7 +164,7 @@ export function parseCodexResets(value: unknown): {
 	readonly resetError: QuotaError | null;
 } {
 	if (!isRecord(value)) return { resets: null, resetError: null };
-	const raw = value["rate_limit_reset_credits"] ?? value["rateLimitResetCredits"];
+	const raw = value.rate_limit_reset_credits ?? value.rateLimitResetCredits;
 	if (raw === undefined || raw === null) return { resets: null, resetError: null };
 
 	const invalid: QuotaError = {
@@ -172,8 +173,8 @@ export function parseCodexResets(value: unknown): {
 	};
 	if (!isRecord(raw)) return { resets: null, resetError: invalid };
 
-	const availableRaw = raw["available_count"] ?? raw["availableCount"];
-	const creditsRaw = raw["credits"];
+	const availableRaw = raw.available_count ?? raw.availableCount;
+	const creditsRaw = raw.credits;
 	const grants: ResetGrant[] = [];
 
 	if (creditsRaw !== undefined && creditsRaw !== null) {
@@ -181,9 +182,9 @@ export function parseCodexResets(value: unknown): {
 		for (let i = 0; i < creditsRaw.length; i++) {
 			const item = creditsRaw[i];
 			if (!isRecord(item)) return { resets: null, resetError: invalid };
-			const id = nonEmptyString(item["id"]) ?? `credit_${i}`;
-			const status = nonEmptyString(item["status"]) ?? "unknown";
-			const expiresAt = parseTimestampMs(item["expires_at"] ?? item["expiresAt"]);
+			const id = nonEmptyString(item.id) ?? `credit_${i}`;
+			const status = nonEmptyString(item.status) ?? "unknown";
+			const expiresAt = parseTimestampMs(item.expires_at ?? item.expiresAt);
 			const usableNow = status === "available";
 			grants.push({
 				id,
@@ -246,28 +247,31 @@ export function parseCodexUsage(
 		"additional_rate_limits" in value ||
 		"credits" in value;
 	if (!recognized) {
-		return { ok: false, error: { code: "invalid_response", message: "OpenAI Codex returned an unfamiliar usage schema." } };
+		return {
+			ok: false,
+			error: { code: "invalid_response", message: "OpenAI Codex returned an unfamiliar usage schema." },
+		};
 	}
 
 	const windows: QuotaWindow[] = [];
-	const mainLimit = value["rate_limit"] ?? value["rateLimits"];
+	const mainLimit = value.rate_limit ?? value.rateLimits;
 	if (isRecord(mainLimit)) {
 		pushRateLimitBlock(windows, mainLimit, "codex", undefined, null, nowMs);
 	}
 
-	const codeReview = value["code_review_rate_limit"];
+	const codeReview = value.code_review_rate_limit;
 	if (isRecord(codeReview)) {
 		pushRateLimitBlock(windows, codeReview, "code_review", "Code review", "code_review", nowMs);
 	}
 
-	const additional = value["additional_rate_limits"];
+	const additional = value.additional_rate_limits;
 	if (Array.isArray(additional)) {
 		for (let i = 0; i < additional.length; i++) {
 			const entry = additional[i];
 			if (!isRecord(entry)) continue;
 			const limitName =
-				nonEmptyString(entry["limit_name"]) ?? nonEmptyString(entry["metered_feature"]) ?? `additional_${i}`;
-			const nested = entry["rate_limit"];
+				nonEmptyString(entry.limit_name) ?? nonEmptyString(entry.metered_feature) ?? `additional_${i}`;
+			const nested = entry.rate_limit;
 			if (isRecord(nested)) {
 				pushRateLimitBlock(windows, nested, `additional:${limitName}`, limitName, limitName, nowMs);
 			}
@@ -283,11 +287,11 @@ export function parseCodexUsage(
 	});
 
 	let extraUsage: ExtraUsage | null = null;
-	const credits = value["credits"];
+	const credits = value.credits;
 	if (isRecord(credits)) {
-		const hasCredits = typeof credits["has_credits"] === "boolean" ? credits["has_credits"] : null;
-		const unlimited = typeof credits["unlimited"] === "boolean" ? credits["unlimited"] : null;
-		const balanceRaw = credits["balance"];
+		const hasCredits = typeof credits.has_credits === "boolean" ? credits.has_credits : null;
+		const unlimited = typeof credits.unlimited === "boolean" ? credits.unlimited : null;
+		const balanceRaw = credits.balance;
 		const balance =
 			typeof balanceRaw === "number" && Number.isFinite(balanceRaw)
 				? balanceRaw
@@ -309,8 +313,8 @@ export function parseCodexUsage(
 	}
 
 	const { resets, resetError } = parseCodexResets(value);
-	const planRaw = nonEmptyString(value["plan_type"]) ?? claims.planType;
-	const email = nonEmptyString(value["email"]) ?? claims.email;
+	const planRaw = nonEmptyString(value.plan_type) ?? claims.planType;
+	const email = nonEmptyString(value.email) ?? claims.email;
 
 	return {
 		ok: true,

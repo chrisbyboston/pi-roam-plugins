@@ -268,7 +268,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (post !== undefined) tx.put(posts, { id, rank, bookmarked: true, post });
 					else if (ranks.get(id) !== rank) tx.update(posts, { id }, { rank });
 				}
-				for (const { languages: read } of pages) for (const [id, language] of read) tx.put(languages, { id, language });
+				for (const { languages: read } of pages)
+					for (const [id, language] of read) tx.put(languages, { id, language });
 				for (const id of before) if (!next.has(id)) tx.update(posts, { id }, { bookmarked: false });
 			}, ctx);
 			return order;
@@ -307,12 +308,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						const page = await bookmarks(access, account.value.person, { count: lastCount, from });
 						pages.push(page);
 						from = page.next;
-					} while (from !== undefined && !initial && !caughtUp(targetOrder, idsOf(pages)) && pages.length < MAX_WALK_PAGES);
+					} while (
+						from !== undefined &&
+						!initial &&
+						!caughtUp(targetOrder, idsOf(pages)) &&
+						pages.length < MAX_WALK_PAGES
+					);
 					const seenIds = idsOf(pages);
 					const caught = initial || caughtUp(targetOrder, seenIds);
 					const exhaustedWindow = !caught && pages.length >= MAX_WALK_PAGES;
 					const unavailable = new Set(pages.flatMap((page) => page.unavailable));
-					const updated = await store(pages, (now) => withNewest(now, seenIds, { unavailable, whole: false }), ctx);
+					const updated = await store(
+						pages,
+						(now) => withNewest(now, seenIds, { unavailable, whole: false }),
+						ctx,
+					);
 					const newTop = updated[0] ?? "";
 					const lastPage = pages.at(-1);
 					const seenSet = new Set(seenIds);
@@ -348,7 +358,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							}
 							// Reopen Load older for one confirmation walk if a prior end looked truncated and X now paginates
 							// again, or if the refresh walked past the entire cached list and still received a next cursor.
-							if (from !== undefined && (draft.backfill === "suspect" || (draft.backfill === "done" && seenIds.length >= order.length))) {
+							if (
+								from !== undefined &&
+								(draft.backfill === "suspect" || (draft.backfill === "done" && seenIds.length >= order.length))
+							) {
 								draft.backfill = "confirming";
 							}
 						}
@@ -540,7 +553,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			reading: self.derive([reading], ([now]) => now),
 			problem: self.derive([problem], ([now]) => now),
-			posts: self.queries(posts, { map: ({ post }) => post, reads: ["post"] }, { feed: (_args: Record<never, never>) => feed() }),
+			posts: self.queries(
+				posts,
+				{ map: ({ post }) => post, reads: ["post"] },
+				{ feed: (_args: Record<never, never>) => feed() },
+			),
 			chats: self.queries(
 				chats,
 				{ map: ({ session, post }) => ({ session, post }), reads: ["session", "post"] },
@@ -578,7 +595,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}),
 			signIn: async ({ thing, origin }, ctx) => {
 				const receiver = returns.value;
-				if (account.value.clientId === "" || receiver === undefined) throw invalid("args", "bookmarks: no X app to sign in through");
+				if (account.value.clientId === "" || receiver === undefined)
+					throw invalid("args", "bookmarks: no X app to sign in through");
 				attempt.abort();
 				attempt = new AbortController();
 				const { signal } = attempt;
@@ -605,11 +623,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							});
 							const { id, username } = await whoAmI(grant.access);
 							// Re-verify app configuration before committing in case setApp ran while exchange/whoAmI was in flight.
-							if (signal.aborted || appVersion !== startedApp || account.value.clientId !== mine.clientId) return;
+							if (signal.aborted || appVersion !== startedApp || account.value.clientId !== mine.clientId)
+								return;
 							// Another person's bookmarks: the kept ones are not theirs.
 							if (account.value.person !== "" && account.value.person !== id)
 								await self.tx(async (tx) => {
-									for await (const { id: post } of tx.rows(posts, feed())) tx.update(posts, { id: post }, { bookmarked: false });
+									for await (const { id: post } of tx.rows(posts, feed()))
+										tx.update(posts, { id: post }, { bookmarked: false });
 								}, own);
 							const again = account.value.person === id;
 							await account.change((draft) => {

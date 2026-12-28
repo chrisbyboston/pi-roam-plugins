@@ -9,17 +9,33 @@ import { messages } from "./messages.ts";
 import styles from "./sidequest.module.css";
 
 /** The origin of sidequest `row`; `onOpen` takes a plain press instead of the link, where a tab shows the chat. */
-export function SidequestOrigin({ row, onOpen }: { readonly row: SidequestRow; readonly onOpen?: (() => void) | undefined }) {
+export function SidequestOrigin({
+	row,
+	onOpen,
+}: {
+	readonly row: SidequestRow;
+	readonly onOpen?: (() => void) | undefined;
+}) {
 	const { t } = useMessages(messages);
 	if (row.parentState !== "live" || row.parentName === null)
 		return (
 			<span className={styles.origin} data-sidequest-origin={row.parentState}>
-				{t(row.parentState === "archived" ? "fromArchived" : row.parentState === "deleted" ? "fromDeleted" : "fromHidden")}
+				{t(
+					row.parentState === "archived"
+						? "fromArchived"
+						: row.parentState === "deleted"
+							? "fromDeleted"
+							: "fromHidden",
+				)}
 			</span>
 		);
 	const name = row.parentName;
 	return (
-		<TranscriptEntryLink conversation={row.parentConversation} entry={row.parentEntryId as EntryId} session={row.parentSession}>
+		<TranscriptEntryLink
+			conversation={row.parentConversation}
+			entry={row.parentEntryId as EntryId}
+			session={row.parentSession}
+		>
 			{(href) => (
 				<a
 					className={styles.originLink}
@@ -30,7 +46,9 @@ export function SidequestOrigin({ row, onOpen }: { readonly row: SidequestRow; r
 						event.preventDefault();
 						onOpen();
 					}}
-					title={[name, row.parentSnippet === undefined ? "" : `“${row.parentSnippet}”`, t("jump")].filter(Boolean).join("\n")}
+					title={[name, row.parentSnippet === undefined ? "" : `“${row.parentSnippet}”`, t("jump")]
+						.filter(Boolean)
+						.join("\n")}
 				>
 					{t("from", name)}
 				</a>

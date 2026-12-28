@@ -5,7 +5,9 @@ import { composeAnswerActions } from "../compose.ts";
 
 type Entry = { readonly id: string; readonly order: number; readonly label: string };
 
-function makeTable(items: readonly { readonly plugin: string; readonly value: readonly Entry[] }[]): RegistryTable<readonly Entry[]> {
+function makeTable(
+	items: readonly { readonly plugin: string; readonly value: readonly Entry[] }[],
+): RegistryTable<readonly Entry[]> {
 	return items as unknown as RegistryTable<readonly Entry[]>;
 }
 
@@ -21,8 +23,20 @@ test("composeAnswerActions sorts by order, preserves plugin order on ties, and k
 	const { ctx, conflicts } = makeContext();
 	const composed = composeAnswerActions(
 		makeTable([
-			{ plugin: "plugin.b", value: [{ id: "handoff", order: 20, label: "H" }, { id: "dup", order: 10, label: "first" }] },
-			{ plugin: "plugin.a", value: [{ id: "fork", order: 10, label: "F" }, { id: "dup", order: 1, label: "second" }] },
+			{
+				plugin: "plugin.b",
+				value: [
+					{ id: "handoff", order: 20, label: "H" },
+					{ id: "dup", order: 10, label: "first" },
+				],
+			},
+			{
+				plugin: "plugin.a",
+				value: [
+					{ id: "fork", order: 10, label: "F" },
+					{ id: "dup", order: 1, label: "second" },
+				],
+			},
 			{ plugin: "plugin.c", value: [{ id: "early", order: 5, label: "E" }] },
 		]),
 		ctx,

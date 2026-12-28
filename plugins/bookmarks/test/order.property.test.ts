@@ -109,7 +109,15 @@ test("a post X can't show now keeps its place; one it leaves out goes; what lies
 	const kept = ["a", "b", "c", "d", "e", "f", "g"];
 	const now = { unavailable: new Set(["c"]), whole: false };
 	assert.deepEqual(withNewest(kept, ["n", "a", "d", "e"], now), ["n", "a", "c", "d", "e", "f", "g"]);
-	assert.deepEqual(withNewest(kept, ["n", "b", "d", "e"], { ...now, unavailable: new Set(["a"]) }), ["n", "a", "b", "d", "e", "f", "g"]);
+	assert.deepEqual(withNewest(kept, ["n", "b", "d", "e"], { ...now, unavailable: new Set(["a"]) }), [
+		"n",
+		"a",
+		"b",
+		"d",
+		"e",
+		"f",
+		"g",
+	]);
 	assert.deepEqual(withNewest(kept, ["a", "b", "c"], { unavailable: new Set(), whole: true }), ["a", "b", "c"]);
 	assert.deepEqual(withNewest(kept, [], { unavailable: new Set(), whole: true }), []);
 });
@@ -156,7 +164,11 @@ test("two-stage partial refresh ending in deep re-bookmarks preserves middle his
 	const seen = [...prefix, ...extraNew, "old-247", "old-248", "old-249"];
 	const next = withNewest(kept, seen, { unavailable: new Set(), whole: false });
 	assert.equal(next.length, 275 + 97, "all 247 middle bookmarks survive");
-	assert.deepEqual(next.slice(0, seen.length), seen, "X's returned prefix stays intact at the top (mid-0 at index 25)");
+	assert.deepEqual(
+		next.slice(0, seen.length),
+		seen,
+		"X's returned prefix stays intact at the top (mid-0 at index 25)",
+	);
 	assert.equal(next[25], "mid-0");
 	for (const id of old) assert.ok(next.includes(id), `preserved ${id}`);
 
@@ -181,8 +193,14 @@ test("the newest confirmed save stays above unavailable cached entries without l
 		const options = { unavailable: new Set(hidden), whole: false };
 		const next = withNewest(before, shown, options);
 		assert.equal(next[0], shown[0]);
-		assert.deepEqual(next.filter((id) => !options.unavailable.has(id)), [...shown, "older"]);
-		assert.deepEqual(next.filter((id) => options.unavailable.has(id)), hidden);
+		assert.deepEqual(
+			next.filter((id) => !options.unavailable.has(id)),
+			[...shown, "older"],
+		);
+		assert.deepEqual(
+			next.filter((id) => options.unavailable.has(id)),
+			hidden,
+		);
 		assert.deepEqual(withNewest(next, shown, options), next);
 	}
 });

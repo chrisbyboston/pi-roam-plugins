@@ -28,10 +28,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useChrome } from "@earendil-works/pi-roam/v1/web/chrome";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import {
-	FirstLogin,
-	useNearestDefaults,
-} from "@earendil-works/pi-roam/v1/web/sessions";
+import { FirstLogin, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
 	AttachDrop,
 	Composer,
@@ -108,9 +105,7 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 
 	const focusLast = path.at(-1);
 	const activeSessionId: SessionId | undefined =
-		focus?.kind === "workspace" && focusLast?.kind === SessionWorkspace.name
-			? sessionOf(focus.workspace)
-			: undefined;
+		focus?.kind === "workspace" && focusLast?.kind === SessionWorkspace.name ? sessionOf(focus.workspace) : undefined;
 
 	const sessionInfo = useWorkspace(activeSessionId, SESSION_INFO);
 
@@ -162,34 +157,38 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 			) : null}
 
 			<div className={styles.body}>
-				{narrow ? <LearnDrawer {...rail} within={main} /> : <LearnSidebar {...rail} collapsed={collapsed} setCollapsed={setCollapsed} />}
+				{narrow ? (
+					<LearnDrawer {...rail} within={main} />
+				) : (
+					<LearnSidebar {...rail} collapsed={collapsed} setCollapsed={setCollapsed} />
+				)}
 
 				<div className={styles.page}>
-				<main className={styles.main} ref={main}>
-					{activeSessionId !== undefined ? (
-						<LessonView
-							key={activeSessionId}
-							onSide={onSide}
-							session={activeSessionId}
-							// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
-							title={!narrow && collapsed ? lessonTitle : undefined}
-						/>
-					) : pi.kind === "failed" ? (
-						<div className={styles.startWrap}>
-							<ErrorLine text={pi.error} />
-						</div>
-					) : pi.kind === "ready" && startParentId !== undefined ? (
-						<StartChatView
-							defaultsPlace={startParentId}
-							libraryId={libraryId}
-							libraryMake={libraryMake}
-							piMake={piMake}
-							onStarted={(session) => {
-								links.open({ kind: "workspace", workspace: session }, { kind: "app", app: LearnApp });
-							}}
-						/>
-					) : null}
-				</main>
+					<main className={styles.main} ref={main}>
+						{activeSessionId !== undefined ? (
+							<LessonView
+								key={activeSessionId}
+								onSide={onSide}
+								session={activeSessionId}
+								// The open sidebar marks the lesson shown; without it a line above the lesson names it, as in Coding.
+								title={!narrow && collapsed ? lessonTitle : undefined}
+							/>
+						) : pi.kind === "failed" ? (
+							<div className={styles.startWrap}>
+								<ErrorLine text={pi.error} />
+							</div>
+						) : pi.kind === "ready" && startParentId !== undefined ? (
+							<StartChatView
+								defaultsPlace={startParentId}
+								libraryId={libraryId}
+								libraryMake={libraryMake}
+								piMake={piMake}
+								onStarted={(session) => {
+									links.open({ kind: "workspace", workspace: session }, { kind: "app", app: LearnApp });
+								}}
+							/>
+						) : null}
+					</main>
 				</div>
 			</div>
 		</div>

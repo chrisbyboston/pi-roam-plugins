@@ -86,7 +86,12 @@ test("runFork removes half-made session when seeding fails on page 2 and logs th
 		() =>
 			runFork(
 				{
-					readFirstPage: async () => ({ cutoff: 2 as EntryId, entries: [e(1)], lastId: 1 as EntryId, done: false }),
+					readFirstPage: async () => ({
+						cutoff: 2 as EntryId,
+						entries: [e(1)],
+						lastId: 1 as EntryId,
+						done: false,
+					}),
 					readNextPage: async (cutoff) => ({ cutoff, entries: [e(2)], lastId: 2 as EntryId, done: true }),
 					createSession: async () => ({ session: "s-partial" as SessionId, name: "Chat (1)" }),
 					seedPage: async () => {

@@ -34,7 +34,14 @@ export function saved(
 			text,
 			author_id: "12",
 			created_at: "2026-12-20T14:03:00.000Z",
-			public_metrics: { reply_count: 12, retweet_count: 340, quote_count: 5, like_count: 1234, impression_count: 456_789, bookmark_count: 900 },
+			public_metrics: {
+				reply_count: 12,
+				retweet_count: 340,
+				quote_count: 5,
+				like_count: 1234,
+				impression_count: 456_789,
+				bookmark_count: 900,
+			},
 			...more,
 		},
 		includes,
@@ -50,7 +57,12 @@ export const AUTHOR = {
 	verified_type: "blue",
 	profile_image_url: "https://pbs.twimg.com/profile_images/1/ada_normal.jpg",
 };
-export const OTHER = { id: "13", name: "Finn & Co", username: "finnco", profile_image_url: "https://pbs.twimg.com/profile_images/2/finn_normal.jpg" };
+export const OTHER = {
+	id: "13",
+	name: "Finn & Co",
+	username: "finnco",
+	profile_image_url: "https://pbs.twimg.com/profile_images/2/finn_normal.jpg",
+};
 
 export const photo = (key: string, more: Json = {}) => ({
 	media_key: key,
@@ -128,14 +140,19 @@ export async function standInX() {
 				const basic = `Basic ${Buffer.from(`${CLIENT.clientId}:${CLIENT.secret}`).toString("base64")}`;
 				if (request.headers.authorization !== basic) return say(401, { error: "unauthorized_client" });
 				// Verify RFC 6749 §2.3 compliance: confidential client should not duplicate client_id in form body.
-				if (form.has("client_id")) return say(400, { error: "invalid_request", error_description: "duplicate client auth" });
+				if (form.has("client_id"))
+					return say(400, { error: "invalid_request", error_description: "duplicate client auth" });
 			} else {
 				if (request.headers.authorization !== undefined) return say(401, { error: "unauthorized_client" });
 				if (form.get("client_id") !== PUBLIC_CLIENT.clientId) return say(401, { error: "unauthorized_client" });
 			}
 			if (form.get("grant_type") === "authorization_code") {
-				const proof = createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
-				return form.get("code") === "the-code" && proof === x.challenge ? say(200, grant()) : say(400, { error: "invalid_request" });
+				const proof = createHash("sha256")
+					.update(form.get("code_verifier") ?? "")
+					.digest("base64url");
+				return form.get("code") === "the-code" && proof === x.challenge
+					? say(200, grant())
+					: say(400, { error: "invalid_request" });
 			}
 			x.renewals += 1;
 			// Good once, as X's are.
@@ -144,7 +161,8 @@ export async function standInX() {
 			return say(200, grant());
 		}
 		if (x.failing !== undefined) return say(x.failing.status, x.failing.body, x.failing.headers);
-		if (request.headers.authorization !== `Bearer ${x.access}`) return say(401, { title: "Unauthorized", status: 401 });
+		if (request.headers.authorization !== `Bearer ${x.access}`)
+			return say(401, { title: "Unauthorized", status: 401 });
 		if (url.pathname === "/2/users/me") return say(200, { data: ME });
 		const single = /^\/2\/tweets\/(\d+)$/.exec(url.pathname);
 		if (single !== null) {
@@ -162,11 +180,19 @@ export async function standInX() {
 		if (url.pathname === `/2/users/${ME.id}/bookmarks`) {
 			const wrong = x.names === "tweet" ? "post.fields" : "tweet.fields";
 			if (url.searchParams.has(wrong))
-				return say(400, { errors: [{ message: `The query parameter [${wrong}] is not one of [expansions, …]` }], title: "Invalid Request" });
+				return say(400, {
+					errors: [{ message: `The query parameter [${wrong}] is not one of [expansions, …]` }],
+					title: "Invalid Request",
+				});
 			const expansions = url.searchParams.get("expansions") ?? "";
 			if (x.rejectNestedMediaExpansion && expansions.includes("referenced_tweets.id.attachments.media_keys"))
 				return say(400, {
-					errors: [{ message: "The `expansions` query parameter value [referenced_tweets.id.attachments.media_keys] is not valid" }],
+					errors: [
+						{
+							message:
+								"The `expansions` query parameter value [referenced_tweets.id.attachments.media_keys] is not valid",
+						},
+					],
 					title: "Invalid Request",
 				});
 			const mark = url.searchParams.get("pagination_token");
@@ -177,11 +203,17 @@ export async function standInX() {
 			const page = x.saved.slice(from, from + Number(url.searchParams.get("max_results") ?? "10"));
 			const includes: Record<string, Json[]> = { users: [AUTHOR, OTHER] };
 			for (const one of page)
-				for (const [name, rows] of Object.entries(one.includes ?? {})) includes[name] = [...(includes[name] ?? []), ...rows];
+				for (const [name, rows] of Object.entries(one.includes ?? {}))
+					includes[name] = [...(includes[name] ?? []), ...rows];
 			const fields = url.searchParams.get("tweet.fields") ?? url.searchParams.get("post.fields") ?? "";
 			const hasNote = fields.includes("note_tweet") || fields.includes("note_post");
 			const data = page.map((one) => {
-				if (x.dropArticleBodyWithNoteTweet && hasNote && one.tweet.article && typeof one.tweet.article === "object") {
+				if (
+					x.dropArticleBodyWithNoteTweet &&
+					hasNote &&
+					one.tweet.article &&
+					typeof one.tweet.article === "object"
+				) {
 					const { plain_text: _, ...rest } = one.tweet.article as Json;
 					return { ...one.tweet, article: rest };
 				}
@@ -193,7 +225,9 @@ export async function standInX() {
 			return say(200, {
 				...(data.length === 0 ? {} : { data }),
 				...(expansions === "" ? {} : { includes }),
-				...(x.unavailable.length === 0 ? {} : { errors: x.unavailable.map((id) => ({ resource_id: id, title: "Not Found Error" })) }),
+				...(x.unavailable.length === 0
+					? {}
+					: { errors: x.unavailable.map((id) => ({ resource_id: id, title: "Not Found Error" })) }),
 				meta: {
 					result_count: data.length,
 					...(hasMore ? { next_token: `g${cursorGen}-after-${last}` } : {}),
@@ -220,7 +254,8 @@ export const VIDEO = Buffer.from(Array.from({ length: 700_000 }, (_, at) => at %
 
 function media(path: string, range: string | undefined, response: import("node:http").ServerResponse) {
 	if (path.includes("missing")) return response.writeHead(404).end();
-	if (path.includes("page")) return response.writeHead(200, { "content-type": "text/html" }).end("<script>alert(1)</script>");
+	if (path.includes("page"))
+		return response.writeHead(200, { "content-type": "text/html" }).end("<script>alert(1)</script>");
 	if (path.endsWith(".mp4")) {
 		const bytes = path.endsWith("/clip.mp4") ? CLIP : VIDEO;
 		const [, first, end] = /^bytes=(\d+)-(\d*)$/.exec(range ?? "") ?? [];

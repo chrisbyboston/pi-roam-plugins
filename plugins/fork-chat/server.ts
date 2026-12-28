@@ -18,7 +18,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Gives, makeWorkspace, ServerRuntime, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { type AgentThingId, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { setupOf } from "../answer-actions/contract.server.ts";
 import { ForkService, ForkWorker } from "./contract.ts";
 import { runFork } from "./fork-orchestrator.ts";
@@ -44,10 +44,17 @@ async function withParentLock<T>(parentId: WorkspaceId, fn: () => Promise<T>): P
 	}
 }
 
+/** The person `principal` is: the service's admission lets no one else in. */
+function personOf(principal: PiRoamPrincipal): PersonId {
+	if (principal.kind !== "person") throw forbidden("fork-chat: signed-in people only");
+	return principal.person;
+}
+
 export default defineFacet((host) => {
 	host.serve(
 		ForkService,
-		(_params, _principal, { person }, self) => {
+		(_params, principal, _admitted, self) => {
+			const person = personOf(principal);
 			const runtime = self.registry(ServerRuntime);
 			return {
 				fork: async ({ session, timestamp, conversation }, ctx) => {
@@ -56,13 +63,13 @@ export default defineFacet((host) => {
 
 						// 1. Verify caller can read the source session's agent thing.
 						const accessRef = await server.get(SessionAccess, { session, callerKey });
-						let agentThingId;
+						let agentThingId: AgentThingId;
 						try {
 							const access = accessRef.answer.value;
 							if (access === null || !access.ticks.includes("read")) {
 								throw forbidden("fork-chat: you do not have access to read this session");
 							}
-							agentThingId = access.agentThing;
+							agentThingId = access.agentThing as AgentThingId;
 						} finally {
 							accessRef.release();
 						}
@@ -96,7 +103,10 @@ export default defineFacet((host) => {
 						}
 
 						// 4. The model and folder to start with: those of the conversation the answer is in.
-						const { model, location } = await setupOf({ session, agentThing: agentThingId, conversation }, server);
+						const { model, location } = await setupOf(
+							{ session, agentThing: agentThingId, conversation },
+							server,
+						);
 
 						// 5. Orchestrate read → locked create → seed → cleanup with explicit logging.
 						const sourceWorker = await server.get(ForkWorker, { session });
@@ -147,7 +157,7 @@ export default defineFacet((host) => {
 															location: location === null ? null : { kind: "folder", location },
 															nameFromFirstMessage: false,
 														},
-														by: { kind: "person", person: person as PersonId },
+														by: { kind: "person", person },
 													},
 													server,
 												);
@@ -159,7 +169,10 @@ export default defineFacet((host) => {
 									seedPage: async (newSession, entries, idMap) => {
 										const targetWorker = await server.get(ForkWorker, { session: newSession });
 										try {
-											const seeded = await targetWorker.seedPage({ entries: [...entries], idMap: [...idMap] }, server);
+											const seeded = await targetWorker.seedPage(
+												{ entries: [...entries], idMap: [...idMap] },
+												server,
+											);
 											return seeded.added;
 										} finally {
 											targetWorker.release();
@@ -193,11 +206,7 @@ export default defineFacet((host) => {
 		},
 		{
 			admit: (_params, principal: PiRoamPrincipal) =>
-				constant(
-					principal.kind === "person"
-						? allow({ person: principal.person })
-						: deny("fork-chat: signed-in people only"),
-				),
+				constant(principal.kind === "person" ? allow({}) : deny("fork-chat: signed-in people only")),
 		},
 	);
 });

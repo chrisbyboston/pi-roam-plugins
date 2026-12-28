@@ -13,9 +13,9 @@ import type { EntryId } from "@earendil-works/pi-durable";
 import {
 	allow,
 	BACKGROUND_CONTEXT,
+	type Ctx,
 	callerKeyOf,
 	constant,
-	type Ctx,
 	defineFacet,
 	deny,
 	forbidden,
@@ -38,8 +38,8 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type AgentThingId, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { setupOf } from "../answer-actions/contract.server.ts";
 import {
-	probeLiveSession,
 	placesOf,
+	probeLiveSession,
 	probeSessionStateForCaller,
 	registerArchiveCascade,
 	removeSessionFrom,
@@ -182,10 +182,8 @@ async function resolveSidequestRow(
 	canPromote?: boolean,
 ): Promise<SidequestRow> {
 	const selfProbe = await probeLiveSession(server, record.session);
-	const parentWorkspace =
-		selfProbe.live && selfProbe.parent !== null ? selfProbe.parent : record.parentWorkspace;
-	const promoteAllowed =
-		canPromote ?? (await canPromoteSession(server, record.session, parentWorkspace, callerKey));
+	const parentWorkspace = selfProbe.live && selfProbe.parent !== null ? selfProbe.parent : record.parentWorkspace;
+	const promoteAllowed = canPromote ?? (await canPromoteSession(server, record.session, parentWorkspace, callerKey));
 	const parentProbe = await probeSessionStateForCaller(server, callerCtx, record.parentSession);
 	const parentReadable =
 		parentProbe.state === "live" && (await canReadSession(server, record.parentSession, callerKey)).readable;
@@ -229,7 +227,8 @@ async function buildChainFor(
 
 	// Node 0: root session
 	const rootProbe = await probeSessionStateForCaller(server, callerCtx, rootSession);
-	const rootAccess = rootProbe.state === "live" ? await canReadSession(server, rootSession, callerKey) : { readable: false };
+	const rootAccess =
+		rootProbe.state === "live" ? await canReadSession(server, rootSession, callerKey) : { readable: false };
 	const firstEdge = edgeChain[0]!;
 	nodes.push({
 		session: rootSession,
@@ -252,7 +251,8 @@ async function buildChainFor(
 		const edge = edgeChain[i]!;
 		const nextEdge = edgeChain[i + 1];
 		const probe = await probeSessionStateForCaller(server, callerCtx, edge.session);
-		const access = probe.state === "live" ? await canReadSession(server, edge.session, callerKey) : { readable: false };
+		const access =
+			probe.state === "live" ? await canReadSession(server, edge.session, callerKey) : { readable: false };
 		const readable = probe.state === "live" && access.readable;
 		nodes.push({
 			session: edge.session,
@@ -328,7 +328,9 @@ export default defineFacet((host, self) => {
 					const firstMessage = start === true ? instructions?.trim() : undefined;
 					const personName = principal.kind === "person" ? principal.name : "";
 					const requestKey =
-						clientRequestId !== undefined && clientRequestId.length > 0 ? `${person}:${clientRequestId}` : undefined;
+						clientRequestId !== undefined && clientRequestId.length > 0
+							? `${person}:${clientRequestId}`
+							: undefined;
 
 					// Not the call's own context: a page that closes, reloads or goes elsewhere lets go of its call, and the
 					// sidequest is made all the same. Asked again, the page finds it by its request.
@@ -379,7 +381,9 @@ export default defineFacet((host, self) => {
 													return false;
 												}
 												if (live.parent === null)
-													throw new Error(`handoff-chat: cannot remove abandoned sidequest ${session} without parent workspace`);
+													throw new Error(
+														`handoff-chat: cannot remove abandoned sidequest ${session} without parent workspace`,
+													);
 												await removeSessionFrom(server, live.parent, session);
 												await store.remove({ session }, server);
 												return false;
@@ -387,7 +391,8 @@ export default defineFacet((host, self) => {
 											if (summed) {
 												if (firstMessage !== undefined && firstMessage.length > 0)
 													await sendFirstMessage(server, session, firstMessage, person, personName);
-												const healed = (await store.markReady({ session, name: live.name }, server)) ?? existing;
+												const healed =
+													(await store.markReady({ session, name: live.name }, server)) ?? existing;
 												const sidequest = await resolveSidequestRow(server, ctx, healed, callerKey);
 												return { session, name: sidequest.name, sidequest };
 											}
@@ -469,7 +474,8 @@ export default defineFacet((host, self) => {
 													} finally {
 														parentRef.release();
 													}
-													const nextName = nameFromPrompt(firstMessage) ?? nextHandoffName(sourceName, siblingNames);
+													const nextName =
+														nameFromPrompt(firstMessage) ?? nextHandoffName(sourceName, siblingNames);
 
 													const things = await server.get(Things, {});
 													try {
@@ -496,7 +502,8 @@ export default defineFacet((host, self) => {
 												}),
 											onCreated: async (newSession, madeAs, context) => {
 												// The orchestrator, a pure helper, carries the worker's own ids as plain values.
-												const sourceConversation = (context.conversation ?? conversation) as ConversationKey;
+												const sourceConversation = (context.conversation ??
+													conversation) as ConversationKey;
 												const cutoff = context.cutoff as EntryId;
 												const lineage = lineageFieldsForChild({
 													parentEdge,
@@ -549,7 +556,8 @@ export default defineFacet((host, self) => {
 													const now = made.info.value.name;
 													if (now !== madeAs) return now;
 													const rename = withTicks(made, "rename");
-													if (rename === undefined) throw new Error("missing rename tick on the new session");
+													if (rename === undefined)
+														throw new Error("missing rename tick on the new session");
 													await rename.setName({ name: title }, server);
 													return title;
 												} finally {
@@ -659,11 +667,10 @@ export default defineFacet((host, self) => {
 						const records = await store.all({}, server);
 						const bySession = new Map(records.map((row) => [row.session, row]));
 						const selfRecord = bySession.get(session);
-						const chain = selfRecord !== undefined ? await buildChainFor(server, ctx, bySession, session, callerKey) : [];
+						const chain =
+							selfRecord !== undefined ? await buildChainFor(server, ctx, bySession, session, callerKey) : [];
 						const selfRow =
-							selfRecord !== undefined
-								? await resolveSidequestRow(server, ctx, selfRecord, callerKey)
-								: null;
+							selfRecord !== undefined ? await resolveSidequestRow(server, ctx, selfRecord, callerKey) : null;
 						const children: SidequestRow[] = [];
 						for (const record of records) {
 							if (record.parentSession !== session) continue;
@@ -711,7 +718,10 @@ export default defineFacet((host, self) => {
 									throw invalid("args", "handoff-chat: this session is not a sidequest");
 								}
 								if (statusOf(existing) === "summarizing") {
-									throw invalid("args", "This sidequest is still being prepared. Promote it once it has started.");
+									throw invalid(
+										"args",
+										"This sidequest is still being prepared. Promote it once it has started.",
+									);
 								}
 
 								// Renamed and moved as the person, so Pi Roam's own rules decide at the commit (a move also asks
@@ -750,7 +760,9 @@ export default defineFacet((host, self) => {
 									try {
 										const move = withTicks(fromRef, "move");
 										if (move === undefined) {
-											throw forbidden("handoff-chat: you do not have permission to move this sidequest out of its workspace");
+											throw forbidden(
+												"handoff-chat: you do not have permission to move this sidequest out of its workspace",
+											);
 										}
 										await move.moveWorkspace({ workspace: session, to: targetWorkspace }, ctx);
 									} finally {

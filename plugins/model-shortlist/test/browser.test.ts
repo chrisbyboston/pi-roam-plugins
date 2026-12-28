@@ -7,7 +7,14 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT, type SessionId, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	type SessionId,
+	until,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { type OpenedPage, openPage, person, type TestServer } from "@earendil-works/pi-roam/v1/testing";
@@ -22,7 +29,12 @@ async function standIns(server: TestServer, model: string): Promise<ModelChoice>
 	const providers = Object.fromEntries(
 		Object.entries(OFFERED).map(([name, ids]) => [
 			name,
-			{ baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", apiKey: "none", models: ids.map((id) => ({ id })) },
+			{
+				baseUrl: "http://127.0.0.1:9/v1",
+				api: "openai-completions",
+				apiKey: "none",
+				models: ids.map((id) => ({ id })),
+			},
 		]),
 	);
 	await writeFile(join(server.dataDir, "models.json"), JSON.stringify({ providers }));
@@ -48,7 +60,10 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 	);
 	try {
 		const { server, browser } = opened;
-		const chat = await makeChat(server, "Shortlist UI", await standIns(server, "n-small"), [{ user: "Hello" }, { assistant: "Hello." }]);
+		const chat = await makeChat(server, "Shortlist UI", await standIns(server, "n-small"), [
+			{ user: "Hello" },
+			{ assistant: "Hello." },
+		]);
 		const page = `/w/${await piOf(server)}/${chat}?app=pi.coding.app`;
 		const settings = `${page}&modal=pi.chrome.me/models`;
 
@@ -66,7 +81,10 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 			return models;
 		};
 		const box = (model: string) => `[data-model-shortlist-model="${model}"]`;
-		const note = (text: string) => browser.wait(`document.querySelector("[data-model-shortlist-note]")?.textContent.includes(${JSON.stringify(text)})`);
+		const note = (text: string) =>
+			browser.wait(
+				`document.querySelector("[data-model-shortlist-note]")?.textContent.includes(${JSON.stringify(text)})`,
+			);
 
 		await opened.open(page);
 		assert.deepEqual(await picked(), ALL, "with nothing ticked, every model");
@@ -82,7 +100,9 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 			await browser.click("[data-command-menu-button]");
 			await browser.wait(`document.querySelector("[data-command-menu] input") !== null`);
 			await browser.type("[data-command-menu] input", words);
-			await browser.wait(`document.querySelector("[data-command-row]")?.textContent.includes(${JSON.stringify(title)})`);
+			await browser.wait(
+				`document.querySelector("[data-command-row]")?.textContent.includes(${JSON.stringify(title)})`,
+			);
 			await browser.enter();
 		};
 
@@ -96,7 +116,10 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 		await run("change model", "Change model");
 		await browser.wait(`document.querySelector("[data-command-menu]")?.textContent.includes("n-large")`);
 		const menu = await browser.text("[data-command-menu]");
-		assert.deepEqual(ALL.filter((model) => menu.includes(model)), ["n-large", "n-small", "s-small"]);
+		assert.deepEqual(
+			ALL.filter((model) => menu.includes(model)),
+			["n-large", "n-small", "s-small"],
+		);
 
 		// Unticked one by one, and all at once, in the section the menu opens. A fresh page: 1.12's menu drops an Escape
 		// pressed as it changes page.
@@ -134,7 +157,12 @@ const makeDocument = (server: TestServer, workspace: WorkspaceId) =>
 		const client = await server.client({ kind: "person", person: owner, name: "Owner" }, ctx);
 		return client.root(async (asOwner) => {
 			const place = await asOwner.get(Workspace, { workspace });
-			return (await place.makeThing({ kind: "pi.markdown-documents.document" as never, name: "Notes", input: {} }, asOwner)).thing;
+			return (
+				await place.makeThing!(
+					{ kind: "pi.markdown-documents.document" as never, name: "Notes", input: {} },
+					asOwner,
+				)
+			).thing;
 		}, ctx);
 	});
 

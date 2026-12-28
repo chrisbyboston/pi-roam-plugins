@@ -4,5 +4,12 @@
 	"version": "0.5.1",
 	"title": "Handoff Chat",
 	"description": "Adds a button beside Copy and Fork under each finished answer that starts a sidequest there: a chat in a tab beside yours, opening with a summary up to that answer. Sidequests nest under their chat in the sidebar and can be promoted to chats of their own.",
-	"requires": ["pi.sessions", "pi.coding", "pi.providers", "pi.transcript", "pi.harness", "chrisbyboston.answer-actions"]
+	"requires": [
+		"pi.sessions",
+		"pi.coding",
+		"pi.providers",
+		"pi.transcript",
+		"pi.harness",
+		"chrisbyboston.answer-actions"
+	]
 }

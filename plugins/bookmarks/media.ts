@@ -2,7 +2,14 @@
 // on X's own media hosts are fetched (`mediaAt`), and only for a Bookmarks reader. A video is read as its player asks for
 // it, from one request to X as long as the player reads on.
 
-import { type Ctx, type IdOf, isChordError, PI_WORKSPACE, type PiRoamPrincipal, type StoreSelf } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	type IdOf,
+	isChordError,
+	PI_WORKSPACE,
+	type PiRoamPrincipal,
+	type StoreSelf,
+} from "@earendil-works/pi-roam/v1";
 import { Http, type HttpResponse, OneThing } from "@earendil-works/pi-roam/v1/server";
 import { AccountKind, MEDIA_PATH } from "./contract.ts";
 import { mediaAt } from "./x-hosts.ts";
@@ -29,7 +36,10 @@ export function serveMedia(self: StoreSelf<PiRoamPrincipal>): void {
 					const thing = account.thing.value;
 					if (thing === "") return { kind: "error", status: 404 };
 					try {
-						const reader = await ctx.get(AccountKind.contract, { workspace: PI_WORKSPACE, thing: thing as IdOf<typeof AccountKind> });
+						const reader = await ctx.get(AccountKind.contract, {
+							workspace: PI_WORKSPACE,
+							thing: thing as IdOf<typeof AccountKind>,
+						});
 						if (reader.mediaUrl === undefined) return { kind: "error", status: 403 };
 					} catch (error) {
 						if (isChordError(error) && error.code === "forbidden") return { kind: "error", status: 403 };
@@ -97,7 +107,8 @@ class RangeReader {
 		if (this.#body === undefined || offset !== this.#next) {
 			this.close();
 			const response = await ask(this.#at, { Range: `bytes=${offset}-${this.#size - 1}` }, ctx);
-			if (response?.status !== 206 || response.body === null) throw new Error("bookmarks: X stopped serving a video");
+			if (response?.status !== 206 || response.body === null)
+				throw new Error("bookmarks: X stopped serving a video");
 			this.#body = response.body.getReader();
 			this.#rest = new Uint8Array();
 		}

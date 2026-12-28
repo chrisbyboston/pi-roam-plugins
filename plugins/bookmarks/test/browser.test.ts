@@ -27,9 +27,13 @@ test("Chromium: on first run Bookmarks stays clear of the Coding-to-provider con
 	try {
 		const { browser } = opened;
 		await opened.open(home);
-		await browser.wait(`document.querySelector('${otherTile}') && document.querySelector('[data-slot]') && document.querySelector('${tile}')`);
+		await browser.wait(
+			`document.querySelector('${otherTile}') && document.querySelector('[data-slot]') && document.querySelector('${tile}')`,
+		);
 		assert.equal(
-			await browser.evaluate(`document.querySelector('${tile}').getBoundingClientRect().top >= document.querySelector('[data-slot]').getBoundingClientRect().bottom`),
+			await browser.evaluate(
+				`document.querySelector('${tile}').getBoundingClientRect().top >= document.querySelector('[data-slot]').getBoundingClientRect().bottom`,
+			),
 			true,
 			"the launcher follows the provider setup on first run",
 		);
@@ -77,13 +81,26 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			{
 				entities: {
 					urls: [
-						{ url: "https://t.co/story", unwound_url: "https://example.org/story", display_url: "example.org/story" },
-						{ url: "https://t.co/quoted", expanded_url: "https://x.com/finnco/status/499", display_url: "x.com/finnco/status/499" },
+						{
+							url: "https://t.co/story",
+							unwound_url: "https://example.org/story",
+							display_url: "example.org/story",
+						},
+						{
+							url: "https://t.co/quoted",
+							expanded_url: "https://x.com/finnco/status/499",
+							display_url: "x.com/finnco/status/499",
+						},
 					],
 				},
 				attachments: { media_keys: ["img500"] },
 				referenced_tweets: [{ type: "quoted", id: "499" }],
-				article: { title: "Benchmark Notes", cover_media: "cover", preview_text: "Short preview", plain_text: "Full hydrated article prose." },
+				article: {
+					title: "Benchmark Notes",
+					cover_media: "cover",
+					preview_text: "Short preview",
+					plain_text: "Full hydrated article prose.",
+				},
 			},
 			{
 				media: [photo("img500", { alt_text: "A garden chart" }), photo("cover"), photo("quoted")],
@@ -99,14 +116,21 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			},
 			"Full hydrated article prose.",
 		),
-		saved("498", "Second bookmark", { attachments: { media_keys: ["clip"] } }, {
-			media: [{
-				media_key: "clip",
-				type: "video",
-				preview_image_url: "https://pbs.twimg.com/media/still.png",
-				variants: [{ content_type: "video/mp4", url: "https://video.twimg.com/ext_tw_video/clip.mp4?tag=1" }],
-			}],
-		}),
+		saved(
+			"498",
+			"Second bookmark",
+			{ attachments: { media_keys: ["clip"] } },
+			{
+				media: [
+					{
+						media_key: "clip",
+						type: "video",
+						preview_image_url: "https://pbs.twimg.com/media/still.png",
+						variants: [{ content_type: "video/mp4", url: "https://video.twimg.com/ext_tw_video/clip.mp4?tag=1" }],
+					},
+				],
+			},
+		),
 	];
 
 	const requests: string[] = [];
@@ -141,13 +165,16 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			if (await browser.evaluate(`Boolean(${expr})`)) return;
 			await sleep(75);
 		}
-		assert.fail(`timed out waiting for ${label}; body=${(await browser.text("body")).slice(0, 600)} errors=${browser.errors.join(",")}`);
+		assert.fail(
+			`timed out waiting for ${label}; body=${(await browser.text("body")).slice(0, 600)} errors=${browser.errors.join(",")}`,
+		);
 	}
 
 	// An element with a URL can still be a broken image. Ask Chromium to decode both avatars, the cover and both photos.
 	async function checkPictures(selector: string) {
 		await waitFor(`document.querySelectorAll('${selector} img[src]').length === 5`, `pictures in ${selector}`);
-		const decoded = await browser.evaluate(`Promise.all([...document.querySelectorAll('${selector} img')].map(async img => {
+		const decoded =
+			await browser.evaluate(`Promise.all([...document.querySelectorAll('${selector} img')].map(async img => {
 			img.loading = 'eager';
 			await img.decode().catch(() => {});
 			return new URL(img.src).origin === location.origin && img.complete && img.naturalWidth === 12 && img.naturalHeight === 8;
@@ -174,7 +201,9 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		await waitFor(`document.querySelector('${otherTile}')?.textContent.includes('Learn')`, "Learn tile");
 		await waitFor(`document.querySelector('${tile}')`, "Bookmarks tile alongside Coding and Learn");
 		assert.deepEqual(
-			await browser.evaluate(`Array.from(document.querySelector('[data-app-tile="coding"]').parentElement.children, el => el.textContent)`),
+			await browser.evaluate(
+				`Array.from(document.querySelector('[data-app-tile="coding"]').parentElement.children, el => el.textContent)`,
+			),
 			["Coding", "Learn", "Bookmarks"],
 		);
 		assert.equal(x.asked.length, 0, "Home does not ask X for bookmarks");
@@ -201,7 +230,10 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			});
 		})()`);
 		await browser.click("[data-bookmarks-sign-in]");
-		await waitFor(`window.__openedSignInUrl && window.__openedSignInUrl.includes('/i/oauth2/authorize')`, "OAuth authorize URL");
+		await waitFor(
+			`window.__openedSignInUrl && window.__openedSignInUrl.includes('/i/oauth2/authorize')`,
+			"OAuth authorize URL",
+		);
 		const authUrl = String(await browser.evaluate(`window.__openedSignInUrl`));
 		const callbackRes = await fetch(authUrl);
 		assert.equal(callbackRes.status, 200);
@@ -213,14 +245,18 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 		assert.ok(x.media.includes("/media/img500.png?name=medium"));
 		assert.ok(x.media.includes("/media/quoted.png?name=medium"));
 		// A media element has no Authorization header. The sign-in for one file must not authorize a different one.
-		assert.equal(await browser.evaluate(`(async () => {
+		assert.equal(
+			await browser.evaluate(`(async () => {
 			const [avatar, cover] = document.querySelectorAll('[data-bookmark="500"] img');
 			const other = new URL(cover.src);
 			other.search = new URL(avatar.src).search;
 			return (await fetch(other)).status;
-		})()`), 401);
+		})()`),
+			401,
+		);
 		await waitFor(`document.querySelector('[data-bookmark="498"] video[src][poster]')`, "video and poster");
-		assert.deepEqual(await browser.evaluate(`(async () => {
+		assert.deepEqual(
+			await browser.evaluate(`(async () => {
 			const video = document.querySelector('[data-bookmark="498"] video');
 			const poster = new Image();
 			poster.src = video.poster;
@@ -233,7 +269,9 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			const frame = await decoded;
 			video.pause();
 			return [poster.naturalWidth, first.status, seek.status, frame.width, frame.height];
-		})()`), [12, 206, 206, 64, 36]);
+		})()`),
+			[12, 206, 206, 64, 36],
+		);
 		const readsAfterSignIn = x.asked.filter((req) => req.includes("/bookmarks")).length;
 		assert.equal(readsAfterSignIn, 1);
 
@@ -251,14 +289,19 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			"pre-populated post mention chip",
 		);
 		await checkPictures('[data-whole-post="500"]');
-		await waitFor(`document.querySelector('[data-providers-model-trigger]')?.textContent.includes('mock-bookmarks')`, "model selected");
+		await waitFor(
+			`document.querySelector('[data-providers-model-trigger]')?.textContent.includes('mock-bookmarks')`,
+			"model selected",
+		);
 
 		await browser.type("[data-message]", "Please check this claim.");
 		await browser.enter();
 
 		for (let i = 0; i < 120 && requests.length === 0; i += 1) await sleep(75);
 		assert.ok(requests.length > 0, `expected model request; body=${(await browser.text("body")).slice(0, 600)}`);
-		const payload = requests.find((r) => r.includes("Please check this claim.") && r.includes("https://x.com/adaquill/status/500"));
+		const payload = requests.find(
+			(r) => r.includes("Please check this claim.") && r.includes("https://x.com/adaquill/status/500"),
+		);
 		assert.ok(payload, "model request includes user prompt and post URL");
 		assert.ok(payload.includes("https://example.org/story"), "includes expanded link");
 		assert.ok(payload.includes("Original quoted claim"), "includes quoted post");
@@ -289,7 +332,10 @@ test("Chromium: Refresh returns to the latest saves, even when the latest save i
 	const x = await standInX();
 	process.env.BOOKMARKS_X_STAND_IN = x.origin;
 	x.saved = Array.from({ length: 50 }, (_, i) => saved(String(900 - i), `Post ${i}`));
-	const opened = await openPage({ plugins: plugins("bookmarks"), leaveOut: ["onboarding"], as: owner, viewport: DESKTOP }, ctx);
+	const opened = await openPage(
+		{ plugins: plugins("bookmarks"), leaveOut: ["onboarding"], as: owner, viewport: DESKTOP },
+		ctx,
+	);
 	const { browser, server } = opened;
 	const feed = `document.querySelector('[data-bookmarks-feed]')`;
 	const first = `document.querySelector('[data-bookmark]')`;
@@ -304,11 +350,22 @@ test("Chromium: Refresh returns to the latest saves, even when the latest save i
 		const again = x.saved.splice(34, 1)[0]!;
 		x.saved.unshift(saved("10", "Just saved", { created_at: "2018-01-03T12:00:00Z" }), again);
 		await browser.click("[data-bookmarks-refresh]");
-		await browser.wait(`${first}?.dataset.bookmark === '10' && !document.querySelector('[data-bookmarks-refresh]').disabled`);
-		const visible = await browser.evaluate<string[]>(`Array.from(document.querySelectorAll('[data-bookmark]'), row => row.dataset.bookmark)`);
+		await browser.wait(
+			`${first}?.dataset.bookmark === '10' && !document.querySelector('[data-bookmarks-refresh]').disabled`,
+		);
+		const visible = await browser.evaluate<string[]>(
+			`Array.from(document.querySelectorAll('[data-bookmark]'), row => row.dataset.bookmark)`,
+		);
 		assert.ok(visible.length >= 30);
-		assert.deepEqual(visible, x.saved.slice(0, visible.length).map((item) => item.tweet.id));
-		assert.equal(await browser.evaluate(`${feed}.scrollTop`), 0, "the latest bookmark is in view, not above the scroll position");
+		assert.deepEqual(
+			visible,
+			x.saved.slice(0, visible.length).map((item) => item.tweet.id),
+		);
+		assert.equal(
+			await browser.evaluate(`${feed}.scrollTop`),
+			0,
+			"the latest bookmark is in view, not above the scroll position",
+		);
 		assert.match(await browser.text("[data-bookmarks-feed] header"), /Latest saves first/);
 		assert.match(await browser.text('[data-bookmark="10"]'), /Posted .*2018/);
 		assert.deepEqual(server.errors, []);

@@ -11,12 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import type { EntryId } from "@earendil-works/pi-durable";
-import {
-	BACKGROUND_CONTEXT,
-	type PersonId,
-	sessionOf,
-	Workspace,
-} from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, type PersonId, sessionOf, Workspace } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { openPage } from "@earendil-works/pi-roam/v1/testing";
@@ -139,7 +134,9 @@ export default defineFacet((_host, self) => {
 							{
 								oldId: 1 as EntryId,
 								kind: "pi.user",
-								model: [{ role: "user", content: [{ type: "text", text: "first question" }], timestamp: t1 - 500 }],
+								model: [
+									{ role: "user", content: [{ type: "text", text: "first question" }], timestamp: t1 - 500 },
+								],
 								data: { note: "u1" },
 							},
 							{
@@ -151,7 +148,9 @@ export default defineFacet((_host, self) => {
 							{
 								oldId: 3 as EntryId,
 								kind: "pi.user",
-								model: [{ role: "user", content: [{ type: "text", text: "second question" }], timestamp: t2 - 500 }],
+								model: [
+									{ role: "user", content: [{ type: "text", text: "second question" }], timestamp: t2 - 500 },
+								],
 								data: { note: "u2" },
 							},
 							{
@@ -181,7 +180,9 @@ export default defineFacet((_host, self) => {
 		await opened.browser.click(`[data-fork-chat]`);
 
 		// Wait until Chromium navigates to a different session ID.
-		await opened.browser.wait(`!location.pathname.includes(${JSON.stringify(sourceSession)}) && location.pathname.includes("/w/")`);
+		await opened.browser.wait(
+			`!location.pathname.includes(${JSON.stringify(sourceSession)}) && location.pathname.includes("/w/")`,
+		);
 
 		const history = await opened.browser.history();
 		const currentUrl = new URL(history.urls[history.index]!);

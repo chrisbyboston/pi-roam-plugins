@@ -107,8 +107,10 @@ export function wordsForAgent(post: Post, shown: number): string {
 	];
 	if (post.quoted !== undefined) lines.push("", "It quotes this post:", ...oneInWords(post.quoted, pictures, shown));
 	if (post.quotedGone !== undefined) lines.push("", `It quotes a post X no longer shows: ${post.quotedGone}`);
-	if (post.answers !== undefined) lines.push("", "It answers this post:", ...oneInWords(post.answers, pictures, shown));
-	else if (post.replyingTo !== undefined) lines.push("", `It answers a post of @${post.replyingTo}, not included here.`);
+	if (post.answers !== undefined)
+		lines.push("", "It answers this post:", ...oneInWords(post.answers, pictures, shown));
+	else if (post.replyingTo !== undefined)
+		lines.push("", `It answers a post of @${post.replyingTo}, not included here.`);
 	lines.push("", "Not included: the rest of its thread, and its replies.");
 	return lines.join("\n");
 }
@@ -128,7 +130,8 @@ function oneInWords(post: InnerPost, pictures: readonly Media[], shown: number):
 		const at = pictures.indexOf(media);
 		const seen = at >= 0 && at < shown;
 		const alt = media.alt === undefined ? "" : `, described as: ${media.alt}`;
-		if (media.kind === "photo") lines.push(`Photo${seen ? `, picture ${at + 1} of this message` : ""}: ${media.image}${alt}`);
+		if (media.kind === "photo")
+			lines.push(`Photo${seen ? `, picture ${at + 1} of this message` : ""}: ${media.image}${alt}`);
 		else {
 			const length = media.seconds === undefined ? "" : `, ${lengthOf(media.seconds)} long`;
 			const still = seen ? `, its still is picture ${at + 1} of this message` : "";

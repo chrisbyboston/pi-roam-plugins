@@ -8,13 +8,14 @@ import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/ha
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { ForkWorker } from "../plugins/fork-chat/contract.ts";
 import type { ForkEntry } from "../plugins/fork-chat/contract.ts";
+import { ForkWorker } from "../plugins/fork-chat/contract.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
 /** This repository's plugins, by folder name, as `testServer` and `openPage` take them. */
-export const plugins = (...names: string[]) => names.map((name) => join(resolve(import.meta.dirname, "../plugins"), name));
+export const plugins = (...names: string[]) =>
+	names.map((name) => join(resolve(import.meta.dirname, "../plugins"), name));
 
 /** One step of a chat's history; `at` is the answer's time, which names it to the buttons under it. */
 export type Step =
@@ -39,10 +40,24 @@ export function entriesOf(steps: readonly Step[]): ForkEntry[] {
 		const timestamp = FIRST + index * 1000;
 		const said = (content: unknown[], stopReason: string, at = timestamp) => ({
 			kind: "pi.assistant",
-			model: [{ role: "assistant", content, api: "test", provider: "test", model: "test", usage, stopReason, timestamp: at }],
+			model: [
+				{
+					role: "assistant",
+					content,
+					api: "test",
+					provider: "test",
+					model: "test",
+					usage,
+					stopReason,
+					timestamp: at,
+				},
+			],
 		});
 		if ("user" in step) {
-			entries.push({ kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: step.user }], timestamp }] });
+			entries.push({
+				kind: "pi.user",
+				model: [{ role: "user", content: [{ type: "text", text: step.user }], timestamp }],
+			});
 		} else if ("assistant" in step) {
 			const thinking = step.thinking === undefined ? [] : [{ type: "thinking", thinking: step.thinking }];
 			entries.push(said([...thinking, { type: "text", text: step.assistant }], "stop", step.at));
@@ -71,12 +86,22 @@ export const piOf = (server: TestServer) =>
 	server.host.root(async (root) => (await root.get(Workspace, { workspace: "" as never })).info.value.workspace, ctx);
 
 /** Makes chat `name` running on `model` with `steps` as its history. */
-export async function makeChat(server: TestServer, name: string, model: ModelChoice, steps: readonly Step[]): Promise<SessionId> {
+export async function makeChat(
+	server: TestServer,
+	name: string,
+	model: ModelChoice,
+	steps: readonly Step[],
+): Promise<SessionId> {
 	const by = { kind: "person", person: await ownerOf(server) } as const;
 	const workspace = await piOf(server);
 	return server.host.root(async (root) => {
 		const input = { shared: true, model, location: null, nameFromFirstMessage: false };
-		const made = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, { workspace, name, input, by }, root);
+		const made = await makeWorkspace(
+			await root.get(Things, {}),
+			SessionWorkspace,
+			{ workspace, name, input, by },
+			root,
+		);
 		const session = sessionOf(made.workspace);
 		await addTo(server, session, steps);
 		return session;
@@ -84,7 +109,12 @@ export async function makeChat(server: TestServer, name: string, model: ModelCho
 }
 
 /** Adds `steps` to `session`'s `conversation` (its main one without). */
-export async function addTo(server: TestServer, session: SessionId, steps: readonly Step[], conversation?: ConversationKey) {
+export async function addTo(
+	server: TestServer,
+	session: SessionId,
+	steps: readonly Step[],
+	conversation?: ConversationKey,
+) {
 	const to = conversation === undefined ? {} : { conversation };
 	await server.host.root(async (root) => {
 		await (await root.get(ForkWorker, { session })).seedPage({ ...to, entries: entriesOf(steps), idMap: [] }, root);

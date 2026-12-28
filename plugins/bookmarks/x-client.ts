@@ -112,7 +112,8 @@ const FIELDS = [
 			"attachments.media_keys,attachments.poll_ids,author_id,in_reply_to_user_id,referenced_tweets.id,referenced_tweets.id.author_id",
 	},
 	{
-		"post.fields": "article,article_title,attachments,conversation_id,created_at,entities,lang,note_post,public_metrics,text",
+		"post.fields":
+			"article,article_title,attachments,conversation_id,created_at,entities,lang,note_post,public_metrics,text",
 		expansions:
 			"article.cover_media,attachments.media_keys,attachments.poll_ids,author_id,in_reply_to_user_id,referenced_posts",
 	},
@@ -180,7 +181,10 @@ async function hydrateArticles(access: string, page: Page): Promise<Page> {
 			if (body !== undefined) bodies.set(postId, body);
 		} catch (error) {
 			// Stop hydrating on auth, credit, or rate-limit errors, but still return the page we already paid for.
-			if (error instanceof XFailure && (error.problem.kind === "signIn" || error.problem.kind === "credits" || error.problem.kind === "busy"))
+			if (
+				error instanceof XFailure &&
+				(error.problem.kind === "signIn" || error.problem.kind === "credits" || error.problem.kind === "busy")
+			)
 				break;
 		}
 	}
@@ -229,11 +233,14 @@ async function ask(
 function failureOf(status: number, body: Body, headers: Headers): XFailure {
 	const detail = detailOf(body, headers);
 	const type = JSON.stringify([body.type, body.title, body.reason]);
-	if (status === 402 || /credits|spend-cap|usage-capped/i.test(type)) return new XFailure({ kind: "credits", ...detail });
+	if (status === 402 || /credits|spend-cap|usage-capped/i.test(type))
+		return new XFailure({ kind: "credits", ...detail });
 	if (status === 401) return new XFailure({ kind: "signIn", ...detail });
 	if (status === 429) return new XFailure({ kind: "busy", ...detail });
 	if (status >= 500) return new XFailure({ kind: "unreachable", ...detail });
-	return status === 400 ? new RefusedRequest({ kind: "other", ...detail }) : new XFailure({ kind: "other", ...detail });
+	return status === 400
+		? new RefusedRequest({ kind: "other", ...detail })
+		: new XFailure({ kind: "other", ...detail });
 }
 
 /** X's own words for a failure, cut to a line. */

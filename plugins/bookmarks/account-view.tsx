@@ -20,7 +20,13 @@ const FAILED = {
 } as const;
 
 /** Why X gave nothing, in the reader's words, with X's own after them. */
-export function ProblemNotice({ problem, onAgain }: { readonly problem: Problem; readonly onAgain?: (() => void) | undefined }) {
+export function ProblemNotice({
+	problem,
+	onAgain,
+}: {
+	readonly problem: Problem;
+	readonly onAgain?: (() => void) | undefined;
+}) {
 	const { t } = useMessages(messages);
 	return (
 		<Notice.Root className={styles.problem} data-bookmarks-problem={problem.kind} semantic="warning">
@@ -57,7 +63,11 @@ export function AccountForm({ account }: { readonly account: HeldAccount }) {
 	// Named already, the app is out of the way until someone wants to change it.
 	const [open, setOpen] = useState(clientId === "");
 	if (edit === undefined)
-		return <RowNote>{connection.kind === "signedIn" ? `${t("signedInAs")} @${connection.username}` : t("askAdmin")}</RowNote>;
+		return (
+			<RowNote>
+				{connection.kind === "signedIn" ? `${t("signedInAs")} @${connection.username}` : t("askAdmin")}
+			</RowNote>
+		);
 	return (
 		<div className={styles.account}>
 			{connection.kind === "needsApp" ? null : <SignIn account={account} edit={edit} />}
@@ -91,7 +101,11 @@ function SignIn({ account, edit }: { readonly account: HeldAccount; readonly edi
 				<span>
 					{t("signedInAs")} <b>@{connection.username}</b>
 				</span>
-				<Button disabled={action.pending} hierarchy="secondary" onClick={() => action.run((ctx) => edit.signOut({}, ctx))}>
+				<Button
+					disabled={action.pending}
+					hierarchy="secondary"
+					onClick={() => action.run((ctx) => edit.signOut({}, ctx))}
+				>
 					{t("signOut")}
 				</Button>
 			</div>
@@ -116,7 +130,15 @@ function SignIn({ account, edit }: { readonly account: HeldAccount; readonly edi
 	);
 }
 
-function AppForm({ account, edit, onSaved }: { readonly account: HeldAccount; readonly edit: Edit; readonly onSaved: () => void }) {
+function AppForm({
+	account,
+	edit,
+	onSaved,
+}: {
+	readonly account: HeldAccount;
+	readonly edit: Edit;
+	readonly onSaved: () => void;
+}) {
 	const { t } = useMessages(messages);
 	const action = useAction(account);
 	const { clientId, hasSecret, callback } = account.data;
@@ -132,7 +154,11 @@ function AppForm({ account, edit, onSaved }: { readonly account: HeldAccount; re
 		setSecret("");
 		onSaved();
 	};
-	const copy = () => navigator.clipboard.writeText(address).then(() => setCopied(true), () => undefined);
+	const copy = () =>
+		navigator.clipboard.writeText(address).then(
+			() => setCopied(true),
+			() => undefined,
+		);
 	return (
 		<div className={styles.appForm}>
 			<p>{t("appText")}</p>
@@ -148,7 +174,13 @@ function AppForm({ account, edit, onSaved }: { readonly account: HeldAccount; re
 				</Link>
 			</p>
 			<RowList>
-				<InputRow data={{ "data-bookmarks-field": "clientId" }} label={t("clientId")} onChange={setId} onSubmit={save} value={id} />
+				<InputRow
+					data={{ "data-bookmarks-field": "clientId" }}
+					label={t("clientId")}
+					onChange={setId}
+					onSubmit={save}
+					value={id}
+				/>
 				<InputRow
 					data={{ "data-bookmarks-field": "secret" }}
 					label={t("secret")}
@@ -159,7 +191,12 @@ function AppForm({ account, edit, onSaved }: { readonly account: HeldAccount; re
 					value={secret}
 				/>
 			</RowList>
-			<Button data-bookmarks-save-app="" disabled={id.trim() === "" || action.pending} hierarchy="secondary" onClick={save}>
+			<Button
+				data-bookmarks-save-app=""
+				disabled={id.trim() === "" || action.pending}
+				hierarchy="secondary"
+				onClick={save}
+			>
 				{t("save")}
 			</Button>
 			<ErrorLine text={action.error} />

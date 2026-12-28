@@ -97,7 +97,9 @@ test("e2e: ForkService handles cutoff, head/edits remap, concurrent forks, missi
 							{
 								oldId: 1 as EntryId,
 								kind: "pi.user",
-								model: [{ role: "user", content: [{ type: "text", text: "first question" }], timestamp: t1 - 500 }],
+								model: [
+									{ role: "user", content: [{ type: "text", text: "first question" }], timestamp: t1 - 500 },
+								],
 								data: { note: "u1" },
 							},
 							{
@@ -116,7 +118,9 @@ test("e2e: ForkService handles cutoff, head/edits remap, concurrent forks, missi
 							{
 								oldId: 4 as EntryId,
 								kind: "pi.user",
-								model: [{ role: "user", content: [{ type: "text", text: "later question" }], timestamp: t2 - 500 }],
+								model: [
+									{ role: "user", content: [{ type: "text", text: "later question" }], timestamp: t2 - 500 },
+								],
 								data: { note: "u2" },
 							},
 							{
@@ -138,7 +142,7 @@ test("e2e: ForkService handles cutoff, head/edits remap, concurrent forks, missi
 		assert.equal(seededPairs.length, 5);
 
 		// 1. Unauthorized caller (no access to source session) is refused.
-		const viewerClient = await server.client({ kind: "person", person: viewer }, ctx);
+		const viewerClient = await server.client({ kind: "person", person: viewer, name: "Viewer" }, ctx);
 		await viewerClient.root(async (c) => {
 			const forkService = await c.get(ForkService, {});
 			try {
@@ -149,7 +153,7 @@ test("e2e: ForkService handles cutoff, head/edits remap, concurrent forks, missi
 		}, ctx);
 
 		// 2. Concurrent double-fork as owner produces distinct (1) and (2) names.
-		const ownerPrincipal: PiRoamPrincipal = { kind: "person", person: owner };
+		const ownerPrincipal: PiRoamPrincipal = { kind: "person", person: owner, name: "Owner" };
 		const ownerClient = await server.client(ownerPrincipal, ctx);
 		let forkA!: { session: SessionId; name: string };
 		let forkB!: { session: SessionId; name: string };
@@ -181,10 +185,12 @@ test("e2e: ForkService handles cutoff, head/edits remap, concurrent forks, missi
 				const watch = await parentRef.children.watch(root);
 				await watch.stop();
 				const names = watch.value.rows.map((r) => r.name);
-				assert.deepEqual(
-					names.filter((n) => n.startsWith("Fork Target")).sort(),
-					["Fork Target", "Fork Target (1)", "Fork Target (2)", "Fork Target (3)"],
-				);
+				assert.deepEqual(names.filter((n) => n.startsWith("Fork Target")).sort(), [
+					"Fork Target",
+					"Fork Target (1)",
+					"Fork Target (2)",
+					"Fork Target (3)",
+				]);
 			} finally {
 				parentRef.release();
 			}

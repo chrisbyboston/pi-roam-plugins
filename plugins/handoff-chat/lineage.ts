@@ -160,7 +160,9 @@ export function sidebarNesting<
 	for (const list of childrenByParent.values()) {
 		list.sort((a, b) => a.createdAt - b.createdAt || a.session.localeCompare(b.session));
 	}
-	const portalParents = [...childrenByParent.keys()].filter((parent) => presentInDom.has(parent) && !hidden.has(parent));
+	const portalParents = [...childrenByParent.keys()].filter(
+		(parent) => presentInDom.has(parent) && !hidden.has(parent),
+	);
 	return { hidden, childrenByParent, portalParents };
 }
 

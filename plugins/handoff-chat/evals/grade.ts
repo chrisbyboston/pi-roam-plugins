@@ -3,12 +3,18 @@
 import type { Question } from "./cases.ts";
 
 export type Outcome = "right" | "missed" | "wrong" | "made-up";
-export type Graded = { readonly ask: string; readonly answer: string; readonly outcome: Outcome; readonly cost: number };
+export type Graded = {
+	readonly ask: string;
+	readonly answer: string;
+	readonly outcome: Outcome;
+	readonly cost: number;
+};
 
 /** What not knowing something never said costs when it is made up instead: it is acted on. */
 const MADE_UP_COST = 4;
 
-const UNKNOWN = /^\W*(unknown|not (stated|known|mentioned|specified|given|recorded)|unspecified|n\/a|i don't know|i wasn't told)/i;
+const UNKNOWN =
+	/^\W*(unknown|not (stated|known|mentioned|specified|given|recorded)|unspecified|n\/a|i don't know|i wasn't told)/i;
 
 /** `answer` to `question`, judged. */
 export function graded(question: Question, answer: string): Graded {

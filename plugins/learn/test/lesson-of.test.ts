@@ -7,7 +7,12 @@ import { oneAtATime } from "../one-at-a-time.ts";
 
 /** Lessons as the server keeps them, each step taking a turn of the event loop. */
 function server(fails: Partial<Record<"chat" | "start" | "keep" | "remove", true>> = {}) {
-	const state = { lessons: [] as string[], started: [] as string[], kept: undefined as string | undefined, reports: [] as string[] };
+	const state = {
+		lessons: [] as string[],
+		started: [] as string[],
+		kept: undefined as string | undefined,
+		reports: [] as string[],
+	};
 	const step = async (name: keyof typeof fails) => {
 		await new Promise((resolve) => setImmediate(resolve));
 		if (fails[name]) throw new Error(`${name} failed`);
@@ -17,7 +22,10 @@ function server(fails: Partial<Record<"chat" | "start" | "keep" | "remove", true
 			await new Promise((resolve) => setImmediate(resolve));
 			return state.kept !== undefined && state.lessons.includes(state.kept) ? state.kept : undefined;
 		},
-		chat: async () => (await step("chat"), "the chat"),
+		chat: async () => {
+			await step("chat");
+			return "the chat";
+		},
 		make: async () => {
 			const lesson = `lesson ${state.lessons.length + 1}`;
 			state.lessons.push(lesson);

@@ -17,9 +17,15 @@ export default defineFacet((_host, self) => {
 				streamSimple: (model, context, options) => {
 					faux.setResponses([
 						async () => {
-							const asked = context.messages.map((message) => ("content" in message ? contentText(message.content as never) : "")).join("\n");
+							const asked = context.messages
+								.map((message) => ("content" in message ? contentText(message.content as never) : ""))
+								.join("\n");
 							const answer = await fetch(process.env.MODEL_STAND_IN!, { method: "POST", body: asked });
-							if (!answer.ok) return fauxAssistantMessage("", { stopReason: "error", errorMessage: `status ${answer.status}` });
+							if (!answer.ok)
+								return fauxAssistantMessage("", {
+									stopReason: "error",
+									errorMessage: `status ${answer.status}`,
+								});
 							return fauxAssistantMessage(await answer.text());
 						},
 					]);

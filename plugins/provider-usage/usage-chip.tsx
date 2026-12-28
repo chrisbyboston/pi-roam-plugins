@@ -6,8 +6,8 @@ import { ProviderMark } from "@earendil-works/pi-roam/v1/web/providers";
 import { USAGE_MODAL_ROUTE, USAGE_TITLE_BAR_ITEM } from "./contract.ts";
 import { formatPercent, summarizeForChip } from "./format.ts";
 import { messages } from "./messages.ts";
-import { useUsageContext } from "./usage-context.ts";
 import styles from "./usage.module.css";
+import { useUsageContext } from "./usage-context.ts";
 
 export function UsageChip() {
 	const { person, snapshot, scope, active } = useUsageContext();
@@ -17,9 +17,12 @@ export function UsageChip() {
 	const summary = summarizeForChip(snapshot?.providers ?? [], scope);
 	const severity = summary.anyNeedsSignIn ? "warn" : summary.severity;
 	const pctText = summary.tightestRemaining === null ? null : formatPercent(summary.tightestRemaining);
-	const detail = summary.tightestLabel && pctText
-		? `${summary.tightestLabel}: ${t("remaining", pctText)}`
-		: active ? t("chipUnavailable", active.name) : null;
+	const detail =
+		summary.tightestLabel && pctText
+			? `${summary.tightestLabel}: ${t("remaining", pctText)}`
+			: active
+				? t("chipUnavailable", active.name)
+				: null;
 
 	return (
 		<TitleBarItem id={USAGE_TITLE_BAR_ITEM}>

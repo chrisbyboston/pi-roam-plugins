@@ -16,7 +16,13 @@ const Asker = createContext<Ask | undefined>(undefined);
 /** Most answers come at once (nothing to translate, or translated before): only a longer wait is worth saying. */
 const QUIET_MS = 400;
 
-export function Translations({ read, children }: { readonly read: HeldAccount["can"]["read"]; readonly children: ReactNode }) {
+export function Translations({
+	read,
+	children,
+}: {
+	readonly read: HeldAccount["can"]["read"];
+	readonly children: ReactNode;
+}) {
 	const { overlap } = useAction(read);
 	const ask = useMemo<Ask | undefined>(() => {
 		if (!read) return undefined;

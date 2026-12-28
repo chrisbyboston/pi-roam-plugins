@@ -1,13 +1,8 @@
 // The Bookmarks app: X's feed of the person's bookmarks at the left, and at the right what a press on a post opens, a new
 // chat holding that post, or a chat about it. On a phone, one of them at a time.
 
-import {
-	type ChildRow,
-	type EpochMs,
-	PI_WORKSPACE,
-	type SessionId,
-	sessionOf,
-} from "@earendil-works/pi-roam/v1";
+import { IconButton } from "@earendil-works/elanor-react";
+import { type ChildRow, type EpochMs, PI_WORKSPACE, type SessionId, sessionOf } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	AppCannotShow,
@@ -26,7 +21,6 @@ import {
 import { useChrome } from "@earendil-works/pi-roam/v1/web/chrome";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { markOf, SessionMark, type SessionStatus, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { IconButton } from "@earendil-works/elanor-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type HeldAccount, useAccount } from "./account.ts";
 import { AccountForm } from "./account-view.tsx";
@@ -37,8 +31,8 @@ import { Feed, postPath } from "./feed.tsx";
 import { MediaUrls } from "./media-urls.tsx";
 import { messages } from "./messages.ts";
 import { NewChat, type Place } from "./new-chat.tsx";
-import { Translations } from "./translate-view.tsx";
 import type { Post } from "./post.ts";
+import { Translations } from "./translate-view.tsx";
 
 const PLACE_READ = ["info", "children"] as const;
 
@@ -58,14 +52,17 @@ export function BookmarksAppView({ root, path, focus, route }: AppProps<AppRoute
 	const pi = useWorkspace(PI_WORKSPACE, PLACE_READ);
 	const libraryRow =
 		pi.kind === "ready"
-			? pi.held.data.children.rows.find((row) => row.kind === BookmarksLibrary.name && row.presence.kind === "present")
+			? pi.held.data.children.rows.find(
+					(row) => row.kind === BookmarksLibrary.name && row.presence.kind === "present",
+				)
 			: undefined;
 	const library = useWorkspace(libraryRow?.workspace, PLACE_READ);
 	const chats = useMemo(() => (library.kind === "ready" ? chatsIn(library.held.data.children.rows) : []), [library]);
 	const live = useMemo(() => new Set(chats.map((chat) => chat.session)), [chats]);
 
 	const last = path.at(-1);
-	const session = focus?.kind === "workspace" && last?.kind === SessionWorkspace.name ? sessionOf(focus.workspace) : undefined;
+	const session =
+		focus?.kind === "workspace" && last?.kind === SessionWorkspace.name ? sessionOf(focus.workspace) : undefined;
 	if (root === null && focus !== null && session === undefined && last?.kind !== BookmarksLibrary.name)
 		return <AppCannotShow app={BookmarksApp} target={focus} />;
 	if (pi.kind === "failed") return <ErrorLine text={pi.error} />;
@@ -96,7 +93,12 @@ export function BookmarksAppView({ root, path, focus, route }: AppProps<AppRoute
 						<main className={styles.right}>
 							{session !== undefined ? (
 								<>
-									{narrow ? <PaneHead onLeave={() => navigate(shown === undefined ? home() : postPath(shown))} title={t("sessionName")} /> : null}
+									{narrow ? (
+										<PaneHead
+											onLeave={() => navigate(shown === undefined ? home() : postPath(shown))}
+											title={t("sessionName")}
+										/>
+									) : null}
 									<div className={styles.session}>
 										<SessionFrame session={session} />
 									</div>
@@ -176,7 +178,9 @@ function PostPane({
 			<NewChat
 				account={account}
 				chats={<Chats chats={mine} title={t("chats")} />}
-				onStarted={(session) => links.open({ kind: "workspace", workspace: session }, { kind: "app", app: BookmarksApp })}
+				onStarted={(session) =>
+					links.open({ kind: "workspace", workspace: session }, { kind: "app", app: BookmarksApp })
+				}
 				place={place}
 				post={post}
 			/>
@@ -194,7 +198,9 @@ function PostPane({
  * From the feed where it shows it, else asked for; `null`: none is kept here.
  */
 function usePost(account: HeldAccount, id: string): Post | null | undefined {
-	const [post, setPost] = useState<Post | null | undefined>(() => account.data.posts.rows.find((one) => one.id === id));
+	const [post, setPost] = useState<Post | null | undefined>(() =>
+		account.data.posts.rows.find((one) => one.id === id),
+	);
 	const { overlap } = useAction(account);
 	const read = useRef(account.can.read);
 	read.current = account.can.read;
@@ -239,7 +245,10 @@ function Chats({ chats, title }: { readonly chats: readonly ChatRow[]; readonly 
 			<ul>
 				{chats.map(({ session, name, touchedAt, status }) => (
 					<li key={session}>
-						<a data-chat={session} href={links.href({ kind: "workspace", workspace: session }, { kind: "app", app: BookmarksApp })}>
+						<a
+							data-chat={session}
+							href={links.href({ kind: "workspace", workspace: session }, { kind: "app", app: BookmarksApp })}
+						>
 							<span>{name}</span>
 							<SessionMark status={status} />
 							<TimeAgo at={touchedAt} className={styles.quiet} />

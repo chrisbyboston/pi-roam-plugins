@@ -28,7 +28,9 @@ export function shownOf<P extends InnerPost>(post: P, whole: boolean): P {
 	const { article } = post;
 	if (whole || article === undefined) return post;
 	const letters = [...article.text];
-	return letters.length <= EXCERPT ? post : { ...post, article: { ...article, text: `${letters.slice(0, EXCERPT).join("")}…` } };
+	return letters.length <= EXCERPT
+		? post
+		: { ...post, article: { ...article, text: `${letters.slice(0, EXCERPT).join("")}…` } };
 }
 
 /** A link in the words a model gets and gives back: its place among the runs, and its words for the sense of them. */
@@ -63,7 +65,12 @@ export function translated<P extends InnerPost>(post: P, { text, article, poll }
 		...(post.article === undefined || article === undefined ? {} : { article: { ...post.article, ...article } }),
 		...(post.poll === undefined || poll === undefined
 			? {}
-			: { poll: { ...post.poll, options: post.poll.options.map((option, at) => ({ ...option, label: poll[at] ?? option.label })) } }),
+			: {
+					poll: {
+						...post.poll,
+						options: post.poll.options.map((option, at) => ({ ...option, label: poll[at] ?? option.label })),
+					},
+				}),
 	};
 }
 
@@ -137,11 +144,16 @@ export function mayBeForeign(pieces: readonly string[], said: string | undefined
 /** `tag`'s name in language `locale`: `Japanese`. */
 export function languageName(tag: string, locale: string): string | undefined {
 	const known = languageOf(tag);
-	return known === undefined ? undefined : new Intl.DisplayNames(locale, { type: "language", fallback: "none" }).of(known);
+	return known === undefined
+		? undefined
+		: new Intl.DisplayNames(locale, { type: "language", fallback: "none" }).of(known);
 }
 
 /** What asks a model for `pieces` in language `to`. */
-export function questionOf(pieces: readonly string[], to: string): { readonly systemPrompt: string; readonly text: string } {
+export function questionOf(
+	pieces: readonly string[],
+	to: string,
+): { readonly systemPrompt: string; readonly text: string } {
 	const language = languageName(to, "en") ?? to;
 	return {
 		systemPrompt: `You translate posts from X into ${language} (${to}) for a reader who doesn't know their language.
@@ -166,7 +178,10 @@ export function answerOf(
 	answer: string,
 	asked: readonly string[],
 	to: string,
-): { readonly kind: "same" } | { readonly kind: "pieces"; readonly from: string; readonly pieces: readonly string[] } | undefined {
+):
+	| { readonly kind: "same" }
+	| { readonly kind: "pieces"; readonly from: string; readonly pieces: readonly string[] }
+	| undefined {
 	const from = languageOf(/<from>\s*([^<\s]*)\s*<\/from>/.exec(answer)?.[1]);
 	if (from !== undefined && sameLanguage(from, to)) return { kind: "same" };
 	const pieces: string[] = [];

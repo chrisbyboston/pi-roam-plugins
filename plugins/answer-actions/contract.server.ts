@@ -12,7 +12,11 @@ export type ConversationSetup = { readonly model: ModelChoice | null; readonly l
  * which its main conversation's always are (`conversation` left out), or a subagent's own where it has them.
  */
 export async function setupOf(
-	asked: { readonly session: SessionId; readonly agentThing: AgentThingId; readonly conversation?: ConversationKey | undefined },
+	asked: {
+		readonly session: SessionId;
+		readonly agentThing: AgentThingId;
+		readonly conversation?: ConversationKey | undefined;
+	},
 	server: Ctx<PiRoamPrincipal>,
 ): Promise<ConversationSetup> {
 	const { session, agentThing, conversation } = asked;

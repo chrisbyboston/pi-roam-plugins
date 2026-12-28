@@ -97,8 +97,10 @@ export function isLoopbackOrigin(url: string): boolean {
  * `{ anthropic?: "http://127.0.0.1:...", "openai-codex"?: "...", openrouter?: "..." }`).
  * Any non-loopback URL is silently ignored.
  */
-export function readTestOrigins(env: Readonly<Record<string, string | undefined>> = process.env): Readonly<Record<string, string>> {
-	const raw = env["PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS"];
+export function readTestOrigins(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): Readonly<Record<string, string>> {
+	const raw = env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS;
 	if (!raw) return {};
 	try {
 		const parsed = JSON.parse(raw) as unknown;
@@ -137,7 +139,8 @@ export function resolveSafeOrigin(
 			if (!allowedOfficialHosts.includes(host)) {
 				return {
 					ok: false,
-					reason: "Custom endpoint configured; skipping official usage API so credentials stay scoped to your endpoint.",
+					reason:
+						"Custom endpoint configured; skipping official usage API so credentials stay scoped to your endpoint.",
 				};
 			}
 		} catch {

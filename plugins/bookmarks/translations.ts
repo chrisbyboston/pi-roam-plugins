@@ -17,7 +17,17 @@ import { TranslationAnswer, TranslationQuestion } from "./contract.ts";
 import { bookmarksPlugin } from "./plugin.ts";
 import type { InnerPost } from "./post.ts";
 import { BookmarksStore } from "./store.ts";
-import { answerOf, languageOf, mayBeForeign, partOf, piecesOf, questionOf, shownOf, Translation, translationOf } from "./translation.ts";
+import {
+	answerOf,
+	languageOf,
+	mayBeForeign,
+	partOf,
+	piecesOf,
+	questionOf,
+	shownOf,
+	Translation,
+	translationOf,
+} from "./translation.ts";
 import { translator } from "./translator.ts";
 
 /**
@@ -26,7 +36,14 @@ import { translator } from "./translator.ts";
  */
 const Translations = bookmarksPlugin.table("translations", {
 	version: 1,
-	columns: { id: str(), to: str(), of: str(), words: str(), same: bool(), translation: json(Translation, { version: 1 }) },
+	columns: {
+		id: str(),
+		to: str(),
+		of: str(),
+		words: str(),
+		same: bool(),
+		translation: json(Translation, { version: 1 }),
+	},
 	key: ["id", "to", "of"],
 });
 
@@ -52,7 +69,9 @@ export function serveTranslations(host: FacetHost<PiRoamPrincipal>): void {
 		const translated = async (key: Key, post: InnerPost, ctx: Ctx<PiRoamPrincipal>): Promise<TranslationAnswer> => {
 			const pieces = piecesOf(post);
 			// With its links: they are kept in the translation.
-			const words = createHash("sha256").update(JSON.stringify([pieces, post.text])).digest("base64url");
+			const words = createHash("sha256")
+				.update(JSON.stringify([pieces, post.text]))
+				.digest("base64url");
 			const kept = await table.get(key, ctx);
 			if (kept?.words === words) return kept.same ? SAME : { kind: "translated", translation: kept.translation };
 			const said = await ask(questionOf(pieces, key.to), (answer) => answerOf(answer, pieces, key.to), ctx);

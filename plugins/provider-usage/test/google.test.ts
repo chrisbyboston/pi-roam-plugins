@@ -54,7 +54,12 @@ test("Google: explicitly bound thing only, no key transfer, no CUA diagnostics",
 		throw new Error("sensitive diagnostics");
 	});
 	assert.ok(adapter);
-	const result = await adapter.fetch({ providerType: "google", method: "api_key", signal: new AbortController().signal, auth: { apiKey: "private-key" } });
+	const result = await adapter.fetch({
+		providerType: "google",
+		method: "api_key",
+		signal: new AbortController().signal,
+		auth: { apiKey: "private-key" },
+	});
 	assert.deepEqual(captured, input);
 	assert.equal(result.kind, "error");
 	assert.doesNotMatch(JSON.stringify(result), /sensitive|private-key|example.org/);
@@ -65,9 +70,20 @@ test("Google: explicitly bound thing only, no key transfer, no CUA diagnostics",
 test("Google: 30-minute single-flight refresh, stale retained but not counted on chip", async () => {
 	let clock = now;
 	const cache = new UsageCache({ now: () => clock });
-	const desc = { provider: "p" as ThingId, kind: "pi.providers.google" as KindName, name: "Google", providerName: "Google", providerType: "google", method: "api_key" as const };
+	const desc = {
+		provider: "p" as ThingId,
+		kind: "pi.providers.google" as KindName,
+		name: "Google",
+		providerName: "Google",
+		providerType: "google",
+		method: "api_key" as const,
+	};
 	let calls = 0;
-	const read = () => cache.getOrFetch(desc, {}, async () => ({ tokenFingerprint: "bound", result: parseGoogleUsage(++calls === 1 ? data : null, clock) }));
+	const read = () =>
+		cache.getOrFetch(desc, {}, async () => ({
+			tokenFingerprint: "bound",
+			result: parseGoogleUsage(++calls === 1 ? data : null, clock),
+		}));
 	await Promise.all([read(), read()]);
 	clock += GOOGLE_TTL_MS - 1;
 	assert.equal((await read()).status, "ok");

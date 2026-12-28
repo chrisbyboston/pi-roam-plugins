@@ -31,7 +31,10 @@ test("browser e2e: Handoff in a subagent's pane opens a sidequest summarizing th
 
 		// The new chat starts from a summary alone: of the subagent's conversation, with nothing of the main one's.
 		const entries = await readChat(server, made);
-		assert.deepEqual(entries.map(({ kind }) => kind), ["pi.reset"]);
+		assert.deepEqual(
+			entries.map(({ kind }) => kind),
+			["pi.reset"],
+		);
 		const [summary] = wordsOf(entries);
 		assert.match(summary!, /harbor-4482/);
 		assert.doesNotMatch(summary!, /ledger-7719|billing/i);

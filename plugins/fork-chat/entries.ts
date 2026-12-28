@@ -11,7 +11,7 @@ export function serializeEntry(record: EntryRecord): ForkEntry {
 		...(record.model === undefined ? {} : { model: record.model }),
 		...(record.data === undefined ? {} : { data: record.data }),
 		...(record.head === undefined ? {} : { head: record.head }),
-		...(record.edits === undefined ? {} : { edits: record.edits }),
+		...(record.edits === undefined ? {} : { edits: [...record.edits] }),
 	};
 }
 

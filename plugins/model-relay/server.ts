@@ -4,9 +4,9 @@
 // caller gets the provider's answer.
 
 import {
+	type Context,
 	callerKeyOf,
 	checkValue,
-	type Context,
 	contribute,
 	defineFacet,
 	type JsonValue,
@@ -42,7 +42,8 @@ export default defineFacet((host) => {
 				if (thing === undefined) return { kind: "none" };
 				const provider = await server.get(Kind.contract, { workspace: pi, thing: thing as ThingId as never });
 				const { method, status } = provider.info.value;
-				if (request.kind === "login") return { kind: "login", method, working: status === "signedIn" ? "yes" : "no" };
+				if (request.kind === "login")
+					return { kind: "login", method, working: status === "signedIn" ? "yes" : "no" };
 
 				const { auth } = await withTicks(provider, "use")!.authorize({}, server);
 				const base = auth.baseUrl ?? (await type.load()).baseUrl;

@@ -136,6 +136,8 @@ export function startDraft(slot: SlotHandle<SidequestDraft | null>, id: string, 
 
 /** `HandoffService.handoff` as `startDraft` takes it: a call of the page's, outliving the tab that made it. */
 export const handoffOf =
-	(service: { readonly plain: { handoff(request: HandoffRequest, ctx: typeof BACKGROUND_CONTEXT): Promise<HandoffResult> } }): Handoff =>
+	(service: {
+		readonly plain: { handoff(request: HandoffRequest, ctx: typeof BACKGROUND_CONTEXT): Promise<HandoffResult> };
+	}): Handoff =>
 	(request) =>
 		service.plain.handoff(request, BACKGROUND_CONTEXT);

@@ -13,41 +13,32 @@ import {
 	allow,
 	BACKGROUND_CONTEXT,
 	type Context,
+	type Ctx,
 	callerKeyOf,
 	constant,
 	contribute,
-	type Ctx,
 	defineFacet,
 	deny,
 	type EpochMs,
 	type JsonValue,
 	type KindName,
-	PI_WORKSPACE,
 	type PersonId,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	PluginError,
 	type SessionId,
 	type ThingId,
+	type WorkspaceId,
 	withAbortSignal,
 	withTicks,
-	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import {
-	builtInModelProviders,
-	CompatibleKind,
-	ModelProvider,
-} from "@earendil-works/pi-roam/v1/providers";
+import { builtInModelProviders, CompatibleKind, ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { Gives, ServerCommands, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { googleAdapterFor } from "./adapters/google.ts";
 import { findAdapter, unsupportedReasonFor } from "./adapters/index.ts";
 import { readTestOrigins } from "./adapters/types.ts";
 import { FRESH_TTL_MS, fingerprintToken, type ProviderDescriptor, UsageCache } from "./cache.ts";
-import {
-	type ProviderQuota,
-	ProviderUsage,
-	USAGE_COMMAND,
-	type UsageSnapshot,
-} from "./contract.ts";
+import { type ProviderQuota, ProviderUsage, USAGE_COMMAND, type UsageSnapshot } from "./contract.ts";
 import { providerUsagePlugin } from "./plugin.ts";
 
 /** Background refresh cadence while at least one client holds `ProviderUsage`. */
@@ -60,7 +51,7 @@ type AdmittedCaller =
 
 const DENIED = deny("provider-usage: sign in to read provider usage");
 
-const admitCaller: Admit<typeof ProviderUsage, PiRoamPrincipal, AdmittedCaller> = (_params, principal) => {
+const admitCaller: Admit<typeof ProviderUsage, PiRoamPrincipal> = (_params, principal) => {
 	if (principal.kind === "person") {
 		return constant(allow({ kind: "person", id: principal.person }) as Admission<AdmittedCaller>);
 	}
@@ -129,8 +120,7 @@ async function discoverProviders(
 			for (const [id, entry] of Object.entries(answers)) {
 				if (entry.implements !== ModelProvider.name) continue;
 				const hasTick =
-					entry.ticks.includes(requiredTick) ||
-					(requiredTick === "read" && entry.ticks.includes("manage"));
+					entry.ticks.includes(requiredTick) || (requiredTick === "read" && entry.ticks.includes("manage"));
 				if (!hasTick) continue;
 				const thing = id as ThingId;
 				const prev = found.get(thing);
@@ -162,7 +152,11 @@ async function readProviderQuota(
 	server: Ctx<PiRoamPrincipal>,
 	item: DiscoveredProvider,
 	cache: UsageCache,
-	options: { readonly force?: boolean; readonly dataDir: string; readonly testOrigins: Readonly<Record<string, string>> },
+	options: {
+		readonly force?: boolean;
+		readonly dataDir: string;
+		readonly testOrigins: Readonly<Record<string, string>>;
+	},
 ): Promise<ProviderQuota> {
 	const contract = kindContractOf(item.kind);
 	if (contract === undefined) {
@@ -193,9 +187,10 @@ async function readProviderQuota(
 			method: info.method,
 		};
 
-		const adapter = info.providerType === "google" && info.method === "api_key"
-			? await googleAdapterFor(options.dataDir, item.thing)
-			: findAdapter(info.providerType, info.method);
+		const adapter =
+			info.providerType === "google" && info.method === "api_key"
+				? await googleAdapterFor(options.dataDir, item.thing)
+				: findAdapter(info.providerType, info.method);
 		if (adapter === undefined) {
 			cache.delete(item.thing);
 			return unsupportedQuota(desc, unsupportedReasonFor(info.providerType, info.method));
@@ -392,8 +387,7 @@ export default defineFacet((host) => {
 
 			return {
 				snapshot: self.derive([snapshot], ([now]) => now),
-				refresh: ({ provider, force }, ctx) =>
-					runCollect({ provider, force: force ?? true }, ctx),
+				refresh: ({ provider, force }, ctx) => runCollect({ provider, force: force ?? true }, ctx),
 			};
 		},
 		{ admit: admitCaller },
@@ -406,7 +400,10 @@ export default defineFacet((host) => {
 			name: USAGE_COMMAND,
 			run: async (context, args): Promise<JsonValue> => {
 				const force =
-					args !== null && typeof args === "object" && "force" in args && (args as { force?: unknown }).force === true;
+					args !== null &&
+					typeof args === "object" &&
+					"force" in args &&
+					(args as { force?: unknown }).force === true;
 				const snap = await collectSnapshot(
 					runtime.value,
 					{ kind: "server", id: "server" },

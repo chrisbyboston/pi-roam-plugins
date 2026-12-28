@@ -4,12 +4,20 @@
 
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BACKGROUND_CONTEXT, callerKeyOf, type PersonId, sessionOf, until, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	callerKeyOf,
+	type PersonId,
+	sessionOf,
+	until,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { CredentialSignIn, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { builtInKindOf, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
@@ -37,7 +45,10 @@ async function addApiKeyProvider(
 			const attempt = await signIn.start({ flow: flowOf(Kind), method: "api_key" }, asOwner);
 			const asked = await until(
 				signIn.attempt,
-				(a) => a !== null && a.attempt === attempt && (a.status === "done" || (a.status === "working" && a.prompt !== null)),
+				(a) =>
+					a !== null &&
+					a.attempt === attempt &&
+					(a.status === "done" || (a.status === "working" && a.prompt !== null)),
 				asOwner,
 			);
 			assert.ok(asked !== undefined && asked !== null);
@@ -52,7 +63,7 @@ async function addApiKeyProvider(
 			assert.equal(finished?.status, "done");
 			const ws = await asOwner.get(Workspace, { workspace: pi });
 			try {
-				return (await ws.makeThing({ kind: Kind.name, name, input: { attempt } }, asOwner)).thing;
+				return (await ws.makeThing!({ kind: Kind.name, name, input: { attempt } }, asOwner)).thing;
 			} finally {
 				ws.release();
 			}
@@ -87,7 +98,7 @@ test("browser e2e: usage stays beside the account on desktop, phone and Duo; chi
 	});
 	await new Promise<void>((resolve) => mockUpstream.listen(0, "127.0.0.1", resolve));
 	const port = (mockUpstream.address() as AddressInfo).port;
-	process.env["PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS"] = JSON.stringify({
+	process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS = JSON.stringify({
 		openrouter: `http://127.0.0.1:${port}`,
 	});
 
@@ -108,16 +119,26 @@ test("browser e2e: usage stays beside the account on desktop, phone and Duo; chi
 		// Exercise the real server binding and CUA transport without a network or Chromium login.
 		const bin = join(server.dataDir, "test-bin");
 		await mkdir(bin);
-		await writeFile(join(bin, "cua-desktop"), `#!/bin/sh
+		await writeFile(
+			join(bin, "cua-desktop"),
+			`#!/bin/sh
 [ "$*" = "reserve personal-provider-usage cua sb exec --embedded -i --user cua direct:127.0.0.1:43174 -- desktop-env /usr/bin/python3 -I /home/cua/pi-google.py" ] || exit 3
 [ "$(cat)" = '{"email":"test@example.org","billing":"ABC123-123ABC-123456","project":"test-project"}' ] || exit 4
 echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCents":10000,"resetsAt":${Date.now() + 86400000}}}'
-`, { mode: 0o700 });
+`,
+			{ mode: 0o700 },
+		);
 		process.env.PATH = `${bin}:${oldPath}`;
-		await writeFile(join(server.dataDir, "provider-usage-google.json"), JSON.stringify({
-			provider, space: "direct:127.0.0.1:43174", email: "test@example.org",
-			billing: "ABC123-123ABC-123456", project: "test-project",
-		}));
+		await writeFile(
+			join(server.dataDir, "provider-usage-google.json"),
+			JSON.stringify({
+				provider,
+				space: "direct:127.0.0.1:43174",
+				email: "test@example.org",
+				billing: "ABC123-123ABC-123456",
+				project: "test-project",
+			}),
+		);
 
 		await opened.open(`/w/${await piOf(server)}?app=pi.home.app`);
 
@@ -193,12 +214,25 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 			const initial = rows.find((row) => row.provider === router)!;
 			const google = rows.find((row) => row.provider === provider)!;
 			const model = { provider: initial.provider, model: initial.models[0]!.model, thinking: "off" as const };
-			const make = async (name: string) => sessionOf((await makeWorkspace(await root.get(Things, {}), SessionWorkspace, {
-				workspace, name, by: { kind: "person", person: owner },
-				input: { shared: true, model, location: null, nameFromFirstMessage: false },
-			}, root)).workspace);
+			const make = async (name: string) =>
+				sessionOf(
+					(
+						await makeWorkspace(
+							await root.get(Things, {}),
+							SessionWorkspace,
+							{
+								workspace,
+								name,
+								by: { kind: "person", person: owner },
+								input: { shared: true, model, location: null, nameFromFirstMessage: false },
+							},
+							root,
+						)
+					).workspace,
+				);
 			return {
-				chat: await make("Usage scope"), other: await make("Other chat"),
+				chat: await make("Usage scope"),
+				other: await make("Other chat"),
 				gemini: { ...model, provider: google.provider, model: google.models[0]!.model },
 			};
 		}, ctx);
@@ -219,8 +253,10 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 		await browser.click(`[data-coding-row="${chat}"]`);
 		await checkBar(1280);
 		await browser.click("[data-provider-usage-chip]");
-		await browser.wait(`document.querySelector('[data-provider-usage-card]')?.textContent.includes('Google · This chat')`);
-		assert.match(await browser.text('[data-provider-usage-modal]'), /OpenRouter/);
+		await browser.wait(
+			`document.querySelector('[data-provider-usage-card]')?.textContent.includes('Google · This chat')`,
+		);
+		assert.match(await browser.text("[data-provider-usage-modal]"), /OpenRouter/);
 
 		// Reproduce Duo's native bridge, including its zero-width titlebarArea and right camera inset.
 		await browser.size({ width: 940, height: 660, phone: true });
@@ -249,7 +285,7 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 		assert.deepEqual(server.pageErrors, []);
 	} finally {
 		process.env.PATH = oldPath;
-		delete process.env["PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS"];
+		delete process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS;
 		await opened.close(ctx);
 		mockUpstream.close();
 	}

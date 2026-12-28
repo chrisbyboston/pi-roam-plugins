@@ -6,11 +6,7 @@ import { openaiCodexAdapter } from "./openai-codex.ts";
 import { openRouterAdapter } from "./openrouter.ts";
 import type { UsageAdapter } from "./types.ts";
 
-export const ADAPTERS: readonly UsageAdapter[] = [
-	anthropicAdapter,
-	openaiCodexAdapter,
-	openRouterAdapter,
-];
+export const ADAPTERS: readonly UsageAdapter[] = [anthropicAdapter, openaiCodexAdapter, openRouterAdapter];
 
 /** Finds the adapter supporting `(providerType, method)`, or `undefined` when unsupported. */
 export function findAdapter(providerType: string, method: "oauth" | "api_key"): UsageAdapter | undefined {

@@ -55,7 +55,8 @@ export function SidequestRail({ model }: { readonly model: RailModel }) {
 	}, [rows, present, pinned]);
 	useHidden(nesting.hidden);
 	const tree: Tree = { model, bySession, childrenOf: nesting.childrenByParent, shown };
-	const viewed = at?.target.kind === "workspace" ? bySession.get(at.target.workspace as unknown as SessionId) : undefined;
+	const viewed =
+		at?.target.kind === "workspace" ? bySession.get(at.target.workspace as unknown as SessionId) : undefined;
 	return (
 		<>
 			<span hidden ref={marker} />
@@ -159,7 +160,7 @@ function Child({ row, tree }: { readonly row: SidequestRow; readonly tree: Tree 
 /** A row whose plain press goes to `onPress`, not to its link; its menu and every other press are the row's. */
 function Pressed({ onPress, children }: { readonly onPress: () => void; readonly children: ReactNode }) {
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the link inside takes the press and the keys (Enter is a click); this only sends it elsewhere.
+		// The link inside takes the press and the keys (Enter is a click); this only sends it elsewhere.
 		<div
 			onClickCapture={(event) => {
 				if (!plainPress(event) || (event.target as Element).closest("[data-coding-row]") === null) return;
@@ -186,7 +187,11 @@ function useRailRow(row: SidequestRow, model: RailModel): RailRow | undefined {
 function hostOf(row: SidequestRow, bySession: ReadonlyMap<SessionId, SidequestRow>): SessionId {
 	const seen = new Set<SessionId>([row.session]);
 	let host = row.parentSession;
-	for (let up = bySession.get(host); up !== undefined && !up.promoted && up.parentState === "live"; up = bySession.get(host)) {
+	for (
+		let up = bySession.get(host);
+		up !== undefined && !up.promoted && up.parentState === "live";
+		up = bySession.get(host)
+	) {
 		if (seen.has(up.session)) break;
 		seen.add(up.session);
 		host = up.parentSession;
@@ -254,7 +259,8 @@ function useRailHosts(marker: { readonly current: HTMLElement | null }, rows: re
 	return hosts;
 }
 
-const sameSet = <T,>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean => a.size === b.size && [...a].every((each) => b.has(each));
+const sameSet = <T,>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean =>
+	a.size === b.size && [...a].every((each) => b.has(each));
 const sameMap = <K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean =>
 	a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
 

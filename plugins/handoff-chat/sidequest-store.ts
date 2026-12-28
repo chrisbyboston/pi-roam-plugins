@@ -77,7 +77,11 @@ export function useSidequestList(): {
 	const ready = hold.kind === "ready" ? hold.held : undefined;
 	const version = ready?.data.version ?? 0;
 
-	useSyncExternalStore(subscribe, () => snapshotVersion, () => 0);
+	useSyncExternalStore(
+		subscribe,
+		() => snapshotVersion,
+		() => 0,
+	);
 	const refreshSeq = directorySnapshot.refreshSeq;
 
 	useEffect(() => {

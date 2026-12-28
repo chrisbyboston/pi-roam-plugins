@@ -44,7 +44,10 @@ export function shortTitleFromText(raw: string, fallback: string): string {
 		length = next;
 	}
 
-	let title = kept.join(" ").replace(/[,:;—-]+$/g, "").trim();
+	let title = kept
+		.join(" ")
+		.replace(/[,:;—-]+$/g, "")
+		.trim();
 	while (TRAILING_STOP.test(title) && title.includes(" ")) {
 		title = title.replace(TRAILING_STOP, "").trim();
 	}

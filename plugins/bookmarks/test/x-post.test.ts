@@ -23,20 +23,46 @@ test("pageOf decodes long note_tweet, links, entities, quoted post, video bitrat
 						hashtags: [{ tag: "rust" }],
 						cashtags: [{ tag: "AAPL" }],
 						urls: [
-							{ url: "https://t.co/link", unwound_url: "https://example.org/docs", display_url: "example.org/docs" },
-							{ url: "https://t.co/q", expanded_url: "https://x.com/other/status/200", display_url: "x.com/other/status/200" },
+							{
+								url: "https://t.co/link",
+								unwound_url: "https://example.org/docs",
+								display_url: "example.org/docs",
+							},
+							{
+								url: "https://t.co/q",
+								expanded_url: "https://x.com/other/status/200",
+								display_url: "x.com/other/status/200",
+							},
 						],
 					},
 				},
 				attachments: { media_keys: ["v1"] },
 				referenced_tweets: [{ type: "quoted", id: "200" }],
-				public_metrics: { reply_count: 2, retweet_count: 10, quote_count: 3, like_count: 50, impression_count: 1000, bookmark_count: 7 },
+				public_metrics: {
+					reply_count: 2,
+					retweet_count: 10,
+					quote_count: 3,
+					like_count: 50,
+					impression_count: 1000,
+					bookmark_count: 7,
+				},
 			},
 		],
 		includes: {
 			users: [
-				{ id: "u1", name: "Ada", username: "ada", verified_type: "blue", profile_image_url: "https://pbs.twimg.com/profile_images/1/a_normal.jpg" },
-				{ id: "u2", name: "Other", username: "other", profile_image_url: "https://pbs.twimg.com/profile_images/2/o_normal.jpg" },
+				{
+					id: "u1",
+					name: "Ada",
+					username: "ada",
+					verified_type: "blue",
+					profile_image_url: "https://pbs.twimg.com/profile_images/1/a_normal.jpg",
+				},
+				{
+					id: "u2",
+					name: "Other",
+					username: "other",
+					profile_image_url: "https://pbs.twimg.com/profile_images/2/o_normal.jpg",
+				},
 			],
 			media: [
 				{
@@ -126,14 +152,18 @@ test("pageOf flags incomplete X Articles missing plain_text and withArticleText 
 		],
 		includes: {
 			users: [{ id: "u1", name: "Ada", username: "ada" }],
-			media: [{ media_key: "m1", type: "photo", url: "https://pbs.twimg.com/media/cover.jpg", width: 1200, height: 630 }],
+			media: [
+				{ media_key: "m1", type: "photo", url: "https://pbs.twimg.com/media/cover.jpg", width: 1200, height: 630 },
+			],
 		},
 	});
 	assert.deepEqual(page.incompleteArticles, ["501"]);
 	assert.equal(page.posts[0]?.article?.text, "Opening paragraph...");
 	assert.equal(page.posts[0]?.article?.image, "https://pbs.twimg.com/media/cover.jpg");
 
-	const body = articleTextOf({ data: { id: "501", article: { title: "Deep Dive", plain_text: "Full hydrated article body." } } });
+	const body = articleTextOf({
+		data: { id: "501", article: { title: "Deep Dive", plain_text: "Full hydrated article body." } },
+	});
 	assert.equal(body, "Full hydrated article body.");
 	const hydrated = withArticleText(page.posts[0]!, body!);
 	assert.equal(hydrated.article?.title, "Deep Dive");
@@ -151,7 +181,14 @@ test("pageOf supports OpenAPI post-named fields (note_post, referenced_posts, in
 				text: "short",
 				note_post: { text: "Full note_post body" },
 				referenced_posts: [{ type: "replied_to", id: "699" }],
-				public_metrics: { repost_count: 4, quote_count: 1, reply_count: 0, like_count: 9, impression_count: 100, bookmark_count: 2 },
+				public_metrics: {
+					repost_count: 4,
+					quote_count: 1,
+					reply_count: 0,
+					like_count: 9,
+					impression_count: 100,
+					bookmark_count: 2,
+				},
 			},
 		],
 		includes: {
@@ -178,7 +215,10 @@ test("webAddress and mediaAt reject unsafe protocols, non-X hosts, userinfo, and
 });
 
 test("formatting helpers: photoIn, lengthOf, shortTime, shortCount", () => {
-	assert.equal(photoIn("medium", "https://pbs.twimg.com/media/abc.jpg"), "https://pbs.twimg.com/media/abc.jpg?name=medium");
+	assert.equal(
+		photoIn("medium", "https://pbs.twimg.com/media/abc.jpg"),
+		"https://pbs.twimg.com/media/abc.jpg?name=medium",
+	);
 	assert.equal(photoIn("large", "https://example.com/x.jpg"), "https://example.com/x.jpg");
 	assert.equal(lengthOf(7), "0:07");
 	assert.equal(lengthOf(3723), "1:02:03");

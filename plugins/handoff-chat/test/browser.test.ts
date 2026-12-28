@@ -8,7 +8,16 @@ import { BACKGROUND_CONTEXT, callerKeyOf, type SessionId } from "@earendil-works
 import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { type OpenedPage, openPage } from "@earendil-works/pi-roam/v1/testing";
-import { answered, chatNames, makeChat, ownerOf, piOf, plugins, readChat, wordsOf } from "../../../test-support/chats.ts";
+import {
+	answered,
+	chatNames,
+	makeChat,
+	ownerOf,
+	piOf,
+	plugins,
+	readChat,
+	wordsOf,
+} from "../../../test-support/chats.ts";
 import { MODEL, realModels } from "../../../test-support/real-models.ts";
 
 const OTHER_MODEL = process.env.PLUGINS_SUBAGENT_MODEL?.replace(/:.*/, "") ?? "anthropic/claude-haiku-4-5";
@@ -50,12 +59,16 @@ async function chatPage() {
 
 const session = (page: OpenedPage) => page.browser.evaluate<SessionId>(`${SHOWN}.getAttribute("data-sidequest")`);
 const tabs = (page: OpenedPage) =>
-	page.browser.evaluate<string[]>(`[...document.querySelectorAll("[data-pane-tab]")].map((tab) => tab.innerText.trim())`);
+	page.browser.evaluate<string[]>(
+		`[...document.querySelectorAll("[data-pane-tab]")].map((tab) => tab.innerText.trim())`,
+	);
 /** Types where the caret is, wherever that is: no focusing by the test. */
 const typeHere = (page: OpenedPage, text: string) => page.browser.call("Input.insertText", { text });
 /** The rows the sidebar shows, a sidequest's under its chat's: "Harbour plans", "> Its name". */
 const rail = (page: OpenedPage) =>
-	page.browser.evaluate<string[]>(`${seen("[data-coding-item-of=session], [data-coding-pinned-item], [data-sidequest-node]")}
+	page.browser.evaluate<
+		string[]
+	>(`${seen("[data-coding-item-of=session], [data-coding-pinned-item], [data-sidequest-node]")}
 		.map((row) => (row.matches("[data-sidequest-node]") ? "> " : "") + row.querySelector("[data-coding-row-name]").textContent)`);
 
 /** A chat longer than its tab scrolls by the wheel there, its composer in sight, in a wide window and on a phone. */
@@ -64,18 +77,39 @@ async function scrollsInItsTab({ browser }: OpenedPage, id: SessionId) {
 	const composer = `${pane}.querySelector("[data-composer]").getBoundingClientRect()`;
 	const list = `[...${pane}.querySelectorAll("*")].find((el) => getComputedStyle(el).overflowY === "auto" && el.querySelector("article"))`;
 	for (const width of [1440, 390]) {
-		await browser.call("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
+		await browser.call("Emulation.setDeviceMetricsOverride", {
+			width,
+			height: 420,
+			deviceScaleFactor: 1,
+			mobile: false,
+		});
 		await browser.wait(`innerWidth === ${width} && ${pane}?.checkVisibility() && ${composer}.bottom <= innerHeight`);
 		await browser.wait(`${list}.scrollHeight > ${list}.clientHeight && ${list}.scrollTop > 0`);
-		const { x, y, width: across, height } = await browser.evaluate<DOMRect>(`${list}.getBoundingClientRect().toJSON()`);
+		const {
+			x,
+			y,
+			width: across,
+			height,
+		} = await browser.evaluate<DOMRect>(`${list}.getBoundingClientRect().toJSON()`);
 		const wheel = (deltaY: number) =>
-			browser.call("Input.dispatchMouseEvent", { type: "mouseWheel", x: x + across / 2, y: y + height / 2, deltaX: 0, deltaY });
+			browser.call("Input.dispatchMouseEvent", {
+				type: "mouseWheel",
+				x: x + across / 2,
+				y: y + height / 2,
+				deltaX: 0,
+				deltaY,
+			});
 		await wheel(-5000);
 		await browser.wait(`${list}.scrollTop === 0`);
 		await wheel(5000);
 		await browser.wait(`${list}.scrollTop > 0`);
 	}
-	await browser.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 860, deviceScaleFactor: 1, mobile: false });
+	await browser.call("Emulation.setDeviceMetricsOverride", {
+		width: 1440,
+		height: 860,
+		deviceScaleFactor: 1,
+		mobile: false,
+	});
 	await browser.wait(`innerWidth === 1440`);
 }
 
@@ -85,7 +119,9 @@ async function pick({ browser }: OpenedPage, row: string, item: string) {
 	await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + 20, y: y + height / 2 });
 	await browser.click(`${row} button[aria-label^="Actions"]`);
 	await browser.wait(`${seen("[role=menuitem]")}.some((el) => el.textContent === ${JSON.stringify(item)})`);
-	await browser.evaluate(`${seen("[role=menuitem]")}.find((el) => el.textContent === ${JSON.stringify(item)}).click()`);
+	await browser.evaluate(
+		`${seen("[role=menuitem]")}.find((el) => el.textContent === ${JSON.stringify(item)}).click()`,
+	);
 	await browser.wait(`${seen("[role=menuitem]")}.length === 0`);
 }
 
@@ -97,30 +133,48 @@ test("a sidequest: started where the caret goes with it, on the model picked, a 
 		await browser.evaluate(`document.querySelector("[data-composer] [role=textbox]").focus()`);
 		await browser.click("[data-handoff-chat]");
 		await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
-		assert.match(await browser.evaluate(`${DRAFT}.innerText`), /From Harbour plans[\s\S]*OAuth: the client id is orchid-3318/);
+		assert.match(
+			await browser.evaluate(`${DRAFT}.innerText`),
+			/From Harbour plans[\s\S]*OAuth: the client id is orchid-3318/,
+		);
 		assert.deepEqual(await tabs(opened), ["Chat", "New sidequest"]);
 
 		await browser.click("[data-handoff-model] [data-providers-model-trigger]");
-		await browser.wait(`document.querySelector('[data-providers-models] [data-providers-model="${other.model}"]') !== null`);
+		await browser.wait(
+			`document.querySelector('[data-providers-models] [data-providers-model="${other.model}"]') !== null`,
+		);
 		await browser.click(`[data-providers-models] [data-providers-model="${other.model}"]`);
 		await browser.wait(`document.querySelector("[data-providers-models]") === null`);
 		await browser.click("[data-handoff-model] [data-providers-thinking]");
 		await browser.wait(`document.querySelector('[data-providers-level="off"]') !== null`);
 		await browser.click('[data-providers-level="off"]');
-		await browser.wait(`document.querySelector("[data-handoff-model] [data-providers-thinking]").textContent === "off"`);
+		await browser.wait(
+			`document.querySelector("[data-handoff-model] [data-providers-thinking]").textContent === "off"`,
+		);
 
 		await browser.evaluate(`${DRAFT}.querySelector("[role=textbox]").focus()`);
 		await typeHere(opened, "Reply with only the OAuth client id. Use no tools.");
 		await browser.enter();
 		// What was sent shows at once, where the chat then has it; the chat it came from stays beside it.
 		await browser.wait(`document.querySelector("[data-sidequest-sent] article") !== null`);
-		const messageTop = (within: string) => browser.evaluate<number>(`Math.round(document.querySelector("${within} article").getBoundingClientRect().top)`);
+		const messageTop = (within: string) =>
+			browser.evaluate<number>(
+				`Math.round(document.querySelector("${within} article").getBoundingClientRect().top)`,
+			);
 		const before = await messageTop("[data-sidequest-sent]");
 		await browser.wait(`${SHOWN}?.querySelector("article") != null`);
-		assert.equal(await messageTop("[data-sidequest]"), before, "the message stays where it is as the chat takes over");
+		assert.equal(
+			await messageTop("[data-sidequest]"),
+			before,
+			"the message stays where it is as the chat takes over",
+		);
 		const first = await session(opened);
-		const name = await browser.evaluate<string>(`document.querySelector('[data-sidequest-node="${first}"] [data-coding-row-name]').textContent`);
-		await browser.wait(`${SHOWN}.querySelector("[data-composer]") !== null && ${SHOWN}.contains(document.activeElement)`);
+		const name = await browser.evaluate<string>(
+			`document.querySelector('[data-sidequest-node="${first}"] [data-coding-row-name]').textContent`,
+		);
+		await browser.wait(
+			`${SHOWN}.querySelector("[data-composer]") !== null && ${SHOWN}.contains(document.activeElement)`,
+		);
 		assert.deepEqual(await tabs(opened), ["Chat", name], "the draft's tab became the sidequest's");
 		assert.match(await answered(server, first), /orchid-3318/);
 		assert.match(wordsOf(await readChat(server, first))[0]!, /orchid-3318/);
@@ -142,7 +196,9 @@ test("a sidequest: started where the caret goes with it, on the model picked, a 
 		assert.match(await answered(server, second), /orchid-3318/);
 		assert.equal((await tabs(opened)).length, 3);
 		await scrollsInItsTab(opened, second);
-		await browser.wait(`document.querySelector('[data-sidequest-node="${first}"] [data-sidequest-node="${second}"]') !== null`);
+		await browser.wait(
+			`document.querySelector('[data-sidequest-node="${first}"] [data-sidequest-node="${second}"]') !== null`,
+		);
 
 		// Its origin goes back to the tab of the first.
 		await browser.click(`[data-sidequest="${second}"] [data-sidequest-origin="live"]`);
@@ -176,7 +232,11 @@ test("a connection that drops while the chat is summed up costs nothing: the tab
 		await typeHere(opened, "Reply with one word: back. Use no tools.");
 		await browser.enter();
 		await browser.wait(`document.querySelector("[data-sidequest-node]") !== null`);
-		assert.equal(await browser.evaluate(`document.querySelector("[data-sidequest-sent]") !== null`), true, "still summing up");
+		assert.equal(
+			await browser.evaluate(`document.querySelector("[data-sidequest-sent]") !== null`),
+			true,
+			"still summing up",
+		);
 		// Twice, as a train does it.
 		for (let time = 0; time < 2; time += 1) {
 			const before = await browser.evaluate<number>("sockets.length");
@@ -226,11 +286,13 @@ test("a sidequest goes on when its page doesn't, and its row has all that a chat
 		await Promise.all([answered(server, first), answered(server, second)]);
 
 		const node = (id: string) => `[data-sidequest-node="${id}"]`;
-		const nameOf = (id: string) => browser.evaluate<string>(`document.querySelector('${node(id)} [data-coding-row-name]').textContent`);
+		const nameOf = (id: string) =>
+			browser.evaluate<string>(`document.querySelector('${node(id)} [data-coding-row-name]').textContent`);
 		const [one, two] = [await nameOf(first), await nameOf(second)];
 		const shows = async (what: string, rows: string[]) => {
 			await browser.wait(`document.querySelector("[data-coding-rail]") !== null`);
-			for (const end = Date.now() + 10_000; Date.now() < end; ) if (JSON.stringify(await rail(opened)) === JSON.stringify(rows)) return;
+			for (const end = Date.now() + 10_000; Date.now() < end; )
+				if (JSON.stringify(await rail(opened)) === JSON.stringify(rows)) return;
 			assert.deepEqual(await rail(opened), rows, what);
 		};
 		await shows("below their chat, and nowhere else", ["Harbour plans", `> ${one}`, `> ${two}`, "Another chat"]);
@@ -245,7 +307,12 @@ test("a sidequest goes on when its page doesn't, and its row has all that a chat
 		// A pinned chat takes them along.
 		await pick(opened, `[data-coding-item="${source}"]`, "Pin");
 		await shows("pinned", ["Harbour plans", `> ${one}`, `> ${two}`, "Another chat"]);
-		assert.equal(await browser.evaluate(`document.querySelector('[data-coding-pinned-item="${source}"] ${node(first)}') !== null`), true);
+		assert.equal(
+			await browser.evaluate(
+				`document.querySelector('[data-coding-pinned-item="${source}"] ${node(first)}') !== null`,
+			),
+			true,
+		);
 		await pick(opened, `[data-coding-pinned-item="${source}"]`, "Unpin");
 
 		// Pressed from another chat, a row opens beside the chat it came from. Its tab closed, the same press opens it again.
@@ -253,7 +320,9 @@ test("a sidequest goes on when its page doesn't, and its row has all that a chat
 		await browser.wait(`document.querySelector('[data-coding-session="${elsewhere}"]') !== null`);
 		for (let time = 0; time < 2; time += 1) {
 			await browser.click(`${node(second)} [data-coding-row]`);
-			await browser.wait(`document.querySelector('[data-coding-session="${source}"]') !== null && ${SHOWN}?.getAttribute("data-sidequest") === "${second}"`);
+			await browser.wait(
+				`document.querySelector('[data-coding-session="${source}"]') !== null && ${SHOWN}?.getAttribute("data-sidequest") === "${second}"`,
+			);
 			await browser.click(`[data-pane-tab$="/${second}"] button:not([role=tab])`);
 			await browser.wait(`document.querySelector('[data-sidequest="${second}"]') === null`);
 		}

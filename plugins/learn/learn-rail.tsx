@@ -76,7 +76,7 @@ export function LearnSidebar({
 				<Sidebar.Trigger
 					aria-expanded={!collapsed}
 					aria-label={label}
-					// Elanor's pressed state would say it twice: aria-expanded says it.
+					// biome-ignore lint/a11y/useValidAriaValues: undefined takes Elanor's pressed state off; aria-expanded says it.
 					aria-pressed={undefined}
 					className={styles.collapse}
 					data-learn-rail-collapse=""
@@ -354,7 +354,13 @@ function IconAction({
 	return (
 		<RailIcon label={label} side={side}>
 			{(name) => (
-				<IconButton aria-label={name} className={styles.icon} density="compact" hierarchy="tertiary" onClick={onClick}>
+				<IconButton
+					aria-label={name}
+					className={styles.icon}
+					density="compact"
+					hierarchy="tertiary"
+					onClick={onClick}
+				>
 					{icon}
 				</IconButton>
 			)}

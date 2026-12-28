@@ -111,7 +111,11 @@ export function lessonMenu(row: RailRow, { own, parent }: MenuLevels, leave: (le
 							icon: EditIcon,
 							danger: false,
 							kind: "dialog" as const,
-							dialog: { kind: "rename" as const, name, rename: (next: string, ctx: Ctx) => rename.setName({ name: next }, ctx) },
+							dialog: {
+								kind: "rename" as const,
+								name,
+								rename: (next: string, ctx: Ctx) => rename.setName({ name: next }, ctx),
+							},
 						},
 					]),
 			...(share

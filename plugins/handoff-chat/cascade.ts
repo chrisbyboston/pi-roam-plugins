@@ -18,9 +18,9 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
-	withCancel,
 	Workspace,
 	type WorkspaceId,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
@@ -51,7 +51,9 @@ export async function withLineageLock<T>(fn: () => Promise<T>): Promise<T> {
 export async function probeLiveSession(
 	server: Ctx<PiRoamPrincipal>,
 	session: SessionId,
-): Promise<{ readonly live: true; readonly parent: WorkspaceId | null; readonly name: string } | { readonly live: false }> {
+): Promise<
+	{ readonly live: true; readonly parent: WorkspaceId | null; readonly name: string } | { readonly live: false }
+> {
 	try {
 		const ref = await server.get(Workspace, { workspace: session });
 		try {
@@ -99,7 +101,12 @@ export async function probeSessionStateForCaller(
 }
 
 /** A place sessions may be in: Pi (`depth` 0) or a workspace below it that is no session. */
-export type Place = { readonly workspace: WorkspaceId; readonly name: string; readonly kind: string; readonly depth: number };
+export type Place = {
+	readonly workspace: WorkspaceId;
+	readonly name: string;
+	readonly kind: string;
+	readonly depth: number;
+};
 
 /** Pi and the live workspaces below it that are no sessions, nearest first. */
 export async function placesOf(server: Ctx<PiRoamPrincipal>): Promise<Place[]> {
@@ -129,7 +136,11 @@ export async function placesOf(server: Ctx<PiRoamPrincipal>): Promise<Place[]> {
 }
 
 /** Removes `session` from `workspace`, the workspace it is in. */
-export async function removeSessionFrom(server: Ctx<PiRoamPrincipal>, workspace: WorkspaceId, session: SessionId): Promise<void> {
+export async function removeSessionFrom(
+	server: Ctx<PiRoamPrincipal>,
+	workspace: WorkspaceId,
+	session: SessionId,
+): Promise<void> {
 	const parent = await server.get(Workspace, { workspace });
 	try {
 		const move = withTicks(parent, "move");
@@ -238,7 +249,10 @@ export async function removeUnpromotedDescendants(
 		const errors: unknown[] = [];
 		// Every place there is, read once, and only for an archived one that isn't where its row says.
 		let places: Promise<readonly WorkspaceId[]> | undefined;
-		const elsewhere = () => (places ??= placesOf(server).then((all) => all.map(({ workspace }) => workspace)));
+		const elsewhere = () => {
+			places ??= placesOf(server).then((all) => all.map(({ workspace }) => workspace));
+			return places;
+		};
 
 		// Delete deepest children first so parents don't fail or leave stale edges.
 		for (const child of [...targets].reverse()) {

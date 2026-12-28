@@ -2,8 +2,17 @@
 // of a model provider signed in to Pi. A provider set up with an address or models of its own is passed over: Pi
 // authorizes its requests in a session's worker only.
 
-import { type Api, type Ctx, type Model, PI_WORKSPACE, reportError, type StoreSelf, until, withTicks } from "@earendil-works/pi-roam/v1";
 import type { PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	type Api,
+	type Ctx,
+	type Model,
+	PI_WORKSPACE,
+	reportError,
+	type StoreSelf,
+	until,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { ModelProvider, type ProviderId, type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { createModels, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { ModelProviderTypes } from "@earendil-works/pi-roam/v1/server/providers";
@@ -20,8 +29,13 @@ const TIMEOUT_MS = 180_000;
 type Choice = { readonly provider: string; readonly model: string };
 
 /** The models to ask in turn: the quick ones, then `standard`, the model of new chats; without either, the cheapest. */
-export function modelsToAsk(offered: readonly Pick<ProviderRows, "provider" | "models">[], standard: Choice | null): Choice[] {
-	const all = offered.flatMap(({ provider, models }) => models.map(({ model, cost }) => ({ provider, model, price: cost.output })));
+export function modelsToAsk(
+	offered: readonly Pick<ProviderRows, "provider" | "models">[],
+	standard: Choice | null,
+): Choice[] {
+	const all = offered.flatMap(({ provider, models }) =>
+		models.map(({ model, cost }) => ({ provider, model, price: cost.output })),
+	);
 	const asked = [
 		...QUICK.flatMap((name) => all.filter(({ model }) => model === name)),
 		...all.filter(({ provider, model }) => provider === standard?.provider && model === standard.model),
@@ -30,14 +44,22 @@ export function modelsToAsk(offered: readonly Pick<ProviderRows, "provider" | "m
 	return found.map(({ provider, model }) => ({ provider, model }));
 }
 
-export type Said<T> = { readonly kind: "said"; readonly answer: T } | { readonly kind: "noModel" } | { readonly kind: "failed" };
+export type Said<T> =
+	| { readonly kind: "said"; readonly answer: T }
+	| { readonly kind: "noModel" }
+	| { readonly kind: "failed" };
 
 /** Asks a model of this Pi's; `read` answers undefined for an answer that can't be used, and the next one is asked. */
 export function translator(self: StoreSelf<PiRoamPrincipal>) {
 	const types = self.registry(ModelProviderTypes);
 	const asProvider = thingAs(self, ModelProvider);
 
-	const send = async (choice: Choice, question: { systemPrompt: string; text: string }, signal: AbortSignal, ctx: Ctx<PiRoamPrincipal>) => {
+	const send = async (
+		choice: Choice,
+		question: { systemPrompt: string; text: string },
+		signal: AbortSignal,
+		ctx: Ctx<PiRoamPrincipal>,
+	) => {
 		const thing = choice.provider as ProviderId;
 		const provider = await asProvider({ workspace: PI_WORKSPACE, thing }, ctx);
 		const code = await types.value.get(provider.info.value.providerType)?.value.load();
@@ -45,7 +67,10 @@ export function translator(self: StoreSelf<PiRoamPrincipal>) {
 		if (code === undefined || use === undefined) return undefined;
 		const offered = withTicks(await ctx.get(SessionModels, { workspace: PI_WORKSPACE, agents: "new" }), "worker");
 		// pi-ai's own definition: `unknown` in the contract's schema.
-		const definition = (await offered!.definition({ provider: thing, model: choice.model as never }, ctx)) as Model<Api>;
+		const definition = (await offered!.definition(
+			{ provider: thing, model: choice.model as never },
+			ctx,
+		)) as Model<Api>;
 		const auth = await use.authorize({}, ctx);
 		const models = createModels();
 		models.setProvider({
@@ -58,7 +83,10 @@ export function translator(self: StoreSelf<PiRoamPrincipal>) {
 		});
 		return models.completeSimple(
 			{ ...definition, provider: code.id },
-			{ systemPrompt: question.systemPrompt, messages: [{ role: "user", content: question.text, timestamp: Date.now() }] },
+			{
+				systemPrompt: question.systemPrompt,
+				messages: [{ role: "user", content: question.text, timestamp: Date.now() }],
+			},
 			{ signal },
 		);
 	};

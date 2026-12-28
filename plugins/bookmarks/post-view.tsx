@@ -255,17 +255,25 @@ function Gif({
 		seen.observe(element);
 		return () => seen.disconnect();
 	}, [src]);
-	return <video aria-label={alt ?? "GIF"} loop muted playsInline poster={poster} preload="none" ref={video} src={src} style={shape} />;
+	return (
+		<video
+			aria-label={alt ?? "GIF"}
+			loop
+			muted
+			playsInline
+			poster={poster}
+			preload="none"
+			ref={video}
+			src={src}
+			style={shape}
+		/>
+	);
 }
 
 function Avatar({ author, small = false }: { readonly author: Author; readonly small?: boolean }) {
 	const src = useMediaSrc(author.avatar);
 	const className = small ? styles.avatarSmall : styles.avatar;
-	return !src ? (
-		<span className={className} />
-	) : (
-		<img alt="" className={className} loading="lazy" src={src} />
-	);
+	return !src ? <span className={className} /> : <img alt="" className={className} loading="lazy" src={src} />;
 }
 
 function Byline({ post }: { readonly post: InnerPost }) {
@@ -275,7 +283,13 @@ function Byline({ post }: { readonly post: InnerPost }) {
 			<Name author={post.author} />
 			<Handle author={post.author} />
 			<span className={styles.quiet}>·</span>
-			<a className={styles.time} href={post.url} rel="noreferrer" target="_blank" title={`${t("openOnX")}: ${longTime(post.at, locale)}`}>
+			<a
+				className={styles.time}
+				href={post.url}
+				rel="noreferrer"
+				target="_blank"
+				title={`${t("openOnX")}: ${longTime(post.at, locale)}`}
+			>
 				{t("posted", shortTime(post.at, Date.now(), locale))}
 			</a>
 		</div>

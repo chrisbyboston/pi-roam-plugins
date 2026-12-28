@@ -15,7 +15,24 @@ function randomOf(seed: number) {
 
 test("property: a request only ever goes below its provider's own address", () => {
 	const random = randomOf(1);
-	const parts = ["/", "//", "..", "/../", "%2e%2e/", "\\", "@evil.test", "evil.test", ":443", "v1", "messages", "?x=1", "#", "https://evil.test/", " ", "\t"];
+	const parts = [
+		"/",
+		"//",
+		"..",
+		"/../",
+		"%2e%2e/",
+		"\\",
+		"@evil.test",
+		"evil.test",
+		":443",
+		"v1",
+		"messages",
+		"?x=1",
+		"#",
+		"https://evil.test/",
+		" ",
+		"\t",
+	];
 	const base = "https://api.example.com/backend/v1";
 	let allowed = 0;
 	for (let trial = 0; trial < 5_000; trial++) {
@@ -41,7 +58,13 @@ test("the login's key replaces the stand-in, wherever the provider's code put it
 	] as const) {
 		const standIn = standInKey(provider, method);
 		const value = header === "authorization" ? `Bearer ${standIn}` : standIn;
-		const sent = { [header]: value, "content-type": "application/json", cookie: "a=b", Host: "127.0.0.1", "Content-Length": "3" };
+		const sent = {
+			[header]: value,
+			"content-type": "application/json",
+			cookie: "a=b",
+			Host: "127.0.0.1",
+			"Content-Length": "3",
+		};
 		assert.deepEqual(headersWith(sent, standIn, "REAL"), {
 			[header]: value.replace(standIn, "REAL"),
 			"content-type": "application/json",
@@ -53,14 +76,24 @@ test("a Codex request gets the login's own account, never the stand-in's", () =>
 	const standIn = standInKey("openai-codex", "oauth");
 	const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "acct-real" } };
 	const real = `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
-	const account = JSON.parse(Buffer.from(standIn.split(".")[1]!, "base64url").toString())["https://api.openai.com/auth"];
+	const account = JSON.parse(Buffer.from(standIn.split(".")[1]!, "base64url").toString())[
+		"https://api.openai.com/auth"
+	];
 	const sent = { authorization: `Bearer ${standIn}`, "chatgpt-account-id": account.chatgpt_account_id };
-	assert.deepEqual(headersWith(sent, standIn, real), { authorization: `Bearer ${real}`, "chatgpt-account-id": "acct-real" });
+	assert.deepEqual(headersWith(sent, standIn, real), {
+		authorization: `Bearer ${real}`,
+		"chatgpt-account-id": "acct-real",
+	});
 	// A key that names no account: the header goes, rather than a wrong one.
 	assert.deepEqual(headersWith(sent, standIn, "plain"), { authorization: "Bearer plain" });
 });
 
 test("an answer's cookies and encodings stay behind", () => {
-	const headers = new Headers({ "content-type": "text/event-stream", "set-cookie": "s=1", "content-encoding": "gzip", "retry-after": "2" });
+	const headers = new Headers({
+		"content-type": "text/event-stream",
+		"set-cookie": "s=1",
+		"content-encoding": "gzip",
+		"retry-after": "2",
+	});
 	assert.deepEqual(answerHeaders(headers), { "content-type": "text/event-stream", "retry-after": "2" });
 });

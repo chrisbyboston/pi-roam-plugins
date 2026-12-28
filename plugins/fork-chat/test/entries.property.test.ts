@@ -26,7 +26,8 @@ function generateRecords(rng: () => number, count: number): EntryRecord[] {
 		const id = nextId as EntryId;
 		const roll = rng();
 		let head: EntryId | undefined;
-		if (roll < 0.15) head = id; // self-compaction marker
+		if (roll < 0.15)
+			head = id; // self-compaction marker
 		else if (roll < 0.3 && records.length > 0) head = records[randomInt(rng, 0, records.length - 1)]!.id;
 		else if (roll < 0.4) head = 1 as EntryId; // dangling pre-window ref
 
@@ -35,9 +36,7 @@ function generateRecords(rng: () => number, count: number): EntryRecord[] {
 			const editCount = randomInt(rng, 1, 3);
 			for (let e = 0; e < editCount; e += 1) {
 				const target =
-					records.length > 0 && rng() < 0.7
-						? records[randomInt(rng, 0, records.length - 1)]!.id
-						: (2 as EntryId); // dangling target
+					records.length > 0 && rng() < 0.7 ? records[randomInt(rng, 0, records.length - 1)]!.id : (2 as EntryId); // dangling target
 				if (rng() < 0.5) edits.push({ target, action: "omit" });
 				else edits.push({ target, action: "replace", messages: [] });
 			}
@@ -95,7 +94,8 @@ test("property: serializeEntry + toEntryDraft preserve order, drop foreign metad
 			if (expectedEdits.length === 0) assert.equal(draft.edits, undefined);
 			else assert.deepEqual(draft.edits, expectedEdits);
 
-			idMap.set(original.id, (minted += 1) as EntryId);
+			minted += 1;
+			idMap.set(original.id, minted as EntryId);
 		}
 	}
 });

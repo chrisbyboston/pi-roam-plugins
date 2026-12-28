@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# TypeScript, Biome and Pi Roam's plugin rules, at this repository's pinned versions, over every plugin and test-support/
+# or only the folders named: `scripts/check-code plugins/learn`. Goes on after a failure and names what failed.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO_ROOT/scripts/pi-roam-modules"
+
+# Every TypeScript file must be one tsc reads: Pi Roam's base tsconfig sets `files`, so without an `include` of its own a
+# plugin's tsconfig.json covers none of its files, and tsc passes having checked nothing.
+types() {
+	local unread
+	unread="$(comm -23 <(find "$PWD" -name node_modules -prune -o \( -name '*.ts' -o -name '*.tsx' \) -print | sort) \
+		<(tsc -p . --listFilesOnly | sort))"
+	if [ -n "$unread" ]; then
+		echo "error: tsconfig.json leaves these out; give it \"include\": [\"**/*.ts\", \"**/*.tsx\"]" >&2
+		echo "$unread" >&2
+		return 1
+	fi
+	tsc -p .
+}
+
+check() {
+	local ok=0
+	types || ok=1
+	biome check --error-on-warnings . || ok=1
+	if [ -f plugin.json ]; then pi-roam plugin check . || ok=1; fi
+	return "$ok"
+}
+
+if [ $# -eq 0 ]; then
+	cd "$REPO_ROOT"
+	set -- plugins/*/ test-support/
+fi
+failed=()
+for folder in "$@"; do
+	echo "==> $folder"
+	(cd "$folder" && check) || failed+=("$folder")
+done
+if [ ${#failed[@]} -gt 0 ]; then
+	echo "error: failed: ${failed[*]}" >&2
+	exit 1
+fi

@@ -54,7 +54,11 @@ export default defineFacet((host) => {
 				return known.main;
 			};
 
-			const conversationOf = async (opened: OpenHarness, key: ConversationKey, ctx: Context): Promise<Conversation> => {
+			const conversationOf = async (
+				opened: OpenHarness,
+				key: ConversationKey,
+				ctx: Context,
+			): Promise<Conversation> => {
 				const found = await opened.durable.conversation(conversationId(key), ctx);
 				if (found === undefined) throw invalid("args", `handoff-chat: conversation ${key} does not exist`);
 				return found;
@@ -131,7 +135,10 @@ export default defineFacet((host) => {
 					const settled = await sub.wait(ctx);
 					if (settled.type !== "input" || settled.status !== "done") {
 						const detail = "detail" in settled && settled.detail !== undefined ? `: ${settled.detail}` : "";
-						throw invalid("args", `handoff-chat: summary generation did not complete (${settled.status}${detail})`);
+						throw invalid(
+							"args",
+							`handoff-chat: summary generation did not complete (${settled.status}${detail})`,
+						);
 					}
 
 					const answerEntry = await helper.commit((tx) => tx.entry(settled.answer), ctx);

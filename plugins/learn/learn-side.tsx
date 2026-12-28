@@ -123,7 +123,9 @@ export function LessonSide({
 						onPiece={(piece, how) => {
 							if (shown.kind !== "part") return;
 							const each = entries.find((entry) => entry.part === shown.part)?.tabs === "each";
-							setViews((now) => (each && how === "push" ? opened(now, { ...shown, piece }, true) : moved(now, piece)));
+							setViews((now) =>
+								each && how === "push" ? opened(now, { ...shown, piece }, true) : moved(now, piece),
+							);
 						}}
 						session={session}
 						view={shown}
@@ -158,7 +160,11 @@ function SidePane({
 	const text = useMessageText();
 	const [thingName, setThingName] = useState<string>();
 	const title =
-		view.kind === "thing" ? thingName : entry === undefined ? undefined : (entry.tabTitle(view.piece) ?? text(entry.title));
+		view.kind === "thing"
+			? thingName
+			: entry === undefined
+				? undefined
+				: (entry.tabTitle(view.piece) ?? text(entry.title));
 	const leave = over ? (back ?? close) : back;
 	return (
 		<section aria-label={title} className={styles.side} data-learn-side="" data-over={over ? "" : undefined}>
@@ -218,6 +224,8 @@ function SideThing({
 		case "failed":
 			return <ErrorLine text={seen.error} />;
 		case "ready":
-			return <HostedView onPiece={setPiece} piece={piece} target={{ kind: "thing", workspace: seen.workspace, thing }} />;
+			return (
+				<HostedView onPiece={setPiece} piece={piece} target={{ kind: "thing", workspace: seen.workspace, thing }} />
+			);
 	}
 }
