@@ -1,15 +1,16 @@
 // Headless Chromium: the models ticked in the person's settings are the ones the composer's picker and the menu's
 // Change model… list, also after a reload, with the model in use kept; so does Handoff's. With none ticked they list
-// every model. The providers are stand-ins no request is sent to.
+// every model. The section lists the models over every page, for whoever may use them. The providers are stand-ins no
+// request is sent to.
 
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT, until, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, type SessionId, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { openPage, type TestServer } from "@earendil-works/pi-roam/v1/testing";
+import { type OpenedPage, openPage, person, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { makeChat, ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -77,6 +78,7 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 
 		/** Opens the command menu and picks the command found first by `words`. */
 		const run = async (words: string, title: string) => {
+			await browser.wait(`document.querySelector("[data-command-menu-button]") !== null`);
 			await browser.click("[data-command-menu-button]");
 			await browser.wait(`document.querySelector("[data-command-menu] input") !== null`);
 			await browser.type("[data-command-menu] input", words);
@@ -95,10 +97,10 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 		await browser.wait(`document.querySelector("[data-command-menu]")?.textContent.includes("n-large")`);
 		const menu = await browser.text("[data-command-menu]");
 		assert.deepEqual(ALL.filter((model) => menu.includes(model)), ["n-large", "n-small", "s-small"]);
-		await browser.escape();
-		await browser.wait(`document.querySelector("[data-command-menu]") === null`);
 
-		// Unticked one by one, and all at once, in the section the menu opens.
+		// Unticked one by one, and all at once, in the section the menu opens. A fresh page: 1.12's menu drops an Escape
+		// pressed as it changes page.
+		await opened.open(page);
 		await run("shortlist", "Choose models to pick from");
 		await note("list 2 of 5 models");
 		await browser.click(box("s-small"));
@@ -108,6 +110,78 @@ test("browser e2e: the pickers list the models ticked in the person's settings, 
 		await opened.open(page);
 		assert.deepEqual(await picked(), ALL);
 
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	} finally {
+		await opened.close(ctx);
+	}
+});
+
+/** The models the section lists at `address`, its first answer: an error shown before them fails. */
+async function sectionAt({ open, browser }: OpenedPage, address: string): Promise<string[]> {
+	await open(`${address}${address.includes("?") ? "&" : "?"}modal=pi.chrome.me/models`);
+	const failed = `document.body.textContent.includes("can't be listed right now")`;
+	await browser.wait(`document.querySelector("[data-model-shortlist-model]") !== null || ${failed}`);
+	assert.equal(await browser.evaluate(failed), false, `${address}: the models can't be listed`);
+	return browser.evaluate<string[]>(
+		`[...document.querySelectorAll("[data-model-shortlist-model]")].map((one) => one.dataset.modelShortlistModel).sort()`,
+	);
+}
+
+/** Makes a document in `workspace` as the owner, and answers its id. */
+const makeDocument = (server: TestServer, workspace: WorkspaceId) =>
+	ownerOf(server).then(async (owner) => {
+		const client = await server.client({ kind: "person", person: owner, name: "Owner" }, ctx);
+		return client.root(async (asOwner) => {
+			const place = await asOwner.get(Workspace, { workspace });
+			return (await place.makeThing({ kind: "pi.markdown-documents.document" as never, name: "Notes", input: {} }, asOwner)).thing;
+		}, ctx);
+	});
+
+test("browser e2e: the person's settings list the models over a chat, Global, a thing in Global and Home alike", async () => {
+	const opened = await openPage(
+		{
+			plugins: plugins("answer-actions", "fork-chat", "model-shortlist"),
+			as: async (server) => ({ kind: "person", person: await ownerOf(server), name: "Owner" }),
+			viewport: { width: 1280, height: 900, phone: false },
+		},
+		ctx,
+	);
+	try {
+		const { server } = opened;
+		const chat = await makeChat(server, "Shortlist places", await standIns(server, "n-small"), [{ user: "Hello" }]);
+		const pi = await piOf(server);
+		const notes = await makeDocument(server, pi);
+		for (const address of [`/w/${pi}/${chat}`, `/w/${pi}`, `/w/${pi}/t/${notes}`, "/"])
+			assert.deepEqual(await sectionAt(opened, address), ALL, address);
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	} finally {
+		await opened.close(ctx);
+	}
+});
+
+test("browser e2e: someone let into one chat and not into Global gets that chat's models, over it and over a thing in it", async () => {
+	let chat!: SessionId;
+	const opened = await openPage(
+		{
+			plugins: plugins("answer-actions", "fork-chat", "model-shortlist"),
+			as: async (server) => {
+				chat = await makeChat(server, "Shortlist guest", await standIns(server, "n-small"), [{ user: "Hello" }]);
+				return person(server, { name: "Guest", in: [chat] }, ctx);
+			},
+			viewport: { width: 1280, height: 900, phone: false },
+		},
+		ctx,
+	);
+	try {
+		const { server, browser } = opened;
+		const notes = await makeDocument(server, chat);
+		for (const address of [`/at/w/${chat}`, `/at/w/${chat}/t/${notes}`])
+			assert.deepEqual(await sectionAt(opened, address), ALL, address);
+		// Home is no place of theirs with models: said so, never an empty page.
+		await opened.open("/?modal=pi.chrome.me/models");
+		await browser.wait(`document.body.textContent.includes("can't be listed right now")`);
 		assert.deepEqual(server.errors, []);
 		assert.deepEqual(server.pageErrors, []);
 	} finally {

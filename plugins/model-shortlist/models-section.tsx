@@ -1,6 +1,6 @@
 // "Models to pick from" in the person's settings: every model offered, by provider, each ticked onto the shortlist or
-// off it, saved at once. The models are those of new chats in Pi, and those of the place the page shows: a provider
-// signed in at a project is listed while the settings are open over it.
+// off it, saved at once. The models are those of new chats in Global, and those of the place the page shows: a provider
+// signed in at a project is listed while the settings are open over it or a thing in it.
 
 import { Button } from "@earendil-works/elanor-react";
 import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -14,6 +14,7 @@ import {
 	SearchField,
 	useAction,
 	useMessages,
+	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
@@ -45,29 +46,37 @@ function useShortlist() {
 	return { shown, change, error };
 }
 
-/** The models to choose from (see the file's head), by provider and name; `undefined` while Pi's own load. */
+const INFO = ["info"] as const;
+
+/**
+ * The models to choose from (see the file's head), by provider and name. Global's are asked for by its own id
+ * (`PI_WORKSPACE` stands for it only where a workspace is read, and names no place whose models can be); someone let
+ * into a chat or a project alone has none of Global's, and gets those of the place shown.
+ */
 function useOffered() {
 	const route = useRoute();
 	const here: WorkspaceId | undefined =
-		(route.kind === "target" || route.kind === "at") && route.target.kind === "workspace"
-			? route.target.workspace
-			: undefined;
-	const pi = useSessionModels(PI_WORKSPACE, "new");
+		route.kind === "target" || route.kind === "at" ? route.target.workspace : undefined;
+	const root = useWorkspace(PI_WORKSPACE, INFO);
+	const info = root.kind === "ready" ? root.held.data.info : undefined;
+	const global = info?.present ? info.workspace : undefined;
+	const pi = useSessionModels(global, "new");
 	const there = useSessionModels(here, "new");
 	const own = useSessionModels(here, "own");
 	return useMemo(() => {
-		if (pi.kind === "loading") return { kind: "loading" } as const;
-		const rows = new Map<string, ProviderRows>();
-		for (const hold of [own, there, pi])
-			if (hold.kind === "ready") for (const row of hold.rows) rows.set(row.provider, row);
-		if (rows.size === 0 && pi.kind !== "ready") return { kind: "unavailable" } as const;
+		// A list no one asked for (no such place here) loads for good: only those asked for are waited for.
+		const asked = [...(here === undefined ? [] : [own, there]), ...(global === undefined ? [] : [pi])];
+		if (root.kind === "loading" || asked.some((hold) => hold.kind === "loading")) return { kind: "loading" } as const;
+		const ready = asked.flatMap((hold) => (hold.kind === "ready" ? [hold.rows] : []));
+		if (ready.length === 0) return { kind: "unavailable" } as const;
+		const rows = new Map(ready.flat().map((row): [string, ProviderRows] => [row.provider, row]));
 		return {
 			kind: "ready",
 			rows: [...rows.values()]
 				.filter((row) => row.models.length > 0)
 				.map((row) => ({ ...row, models: row.models.toSorted((a, b) => a.name.localeCompare(b.name)) })),
 		} as const;
-	}, [pi, there, own]);
+	}, [root.kind, global, here, pi, there, own]);
 }
 
 export function ModelsSection() {

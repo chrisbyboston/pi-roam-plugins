@@ -12,7 +12,7 @@ Open your settings (your name at the end of the title bar) and choose **Models t
 - The list is yours alone. Other people's pickers, the models agents may use, `@` mentions of a model and chats already running are as they were.
 - A new model your provider adds is not listed until you tick it.
 
-The section lists the models of the providers signed in for the whole Pi, and of those at the place the page shows. For a provider signed in at one project only, open the settings from there.
+The section lists the models of the providers signed in for the whole Pi, and of those at the place the page shows. For a provider signed in at one project only, open the settings from there, or from anything in it.
 
 ## How it works
 
