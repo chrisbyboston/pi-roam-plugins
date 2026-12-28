@@ -70,7 +70,7 @@ Timing-sweep and many-round concurrency tests (deterministic, offline):
 npm run stress
 ```
 
-Tests that require a real model, Handoff's summary eval and Session Inspector's root-cause eval (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another; `./scripts/eval-handoff` and `./scripts/eval-inspector` run one eval alone):
+Tests that require a real model and all discovered `plugins/*/evals/run.ts` runners (`PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another; run `./scripts/eval-handoff` or `./scripts/eval-inspector` to pass flags):
 
 ```sh
 npm run eval
@@ -91,7 +91,7 @@ Every test file is discovered by its path and filename; a test file that fits no
 | Server E2E | `plugins/<plugin>/test/(<name>.)?e2e.test.ts` | 30 s | `npm run check` |
 | Browser E2E | `plugins/<plugin>/test/(<name>.)?browser.test.ts` | 60 s | `npm run check` |
 | Stress | `plugins/<plugin>/test/(<name>.)?stress.test.ts` | 120 s | `npm run stress` |
-| Eval (live model) | `plugins/<plugin>/test/(<name>.)?eval.test.ts` | 120 s | `npm run eval` |
+| Eval (live model) | `plugins/<plugin>/test/(<name>.)?eval.test.ts` and `plugins/<plugin>/evals/run.ts` | 120 s | `npm run eval` |
 
 ## License
 

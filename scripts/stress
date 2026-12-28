@@ -9,13 +9,14 @@ cd "$REPO_ROOT"
 export PI_ROAM_ALLOW_LIVE_MODELS=0
 
 echo "==> Verifying test layer discovery"
-node "$REPO_ROOT/scripts/discover-tests.mjs" --verify
+node "$REPO_ROOT/scripts/discover-tests.ts" --verify
 
-mapfile -t stress_files < <(node "$REPO_ROOT/scripts/discover-tests.mjs" --list stress)
-if [ ${#stress_files[@]} -eq 0 ]; then
-	echo "No stress test files discovered."
-	exit 0
+stress_raw="$(node "$REPO_ROOT/scripts/discover-tests.ts" --list stress)"
+if [ -z "$stress_raw" ]; then
+	echo "error: stress layer discovered 0 files" >&2
+	exit 1
 fi
 
+mapfile -t stress_files <<<"$stress_raw"
 echo "==> Running stress tests (${#stress_files[@]} files, timeout 120000ms)"
 exec_with_pi_roam --test --test-timeout=120000 "${stress_files[@]}"

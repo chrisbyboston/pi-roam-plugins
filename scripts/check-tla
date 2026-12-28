@@ -53,7 +53,7 @@ expect() {
 	echo "ok $spec_dir/$cfg: $expected"
 }
 
-SPEC_JSON="$(node "$REPO_ROOT/scripts/discover-tests.mjs" --tla-json "$@")"
+SPEC_JSON="$(node "$REPO_ROOT/scripts/discover-tests.ts" --tla-json "$@")"
 CHECKS="$(node -e '
 const specs = JSON.parse(process.argv[1]);
 for (const spec of specs) {

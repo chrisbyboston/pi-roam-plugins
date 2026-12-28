@@ -29,7 +29,7 @@ function assertLiveModelsAllowed(where: string): void {
 
 assertLiveModelsAllowed("imported test-support/real-models.ts");
 
-/** What `scripts/check` runs on: real, cheap and fast. `PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another. */
+/** What `npm run eval` runs on: real, cheap and fast. `PLUGINS_MODEL=<provider>/<model>[:<thinking>]` picks another. */
 export const MODEL = process.env.PLUGINS_MODEL ?? "anthropic/claude-haiku-5-5:low";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;

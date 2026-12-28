@@ -13,27 +13,36 @@ export CHROMIUM_BIN="${CHROMIUM_BIN:-$(command -v chromium || command -v google-
 echo "==> Checking types, Biome and plugin rules"
 "$REPO_ROOT/scripts/check-code"
 
-echo "==> Verifying test layer discovery and live-provider guard"
-node "$REPO_ROOT/scripts/discover-tests.mjs" --verify
+echo "==> Verifying test layer discovery"
+node "$REPO_ROOT/scripts/discover-tests.ts" --verify
+
+discover_nonempty() {
+	local layer="$1"
+	local raw
+	raw="$(node "$REPO_ROOT/scripts/discover-tests.ts" --list "$layer")"
+	if [ -z "$raw" ]; then
+		echo "error: test layer '$layer' discovered 0 files" >&2
+		exit 1
+	fi
+	printf '%s\n' "$raw"
+}
 
 run_layer() {
 	local label="$1" layer="$2" timeout_ms="$3"
+	local raw
+	raw="$(discover_nonempty "$layer")"
 	local files=()
-	mapfile -t files < <(node "$REPO_ROOT/scripts/discover-tests.mjs" --list "$layer")
-	if [ ${#files[@]} -eq 0 ]; then
-		return
-	fi
+	mapfile -t files <<<"$raw"
 	echo "==> Running $label (${#files[@]} files, timeout ${timeout_ms}ms)"
 	exec_with_pi_roam --test --test-timeout="$timeout_ms" "${files[@]}"
 }
 
-mapfile -t py_files < <(node "$REPO_ROOT/scripts/discover-tests.mjs" --list python)
-if [ ${#py_files[@]} -gt 0 ]; then
-	echo "==> Running Python unit tests (${#py_files[@]} files, timeout 15s)"
-	for py_file in "${py_files[@]}"; do
-		timeout 15s python3 -B "$py_file"
-	done
-fi
+py_raw="$(discover_nonempty python)"
+mapfile -t py_files <<<"$py_raw"
+echo "==> Running Python unit tests (${#py_files[@]} files, timeout 15s)"
+for py_file in "${py_files[@]}"; do
+	timeout 15s python3 -B "$py_file"
+done
 
 run_layer "unit tests" unit 10000
 run_layer "property tests" property 15000
