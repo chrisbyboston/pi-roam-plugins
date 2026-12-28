@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
+import { listen } from "../../../test-support/listen.ts";
 import { findUnreads } from "../slack-api.ts";
 
 const DAY = 86_400;
@@ -94,8 +94,7 @@ const slack = createServer(async (request, response) => {
 });
 
 before(async () => {
-	await new Promise<void>((resolve) => slack.listen(0, "127.0.0.1", resolve));
-	process.env.SLACK_MCP_STAND_IN = `http://127.0.0.1:${(slack.address() as AddressInfo).port}`;
+	process.env.SLACK_MCP_STAND_IN = await listen(slack);
 });
 after(() => {
 	delete process.env.SLACK_MCP_STAND_IN;

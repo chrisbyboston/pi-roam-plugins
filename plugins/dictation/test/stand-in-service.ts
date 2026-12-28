@@ -1,11 +1,11 @@
 // A stand-in for the speech-to-text service, and a Pi set up to use it, as its admin sets it up.
 
 import { createServer, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
 import { BACKGROUND_CONTEXT, type Ctx, type PersonId, type Reference, until } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf } from "../../../test-support/chats.ts";
+import { listen } from "../../../test-support/listen.ts";
 import { type ServiceId, ServiceKind } from "../contract.ts";
 
 export const TOKEN = "a-stand-in-token-of-this-test";
@@ -29,11 +29,11 @@ export async function standInService() {
 		asked.push({ headers: request.headers, body: Buffer.concat(parts) });
 		return say(now.status, now.answer);
 	});
-	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+	const address = await listen(service);
 	return {
 		asked,
 		now,
-		address: `http://127.0.0.1:${(service.address() as AddressInfo).port}`,
+		address,
 		close: () => new Promise<void>((resolve) => void service.close(() => resolve())),
 	};
 }

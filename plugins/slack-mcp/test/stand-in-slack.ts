@@ -4,7 +4,6 @@
 
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import {
 	BACKGROUND_CONTEXT,
 	type Ctx,
@@ -17,6 +16,7 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { listen } from "../../../test-support/listen.ts";
 import { type AccountId, AccountKind } from "../contract.ts";
 
 /** Somebody at an organization, whom that organization's own Slack app signs in. */
@@ -318,8 +318,7 @@ export async function standInSlack() {
 			: say(200, { jsonrpc: "2.0", id: message.id, result });
 	});
 
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const origin = await listen(server);
 	process.env.SLACK_MCP_STAND_IN = origin;
 
 	return {

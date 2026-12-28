@@ -6,7 +6,6 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import {
 	BACKGROUND_CONTEXT,
@@ -23,6 +22,7 @@ import { builtInKindOf } from "@earendil-works/pi-roam/v1/providers";
 import { Gives } from "@earendil-works/pi-roam/v1/server";
 import { type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { listen } from "../../../test-support/listen.ts";
 import { ProviderUsage } from "../contract.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -125,10 +125,9 @@ async function addApiKeyProvider(
 }
 
 before(async () => {
-	await new Promise<void>((resolve) => mockUpstream.listen(0, "127.0.0.1", resolve));
-	const port = (mockUpstream.address() as AddressInfo).port;
+	const address = await listen(mockUpstream);
 	process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS = JSON.stringify({
-		openrouter: `http://127.0.0.1:${port}`,
+		openrouter: address,
 	});
 	server = await testServer({ plugins: plugins("provider-usage") }, ctx);
 	owner = await ownerOf(server);

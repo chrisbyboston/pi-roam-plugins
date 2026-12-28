@@ -28,6 +28,8 @@ const seen = (selector: string) =>
 	`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))`;
 /** A page expression: the one sidequest or draft in sight. */
 const DRAFT = `${seen("[data-sidequest-draft]")}[0]`;
+/** The draft has the caret and can send: before it reached the server it refuses, and puts the words back. */
+const DRAFT_OPEN = `${DRAFT}?.contains(document.activeElement) && ${DRAFT}.querySelector("[data-handoff-summarize]")?.disabled === false`;
 const SHOWN = `${seen("[data-sidequest]")}[0]`;
 
 const LONG_REPLY = Array.from(
@@ -58,35 +60,44 @@ async function chatPage() {
 		},
 		ctx,
 	);
-	const { server, browser } = opened;
-	const [model, other] = await provider.addTo(server);
-	const source = await makeChat(server, "Harbour plans", model!, [
-		{ user: "Two things: move sign-in to OAuth, and pick a colour for the docs site." },
-		{ assistant: "OAuth: the client id is orchid-3318 and the redirect is still missing. Docs: we chose teal." },
-		{ user: "Later question" },
-		{ assistant: "Later answer" },
-	]);
-	const elsewhere = await makeChat(server, "Another chat", model!, [{ user: "Hello" }, { assistant: "Over here." }]);
-	const at = `/w/${await piOf(server)}/${source}?app=pi.coding.app`;
-	const open = async () => {
-		await opened.open(at);
-		await browser.wait(`document.querySelectorAll("[data-handoff-chat]").length >= 2`);
+	const close = async () => {
+		await opened.close(ctx);
+		provider.close();
 	};
-	await open();
-	return {
-		opened,
-		server,
-		browser,
-		provider,
-		source,
-		elsewhere,
-		other: other!,
-		open,
-		close: async () => {
-			await opened.close(ctx);
-			provider.close();
-		},
-	};
+	try {
+		const { server, browser } = opened;
+		const [model, other] = await provider.addTo(server);
+		const source = await makeChat(server, "Harbour plans", model!, [
+			{ user: "Two things: move sign-in to OAuth, and pick a colour for the docs site." },
+			{ assistant: "OAuth: the client id is orchid-3318 and the redirect is still missing. Docs: we chose teal." },
+			{ user: "Later question" },
+			{ assistant: "Later answer" },
+		]);
+		const elsewhere = await makeChat(server, "Another chat", model!, [
+			{ user: "Hello" },
+			{ assistant: "Over here." },
+		]);
+		const at = `/w/${await piOf(server)}/${source}?app=pi.coding.app`;
+		const open = async () => {
+			await opened.open(at);
+			await browser.wait(`document.querySelectorAll("[data-handoff-chat]").length >= 2`);
+		};
+		await open();
+		return {
+			opened,
+			server,
+			browser,
+			provider,
+			source,
+			elsewhere,
+			other: other!,
+			open,
+			close,
+		};
+	} catch (error) {
+		await close();
+		throw error;
+	}
 }
 
 const session = (page: OpenedPage) => page.browser.evaluate<SessionId>(`${SHOWN}.getAttribute("data-sidequest")`);
@@ -164,7 +175,7 @@ test("a sidequest: started where the caret goes with it, on the model picked, a 
 		// The chat's composer has the caret, as while writing; the button leaves it there, and the draft takes it.
 		await browser.evaluate(`document.querySelector("[data-composer] [role=textbox]").focus()`);
 		await browser.click("[data-handoff-chat]");
-		await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+		await browser.wait(DRAFT_OPEN);
 		assert.match(
 			await browser.evaluate(`${DRAFT}.innerText`),
 			/From Harbour plans[\s\S]*OAuth: the client id is orchid-3318/,
@@ -235,7 +246,7 @@ test("a sidequest: started where the caret goes with it, on the model picked, a 
 		// A sidequest of the sidequest, the caret in the first one's composer.
 		await browser.wait(`${SHOWN}.querySelector("[data-handoff-chat]") !== null`);
 		await browser.click(`[data-sidequest="${first}"] [data-handoff-chat]`);
-		await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+		await browser.wait(DRAFT_OPEN);
 		await typeHere(opened, "Confirm the client id once more. Use no tools.");
 		await browser.enter();
 		await browser.wait(`${SHOWN} !== undefined && ${SHOWN}.getAttribute("data-sidequest") !== "${first}"`);
@@ -277,7 +288,7 @@ test("a connection that drops while the chat is summed up costs nothing: the tab
 		const hold = provider.hold((req) => req.raw.includes("structured context checkpoint summary"));
 		try {
 			await browser.click("[data-handoff-chat]");
-			await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+			await browser.wait(DRAFT_OPEN);
 			await typeHere(opened, "Reply with one word: back. Use no tools.");
 			await browser.enter();
 			await hold.entered;
@@ -312,7 +323,7 @@ test("a sidequest goes on when its page doesn't, and its row has all that a chat
 		const startHeld = async (words: string) => {
 			const hold = provider.hold((req) => req.raw.includes("structured context checkpoint summary"));
 			await browser.click("[data-handoff-chat]");
-			await browser.wait(`${DRAFT} !== undefined && ${DRAFT}.contains(document.activeElement)`);
+			await browser.wait(DRAFT_OPEN);
 			await typeHere(opened, words);
 			await browser.enter();
 			await hold.entered;

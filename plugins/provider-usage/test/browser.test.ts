@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -24,6 +23,7 @@ import { makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1
 import { AgentKind, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { openPage, type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { listen } from "../../../test-support/listen.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const OPENROUTER_KEY = "sk-or-v1-browser-test-key";
@@ -96,10 +96,9 @@ test("browser e2e: usage stays beside the account on desktop, phone and Duo; chi
 		}
 		res.writeHead(404).end();
 	});
-	await new Promise<void>((resolve) => mockUpstream.listen(0, "127.0.0.1", resolve));
-	const port = (mockUpstream.address() as AddressInfo).port;
+	const address = await listen(mockUpstream);
 	process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS = JSON.stringify({
-		openrouter: `http://127.0.0.1:${port}`,
+		openrouter: address,
 	});
 
 	const oldPath = process.env.PATH;

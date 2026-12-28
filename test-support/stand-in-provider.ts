@@ -3,12 +3,12 @@
 
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { listen } from "./listen.ts";
 
 export type CapturedRequest = {
 	readonly model: string;
@@ -135,8 +135,7 @@ export async function standInProvider(answerOrOptions: string | StandInOptions) 
 		chunks.push("data: [DONE]\n\n");
 		response.end(chunks.join(""));
 	});
-	await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
-	const baseUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`;
+	const baseUrl = `${await listen(service)}/v1`;
 
 	return {
 		asked,
