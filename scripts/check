@@ -9,7 +9,7 @@ source "$REPO_ROOT/scripts/pi-roam-modules"
 cd "$REPO_ROOT/plugins"
 
 echo "==> Checking plugin manifests & rules"
-for plugin in answer-actions fork-chat github-mcp handoff-chat model-relay model-shortlist provider-usage learn dictation bookmarks; do
+for plugin in answer-actions fork-chat github-mcp slack-mcp handoff-chat model-relay model-shortlist provider-usage learn dictation bookmarks; do
 	pi-roam plugin check "$plugin"
 done
 
@@ -22,6 +22,7 @@ node --test \
 	fork-chat/test/entries.property.test.ts \
 	fork-chat/test/orchestrator.test.ts \
 	github-mcp/test/expiry.property.test.ts \
+	slack-mcp/test/oauth.property.test.ts \
 	handoff-chat/test/prompt.property.test.ts \
 	handoff-chat/test/lineage.property.test.ts \
 	handoff-chat/test/orchestrator.test.ts \
@@ -59,6 +60,8 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	fork-chat/test/subagent.browser.test.ts \
 	github-mcp/test/e2e.test.ts \
 	github-mcp/test/browser.test.ts \
+	slack-mcp/test/e2e.test.ts \
+	slack-mcp/test/browser.test.ts \
 	handoff-chat/test/eval.test.ts \
 	handoff-chat/test/e2e.test.ts \
 	handoff-chat/test/sidequest.e2e.test.ts \
