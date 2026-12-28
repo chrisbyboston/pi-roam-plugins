@@ -52,4 +52,6 @@ echo "==> Model-checking discovered TLA+ specs and mutants"
 "$REPO_ROOT/scripts/check-tla"
 
 run_layer "server E2E tests" server 45000
+# Every file starts a Pi and bundles its plugins. With a file per core (20) they starve each other: 2 of 2 runs timed out,
+# where 9 at once passed 2 of 2 in about the same time.
 run_layer "Chromium browser tests" browser 60000 --test-concurrency=9
