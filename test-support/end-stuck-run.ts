@@ -4,8 +4,8 @@
 
 import { after } from "node:test";
 
-/** Its own `after` hooks run in this time too. */
-const GRACE_MS = 30_000;
+/** The file's own `after` hooks run in this time too: as long as the longest limit `scripts/check` gives one. */
+const GRACE_MS = 60_000;
 
 if (process.env.NODE_TEST_CONTEXT !== undefined)
 	after(() => {
