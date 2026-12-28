@@ -4,6 +4,7 @@
 //   and waits for the registration to apply in `readyAgent` before its first message goes out.
 // - Exposes start, status, message, change_plan, and stop tools under the plugin's namespace (`scope: "main"`).
 // - Bridges paused runs to Pi Roam Inbox requests so verified people answer directly with no agent in between.
+// - Tells the conversation that started a run when it pauses, finishes or is stopped (`news.ts`).
 // - Serves `WorkflowRuns` to the Workflows side pane with live steps, evidence, reviews, pause info, and Stop.
 
 import { execFile } from "node:child_process";
@@ -55,7 +56,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Machines } from "@earendil-works/pi-roam/v1/environments";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import {
 	admitBySessionAccess,
 	ConversationIdle,
@@ -99,6 +100,7 @@ import {
 	type MergePolicy,
 	type PauseOutcome,
 	type RepositorySettings,
+	RunNews,
 	WorkflowHostRepositories,
 	WorkflowPauseOutcome,
 	WorkflowPauseRequest,
@@ -107,6 +109,7 @@ import {
 	type WorkflowRunView,
 	WorkflowsKind,
 } from "./contract.ts";
+import { Unsaid, type UnsaidNews } from "./news.ts";
 import { workflowsPlugin } from "./plugin.ts";
 import { type Question, Questions } from "./questions.ts";
 import { buildRunViews, stepToolsWithFinish, uniqueSubagentName } from "./validation.ts";
@@ -474,6 +477,14 @@ export default defineFacet((host) => {
 				},
 			},
 			policy: async (action, input) => (await repositoryFor(input.run)).policy(action, input),
+			// Between steps nothing is said. The rest is only written down here: this runs inside the run's own commit.
+			post: async (run, { kind, text }, { tx, conversationId, key }) => {
+				// What the cleanup left behind comes as a post of its own; it is said with the end instead, in one message.
+				if (kind === "progress" || key === `${run.id}:release`) return;
+				const left = kind === "paused" ? undefined : (await tx.doc(bundle.doc)).runs[run.id]?.released?.report;
+				const data = { run: run.id, what: kind, text: [text, left].filter(Boolean).join(" ").slice(0, 20_000) };
+				(await tx.doc(Unsaid)).news.push({ key: `${run.key}:${key}`, conversation: conversationId, data });
+			},
 			release: async (run, ctx) => (inRepository(run) ? (await repositoryFor(run)).release(run, ctx) : undefined),
 		};
 
@@ -550,7 +561,10 @@ export default defineFacet((host) => {
 				const run = detailStr(res.details, "run");
 				const digest = detailStr(res.details, "digest");
 				return answered({
-					text: res.text,
+					text:
+						`Started ${args.workflow ?? "the workflow"} as run ${run} (plan ${digest}). It works on its own, and people see ` +
+						"its progress in the Workflows pane. You get a message here once it has finished or was stopped; if it pauses, " +
+						"the person is asked directly. End your turn now: do not wait for it or poll its status.",
 					...(run === undefined ? {} : { run }),
 					...(digest === undefined ? {} : { digest }),
 				});
@@ -560,7 +574,8 @@ export default defineFacet((host) => {
 		const statusTool = defineTool({
 			name: toolName("status"),
 			description:
-				"Reads the status, plan digest, steps, artifacts and pause reason of a workflow run, or lists all runs in this session.",
+				"Reads the status, plan digest, steps, artifacts and pause reason of a workflow run, or lists all runs in this session. " +
+				"For a question about a run, not to wait for one: a message tells you when it ends.",
 			scope: "main",
 			replay: "safe",
 			parameters: obj({
@@ -722,6 +737,7 @@ export default defineFacet((host) => {
 		const asked = new Map<string, Asking>();
 		let lastDocState: Readonly<WorkflowDocState> | undefined;
 		let docWatch: Awaited<ReturnType<OpenHarness["durable"]["watchDoc"]>>;
+		let newsWatch: { stop(): unknown } | undefined;
 		let watchedHarness: OpenHarness | undefined;
 		const docListeners = new Set<() => void>();
 		/** Stops keeping the runs of the harness under watch alive. */
@@ -790,6 +806,50 @@ export default defineFacet((host) => {
 			questions.delete(key);
 		};
 
+		/** Places one message in its conversation, unless a worker before this one has. */
+		const say = async (open: OpenHarness, { key, conversation, data }: UnsaidNews): Promise<void> => {
+			const to = await open.durable.conversation(conversation, BACKGROUND_CONTEXT);
+			await open.durable.commit(async (tx) => {
+				const unsaid = await tx.doc(Unsaid);
+				const at = unsaid.news.findIndex((one) => one.key === key);
+				if (at < 0) return;
+				const requestId = `workflow-news:${key}`;
+				if (data.what === "paused")
+					// Only shown: a person answers it, and the agent's prompt names the paused run whenever it works next.
+					await to?.admit(tx, { type: "write", requestId, entry: { kind: RunNews.kind, data } });
+				else {
+					const author = { kind: "plugin", plugin: workflowsPlugin.name, name: "Workflows" } as const;
+					const said = `Run ${data.run} ${data.what === "finished" ? "has finished" : "was stopped"}. ${data.text}\n\nTell the person what came of it.`;
+					const draft = inputDraft(author, said, [], { kind: RunNews.kind, data });
+					await to?.admit(tx, { ...draft, requestId, whenBusy: "steer" });
+				}
+				unsaid.news.splice(at, 1);
+			}, BACKGROUND_CONTEXT);
+		};
+
+		/** Says what `open`'s runs write down, in order, starting with what the last worker left. */
+		const sayNews = async (open: OpenHarness): Promise<void> => {
+			await open.durable.commit(async (tx) => void (await tx.doc(Unsaid)), BACKGROUND_CONTEXT);
+			const watch = await open.durable.watchDoc(Unsaid, BACKGROUND_CONTEXT);
+			if (watch === undefined) return;
+			const over = () => watchedHarness !== open || open.closing;
+			if (over()) return void watch.stop();
+			newsWatch = watch;
+			const sayAll = async (news: readonly UnsaidNews[]) => {
+				try {
+					if (news.length > 0) await open.ready(BACKGROUND_CONTEXT);
+					for (const one of news) if (!over()) await say(open, one);
+				} catch (error) {
+					if (!over()) reportError("workflows: tell the chat about a run", error, BACKGROUND_CONTEXT);
+				}
+			};
+			const left = sayAll(watch.value.news);
+			watch.start(async (call) => {
+				await left;
+				if (call.kind === "value") await sayAll(call.value.news);
+			});
+		};
+
 		const startAsking = (open: OpenHarness, key: string, question: Question): Asking => {
 			const asking: Asking = { ...withCancel(BACKGROUND_CONTEXT), ended: Promise.withResolvers<void>() };
 			asked.set(key, asking);
@@ -832,6 +892,8 @@ export default defineFacet((host) => {
 			docWatch = undefined;
 			watchedHarness = undefined;
 			if (current !== undefined) void current.stop();
+			void newsWatch?.stop();
+			newsWatch = undefined;
 			for (const { cancel } of asked.values()) cancel();
 			asked.clear();
 			questions.clear();
@@ -849,6 +911,9 @@ export default defineFacet((host) => {
 				return;
 			}
 			watchedHarness = open;
+			void sayNews(open).catch((error: unknown) => {
+				if (!open.closing) reportError("workflows: watch what the chat has to hear", error, BACKGROUND_CONTEXT);
+			});
 			// Keep this harness's runs alive while it is open, then materialize the session workflow document (so `watchDoc` always attaches even before the first run starts).
 			void (async () => {
 				try {

@@ -18,10 +18,12 @@ import {
 	configureWorkflowsInGlobal,
 	createRepoFixture,
 	gitSync,
+	lastMessageText,
 	makeWorkflowSession,
 	PLUGIN_ROOT,
 	sendToSession,
 	toolResultCount,
+	waitFor,
 	waitForFile,
 	waitForRuns,
 	workerPidOf,
@@ -212,6 +214,9 @@ done
 	assert.ok(committedSha.length === 40, "captured committed SHA");
 	assert.equal(fixture.tip(), committedSha, "exact commit landed on main");
 	assert.equal(fixture.commitCount(), initialCount + 2, "tests + code commits landed once");
+	const heardEnd = () => provider.requests.filter((r) => /Run r1 has finished/.test(lastMessageText(r)));
+	await waitFor(() => heardEnd().length > 0, "the agent to hear of the end after both crashes");
+	assert.equal(heardEnd().length, 1);
 	// The killed worker's push lives on, so the next worker may push the same commit beside it. Git lets one of them in.
 	const moves = gitSync(fixture.origin, "reflog", "show", "--format=%H", "main").split("\n");
 	assert.equal(moves.length, 2, "main moved once after the fixture's first push");

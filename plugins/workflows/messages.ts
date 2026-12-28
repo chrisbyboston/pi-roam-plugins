@@ -51,6 +51,12 @@ export const messages = workflowsPlugin.messages({
 		pauseDecline: "Decline",
 		pauseStepLabel: (step: string, cause: string) => `Paused at ${step} (${cause})`,
 
+		// Messages in the chat
+		newsPaused: (run: string) => `Run ${run} waits for you`,
+		newsFinished: (run: string) => `Run ${run} has finished`,
+		newsStopped: (run: string) => `Run ${run} was stopped`,
+		newsAnswer: "Answer in the Inbox or in the Workflows pane.",
+
 		// Side pane
 		paneTitle: "Workflows",
 		emptyRuns: "No workflow runs in this session yet.",

@@ -210,6 +210,13 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 	assert.equal(paneSnapshot.hasAgentBtn, true, "shows step agent button");
 	assert.equal(paneSnapshot.desktopOverflow, false, "no horizontal overflow at desktop width");
 
+	// The chat says the same, and where to answer.
+	const news = (what: string) =>
+		`[...document.querySelectorAll('[data-workflows-news="${what}"]')].map((e) => e.textContent)`;
+	const [asks, ...others] = (await opened.browser.evaluate(news("paused"))) as string[];
+	assert.match(asks!, /Confirm whether docs note goes in README\..*Inbox.*Workflows pane/s);
+	assert.deepEqual(others, []);
+
 	// Declining the Inbox question takes the question away, never the pane's answer field.
 	const [asking] = await waitForRuns(opened.server, session, () => true, "the paused run");
 	const turn = asking!.paused!.turn;
@@ -294,6 +301,15 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 		`document.querySelector('[data-workflows-run="r1"][data-workflows-status="stopped"]') !== null`,
 		"run status transitions to stopped after pressing Stop",
 	);
+	await opened.browser.size(DESKTOP);
+	// One message, with what the cleanup left behind.
+	await waitPage(
+		opened.browser,
+		opened.server,
+		`${news("stopped")}.some((text) => text.includes("was kept, because it is not merged"))`,
+		"the chat to say it was stopped",
+	);
+	assert.equal(((await opened.browser.evaluate(news("stopped"))) as string[]).length, 1);
 	assert.deepEqual(opened.browser.errors, [], "no browser errors");
 	assert.deepEqual(opened.server.pageErrors, [], "no page errors");
 });

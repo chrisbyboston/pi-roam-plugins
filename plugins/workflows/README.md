@@ -67,7 +67,7 @@ An edit applies at once. `pi-roam config check` reports a profile that can't be 
 
 - **Roles**: `coding` needs `test-lead`, `coder`, `code-reviewer` and `pr-maker`, each with a model. The tools field takes names such as `read, edit, write, bash`; left blank, a role gets them all. `pr-maker` pushes the branch and opens the pull request, so say so in its instructions.
 
-**5. Run it.** In a session of that project, ask: *Run the coding workflow: add a seat limit.* The session needs no folder of its own. Open **+ → Workflows** to follow it. For plain requests to start the workflow too, add an **Instructions** text there that says so.
+**5. Run it.** In a session of that project, ask: *Run the coding workflow: add a seat limit.* The session needs no folder of its own. Open **+ → Workflows** to follow it. The chat says when the run pauses, finishes or is stopped, and the agent hears of the last two. For plain requests to start the workflow too, add an **Instructions** text there that says so.
 
 ## Who decides what
 

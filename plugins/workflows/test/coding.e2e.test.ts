@@ -17,11 +17,13 @@ import {
 	allMessagesText,
 	configureWorkflowsInGlobal,
 	createRepoFixture,
+	lastMessageText,
 	makeWorkflowSession,
 	PLUGIN_ROOT,
 	sendToSession,
 	subagentNamesOf,
 	toolResultCount,
+	waitFor,
 	waitForRuns,
 	writeHostProfiles,
 } from "./e2e-support.ts";
@@ -280,6 +282,7 @@ it("runs coding.yaml end-to-end: CI rejects commit 1, review rejects commit 2, e
 				`${error instanceof Error ? error.message : String(error)}\nProvider requests (${provider.requests.length}): ${JSON.stringify(summary, null, 2)}`,
 			);
 		}
+		const mainRequests = () => provider.requests.filter(({ model }) => model === "main-model");
 		const run = runs[0]!;
 		assert.equal(run.name, "coding");
 		assert.equal(run.status, "finished");
@@ -307,6 +310,14 @@ it("runs coding.yaml end-to-end: CI rejects commit 1, review rejects commit 2, e
 		assert.match(run.reviews[0]!.summary, /Add reviewed\.txt/);
 		assert.equal(run.reviews[1]!.verdict, "pass");
 		assert.equal(run.reviews[1]!.revisions.change, thirdCommitSha);
+
+		// The agent is told to end its turn, hears nothing between steps, and hears of the end once.
+		await waitFor(() => mainRequests().length >= 3, "the agent to hear of the end");
+		const [, startedAs, ended, ...more] = mainRequests();
+		assert.match(lastMessageText(startedAs!), /End your turn now/);
+		assert.doesNotMatch(lastMessageText(startedAs!), /[Pp]rogress and results will be posted/);
+		assert.match(allMessagesText(ended!), /Run r1 has finished.*Merged [0-9a-f]{12} into main/s);
+		assert.deepEqual(more, []);
 
 		// All step agents are visible as real Pi Roam subagents, including review-2 for the non-reused review step.
 		const subagents = await subagentNamesOf(server, session);

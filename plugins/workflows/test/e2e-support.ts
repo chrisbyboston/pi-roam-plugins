@@ -489,6 +489,15 @@ export async function workerPidOf(server: TestServer, session: SessionId): Promi
 	return state !== undefined && "pid" in state ? state.pid : undefined;
 }
 
+/** Waits until `done`, looking again at each turn of the event loop (bounded). */
+export async function waitFor(done: () => boolean, label: string, timeoutMs = 15_000): Promise<void> {
+	const end = Date.now() + timeoutMs;
+	while (!done()) {
+		if (Date.now() > end) throw new Error(`Timed out waiting for ${label}`);
+		await nextTurn();
+	}
+}
+
 /** Waits until a file appears on disk (event-driven via parent directory watch, bounded). */
 export async function waitForFile(path: string, label: string, timeoutMs = 15_000): Promise<void> {
 	const { existsSync } = await import("node:fs");

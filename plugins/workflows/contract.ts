@@ -207,6 +207,10 @@ export const WorkflowPauseOutcome = workflowsPlugin.remote("pause-outcome", {
 	state: { outcome: PauseOutcome },
 });
 
+/** What the chat hears of a run it started; its data is stored, so a changed shape is a new entry kind. */
+export type RunNewsData = { run: string; what: "paused" | "finished" | "stopped"; text: string };
+export const RunNews = workflowsPlugin.entry<RunNewsData>("news");
+
 /** One step of a workflow run as shown in the side pane. */
 export const WorkflowStepView = obj({
 	name: str(),
