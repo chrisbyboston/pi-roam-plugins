@@ -2,8 +2,8 @@
 
 ## [0.1.1]
 
-- A first sign-in now names its MCP server before writing the token to the vault and checks the server still exists before and after committing, so deleting the server mid-sign-in leaves the account signed out and revokes the grant at Slack instead of leaving it signed in with a deleted server.
-- Deleting an MCP server during a concurrent rotating token renewal now retries if the grant changed while reading the vault, so the newly rotated grant is revoked at Slack instead of the stale one.
+- Deleting an account's Slack MCP server while its first sign-in was finishing could leave the account signed in with no server, also after a restart. It now ends signed out, the sign-in cancelled at Slack too. An account already in that state is put right by signing out and in again.
+- Deleting the MCP server while the token was being renewed ended the old token at Slack and left the new one working. The new one now ends.
 
 ## [0.1.0]
 
