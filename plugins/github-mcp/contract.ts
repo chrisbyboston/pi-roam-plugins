@@ -1,6 +1,6 @@
-// The GitHub account agents use GitHub's MCP server as: one in Pi. Data only.
+// A GitHub account agents use GitHub's MCP server as: any number, each at Global or in a project. Data only.
 
-import { type IdOf, method, nul, num, obj, type Static, str, union, viewer } from "@earendil-works/pi-roam/v1";
+import { editor, type IdOf, method, nul, num, obj, type Static, str, union, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { githubPlugin } from "./plugin.ts";
 
@@ -9,11 +9,13 @@ export const Account = obj({ login: str(), expiresAt: union([num(), nul()]) });
 export type Account = Static<typeof Account>;
 
 /**
- * The account, `null` while signed out. Its token goes in and never comes out. Only an admin changes it: every agent the
- * MCP server reaches acts as this account.
+ * A GitHub account, `null` while signed out. Its token goes in and never comes out. The agents where it is, and below,
+ * act as this account. As with a model provider, people add one, and it is its maker's and admins' to sign in.
  */
 export const AccountKind = githubPlugin.thing("account", {
 	version: 1,
+	make: { atLeast: editor, for: "people" },
+	input: obj({}),
 	state: { account: union([Account, nul()]) },
 	methods: {
 		/** Signs in with `token` in place of the last one, once GitHub said whose it is; makes the MCP server if missing. */
@@ -25,9 +27,8 @@ export const AccountKind = githubPlugin.thing("account", {
 		read: { label: messages.message("tickRead"), gives: ["account"], atLeast: viewer },
 		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "signIn", "signOut"] },
 	},
-	seed: { name: "GitHub", input: {} },
 });
 
-/** The account's id. */
+/** An account's id. */
 export type AccountId = IdOf<typeof AccountKind>;
 export const AccountId = str<AccountId>();

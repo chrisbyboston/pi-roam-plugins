@@ -2,7 +2,7 @@
 	"name": "@chrisbyboston/pi-roam-github-mcp",
 	"version": "0.1.0",
 	"type": "module",
-	"description": "Connects agents to GitHub's hosted MCP server with a personal access token kept in Pi's vault. Nothing runs locally, and the sign-in survives restarts.",
+	"description": "Connects agents to GitHub's hosted MCP server with personal access tokens kept in Pi's vault, a different GitHub account for each project if you like. Nothing runs locally, and sign-ins survive restarts.",
 	"license": "MIT",
 	"keywords": [
 		"pi-roam-plugin"

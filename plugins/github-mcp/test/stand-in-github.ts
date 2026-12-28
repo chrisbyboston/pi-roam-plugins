@@ -1,17 +1,25 @@
 // A stand-in for GitHub: whose a token is (`/user`), and its hosted MCP server (`/mcp/`), which takes the same tokens.
-// And a Pi whose account is held as a person holds it.
+// And accounts added and held as a person does.
 
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { BACKGROUND_CONTEXT, type Ctx, type PersonId, type Reference, until } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	type Ctx,
+	type PersonId,
+	type Reference,
+	until,
+	Workspace,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { piOf } from "../../../test-support/chats.ts";
 import { type AccountId, AccountKind } from "../contract.ts";
 
 export const TOKEN = "github_pat_stand_in_1";
 export const OTHER = "github_pat_stand_in_2";
+export const THIRD = "github_pat_stand_in_3";
 export const EXPIRES = "2027-03-28 14:21:11 UTC";
 
 type Message = { readonly id?: number | string; readonly method: string; readonly params?: { readonly name?: string } };
@@ -21,6 +29,7 @@ export async function standInGitHub() {
 	const tokens = new Map([
 		[TOKEN, { login: "octocat", expires: EXPIRES as string | undefined }],
 		[OTHER, { login: "hubot", expires: undefined }],
+		[THIRD, { login: "monalisa", expires: undefined }],
 	]);
 	const asked: { readonly path: string; readonly token: string; readonly method: string }[] = [];
 	const now = { userStatus: 200 };
@@ -88,27 +97,29 @@ function resultOf({ method, params }: Message, login: string): object | undefine
 	}
 }
 
-/** The account's thing, once it and the vault its token goes to are made. */
-export const accountThing = (server: TestServer): Promise<AccountId> =>
-	server.host.root(async (root) => {
-		const made = async (kind: typeof AccountKind.name) =>
-			until((await root.get(OneThing, { kind })).thing, (id) => id !== "", within(kind, root));
-		await made(FileVaultKind.name);
-		return (await made(AccountKind.name)) as AccountId;
-	}, BACKGROUND_CONTEXT);
-
-/** Runs `use` with the account as `person` holds it. */
-export async function withAccount<T>(
+/** `person` adds a GitHub account named `name` in `workspace`, as "+ New" does, once the vault its token goes to is made. */
+export const addAccount = (
 	server: TestServer,
 	person: PersonId,
+	workspace: WorkspaceId,
+	name = "GitHub",
+): Promise<AccountId> =>
+	as(server, person, async (root) => {
+		const vault = (await root.get(OneThing, { kind: FileVaultKind.name })).thing;
+		await until(vault, (id) => id !== "", within("the vault", root));
+		const place = await root.get(Workspace, { workspace });
+		await until(place.state, () => place.makeThing !== undefined, within("Make", root));
+		return (await place.makeThing!({ kind: AccountKind.name, name, input: {} }, root)).thing as AccountId;
+	});
+
+/** Runs `use` with account `thing`, held in `workspace`, as `person` holds it. */
+export const withAccount = <T>(
+	server: TestServer,
+	person: PersonId,
+	{ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: AccountId },
 	use: (account: Reference<typeof AccountKind.contract>, ctx: Ctx) => Promise<T>,
-): Promise<T> {
-	const workspace = await piOf(server);
-	const thing = await accountThing(server);
-	const principal = { kind: "person", person, name: "Someone" } as const;
-	return server.host.root(
-		async (root) => use(await root.get(AccountKind.contract, { workspace, thing }), root),
-		BACKGROUND_CONTEXT,
-		{ principal },
-	);
-}
+): Promise<T> =>
+	as(server, person, async (root) => use(await root.get(AccountKind.contract, { workspace, thing }), root));
+
+const as = <T>(server: TestServer, person: PersonId, use: (root: Ctx) => Promise<T>): Promise<T> =>
+	server.host.root(use, BACKGROUND_CONTEXT, { principal: { kind: "person", person, name: "Someone" } });

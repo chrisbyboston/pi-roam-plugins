@@ -9,11 +9,11 @@ export const messages = githubPlugin.messages({
 		tickEdit: "Sign in and out",
 
 		// The MCP server's own settings
-		source: "the GitHub account in Settings → Things → GitHub",
-		sourceSignedOut: "GitHub has no valid token. An admin gives one in Settings → Things → GitHub.",
+		source: "its GitHub account",
+		sourceSignedOut: "Its GitHub account has no valid token. Give it one in that account's settings.",
 
 		// The account's settings
-		about: "Agents use GitHub's hosted MCP server as the account this token belongs to.",
+		about: "Agents here and below use GitHub's hosted MCP server as the account this token belongs to.",
 		createToken: "Create a token on GitHub",
 		signedInAs: "Signed in as",
 		signedOut: "Not signed in",
@@ -23,7 +23,7 @@ export const messages = githubPlugin.messages({
 		newToken: "Replace the token",
 		signIn: "Sign in",
 		signOut: "Sign out",
-		serverHint: "The MCP server “github” is in Settings → Things. Move or share it to choose which agents get it.",
+		serverHint: "Its tools come from the MCP server “github” beside it.",
 
 		// What GitHub, or the token, can be wrong with
 		badToken: "That isn't a token: it has spaces or characters no GitHub token has.",

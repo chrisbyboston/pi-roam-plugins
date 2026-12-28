@@ -1,0 +1,218 @@
+// The GitHub accounts' sign-ins on the server (`SignIns`): each account's token in Pi's vault, whose it is, and the MCP
+// server its agents reach GitHub's hosted server through. Each such server is signed in through a sign-in source of its
+// account's own, which fixes its address: a token goes to GitHub alone, and to no other account's server. Pi asks the
+// source for the token at each request, so it is never kept in the clear, and a new one is used at once.
+//
+// Signing in makes the account's MCP server, if it has none, where the account was made. An admin may move or share that
+// server; it stays so. Signing out leaves it, signed out; deleting it signs out; deleting the account deletes it.
+
+import {
+	type Ctx,
+	contribute,
+	type FacetHost,
+	invalid,
+	map,
+	method,
+	type NativeWatchable,
+	nul,
+	obj,
+	type PiRoamPrincipal,
+	type Static,
+	str,
+	union,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { McpServerId, McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { type McpSignInSource, McpSignInSources } from "@earendil-works/pi-roam/v1/server/mcp";
+import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { Account, AccountId } from "./contract.ts";
+import { accountOf, mcpUrl } from "./github.ts";
+import { messages } from "./messages.ts";
+import { githubPlugin } from "./plugin.ts";
+
+/**
+ * An account as kept: where it was made, its MCP server (`null`: none), and the sign-in (`null`: signed out), `secret`
+ * the token's name in the vault, another one for each token.
+ */
+const Kept = obj({
+	home: WorkspaceId,
+	server: union([McpServerId, nul()]),
+	signedIn: union([obj({ account: Account, secret: str() }), nul()]),
+});
+type Kept = Static<typeof Kept>;
+
+/** The accounts by their ids. */
+type Accounts = Readonly<Record<string, Kept>>;
+
+const AccountsDocument = githubPlugin.document("accounts", {
+	schema: obj({ accounts: map(Kept) }),
+	version: 1,
+	initial: () => ({ accounts: {} }),
+	persist: true,
+	// A few small values: a checkpoint each time keeps them a single row.
+	checkpointWhen: () => true,
+});
+
+export const SignIns = githubPlugin.local("sign-ins", {
+	version: 1,
+	params: {},
+	members: {
+		/** Every account by its id. */
+		accounts: map(Kept),
+		/** Account `account` is being made in `home`. */
+		add: method(obj({ account: AccountId, home: WorkspaceId })),
+		/** Account `account` is gone: its MCP server goes too. Safe to repeat. */
+		remove: method(obj({ account: AccountId })),
+		signIn: method(obj({ account: AccountId, token: str() })),
+		signOut: method(obj({ account: AccountId })),
+		/** MCP server `server` of `account` was deleted: the account signs out. */
+		serverGone: method(obj({ account: AccountId, server: McpServerId })),
+		/** The token in plain text; `null` while signed out, or where this Pi can't open it (a restore without its key). */
+		token: method(obj({ account: AccountId }), union([str(), nul()])),
+	},
+});
+
+/** The name of `account`'s sign-in source, and the key its MCP server is made under: made again, it is the same thing. */
+const sourceOf = (account: AccountId) => `${githubPlugin.id("account")}/${account}`;
+const serverKeyOf = (account: AccountId) => `${githubPlugin.id("server")}/${account}`;
+
+/** What each MCP server is named: its tools' names start `mcp__github__` wherever it is the nearest. */
+const SERVER_NAME = "github";
+
+/** Serves `SignIns` on `host`, and contributes the accounts' sign-in sources. */
+export function serveSignIns(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(
+		SignIns,
+		(_params, self) => {
+			const document = self.document(AccountsDocument);
+			const secrets = self.get(Secrets, {});
+			const things = self.get(Things, {});
+			const kept = (account: AccountId) => document.value.accounts[account];
+			/** Changes `account` as kept; nothing once it is gone. */
+			const change = (account: AccountId, to: Partial<Kept>, ctx: Ctx<PiRoamPrincipal>) =>
+				self.tx(async (tx) => {
+					const now = (await tx.draft(document)).accounts[account];
+					if (now !== undefined) Object.assign(now, to);
+				}, ctx);
+			return {
+				accounts: self.derive([document], ([{ accounts }]) => accounts),
+				add: async ({ account, home }, ctx) => {
+					await self.tx(async (tx) => {
+						(await tx.draft(document)).accounts[account] = { home, server: null, signedIn: null };
+					}, ctx);
+					return null;
+				},
+				remove: async ({ account }, ctx) => {
+					const server = kept(account)?.server ?? null;
+					if (server !== null && (await things.nameOf({ thing: server }, ctx)) !== null)
+						await things.remove({ thing: server }, ctx);
+					await self.tx(async (tx) => {
+						delete (await tx.draft(document)).accounts[account];
+					}, ctx);
+					return null;
+				},
+				signIn: async ({ account: thing, token }, ctx) => {
+					const home = kept(thing)?.home;
+					if (home === undefined) throw invalid("args", `github-mcp: no account ${thing}`);
+					const account = await accountOf(token, ctx);
+					// Before the token is kept: a make that fails leaves the sign-in as it was.
+					const input = { transport: { kind: "http" as const, url: mcpUrl() }, source: sourceOf(thing) };
+					const by = { kind: "plugin", plugin: githubPlugin.name } as const;
+					const key = serverKeyOf(thing);
+					const made = await makeThing(
+						things,
+						McpServerKind,
+						{ workspace: home, name: SERVER_NAME, input, by, key },
+						ctx,
+					);
+					const secret = await secrets.put({ thing, value: new TextEncoder().encode(token) }, ctx);
+					await change(thing, { server: made.thing, signedIn: { account, secret } }, ctx);
+					await secrets.keepOnly({ thing, tokens: [secret] }, ctx);
+					return null;
+				},
+				signOut: async ({ account }, ctx) => {
+					await change(account, { signedIn: null }, ctx);
+					await secrets.keepOnly({ thing: account }, ctx);
+					return null;
+				},
+				serverGone: async ({ account, server }, ctx) => {
+					if (kept(account)?.server !== server) return null;
+					await change(account, { server: null, signedIn: null }, ctx);
+					await secrets.keepOnly({ thing: account }, ctx);
+					return null;
+				},
+				token: async ({ account }, ctx) => {
+					const secret = kept(account)?.signedIn?.secret;
+					if (secret === undefined) return null;
+					try {
+						return await withSecret(
+							secrets,
+							{ thing: account, token: secret },
+							(bytes) => new TextDecoder().decode(bytes),
+							ctx,
+						);
+					} catch (error) {
+						if (valueUnavailable(error)) return null;
+						throw error;
+					}
+				},
+			};
+		},
+		// Tokens pass through its methods.
+		{ untraced: true },
+	);
+	contribute(host, githubPlugin.id("mcp-sources"), (object) => {
+		const signIns = object.get(SignIns, {});
+		const accounts = object.writable<Accounts>({});
+		const sources = object.writable<readonly McpSignInSource[]>([]);
+		const sourceFor = (account: AccountId): McpSignInSource => ({
+			source: sourceOf(account),
+			maker: githubPlugin.name,
+			label: messages.message("source"),
+			signedOut: messages.message("sourceSignedOut"),
+			url: mcpUrl,
+			token: async (context) => (await signIns.token({ account }, context)) ?? undefined,
+			changes: secretOf(accounts, account),
+			gone: async (server, ctx) => {
+				await signIns.serverGone({ account, server }, ctx);
+			},
+		});
+		object.on(signIns.accounts, ({ value }) => {
+			const before = accounts.value;
+			accounts.set(value);
+			// Only when an account comes or goes: Pi reconnects every server with a source when the list changes.
+			const ids = Object.keys(value) as AccountId[];
+			if (ids.length !== Object.keys(before).length || ids.some((account) => before[account] === undefined))
+				sources.set(ids.map(sourceFor));
+		});
+		object.contribute(McpSignInSources, sources);
+	});
+}
+
+/**
+ * What tells that `account`'s sign-in changed, and no other's: its token's name in the vault, another one for each token
+ * (`""`: signed out). A view of `accounts`, as an object declares its watchables before any account is known.
+ */
+function secretOf(accounts: NativeWatchable<Accounts>, account: AccountId): NativeWatchable<string> {
+	const of = (value: Accounts) => value[account]?.signedIn?.secret ?? "";
+	return {
+		get value() {
+			return of(accounts.value);
+		},
+		watch: async (context) => {
+			const watch = await accounts.watch(context);
+			return {
+				get value() {
+					return of(watch.value);
+				},
+				start: (listener) =>
+					watch.start((call, own) =>
+						listener(call.kind === "failed" ? call : { ...call, value: of(call.value) }, own),
+					),
+				stop: () => watch.stop(),
+				closed: watch.closed,
+			};
+		},
+	};
+}

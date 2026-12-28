@@ -2,4 +2,4 @@
 
 ## [0.1.0]
 
-- Signs agents in to GitHub's hosted MCP server with a personal access token kept in Pi's vault, set in Settings → Things → GitHub.
+- Signs agents in to GitHub's hosted MCP server with personal access tokens kept in Pi's vault. Each GitHub account is added at Global or in a project, with a token and MCP server of its own.
