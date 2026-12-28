@@ -1,7 +1,7 @@
 // The two apps are independently installable. Use the workspace on the current page, not the first project by name.
 import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { homePath, useLinks, usePageView, useRolePlaces, useWorkspace } from "@earendil-works/pi-roam/v1/web";
+import { homePath, navigate, useLinks, usePageView, useRolePlaces, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { TodosApp } from "./contract.ts";
 
 const INFO = ["info"] as const;
@@ -27,11 +27,21 @@ export function useOwnPlace(): WorkspaceId | null | undefined {
 	return projects.length === 1 ? projects[0]!.workspace : null;
 }
 
-/** Keep the guest's project on navigation, including the first visit before a container exists. */
+/** A tile needs an internal arrival path, not an href prefixed by a framing host's LinkBase. */
 export function useStartPath() {
-	const links = useLinks();
 	const place = useOwnPlace();
 	return place != null && place !== PI_WORKSPACE
-		? links.href({ kind: "workspace", workspace: place }, { kind: "app", app: TodosApp })
+		? `/at/w/${encodeURIComponent(place)}?app=${TodosApp}`
 		: homePath([], TodosApp);
+}
+
+/** New and Back stay in the project even before its first item has been created. */
+export function useOpenStart() {
+	const place = useOwnPlace();
+	const links = useLinks();
+	return () => {
+		if (place != null && place !== PI_WORKSPACE)
+			links.open({ kind: "workspace", workspace: place }, { kind: "app", app: TodosApp });
+		else navigate(homePath([], TodosApp));
+	};
 }

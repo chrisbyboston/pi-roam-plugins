@@ -10,14 +10,13 @@ import {
 	ArrowBackIcon,
 	CloseIcon,
 	ErrorLine,
-	navigate,
 	useMessages,
 	useNarrowViewport,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { TodosApp, TodosPlace } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { useStartPath } from "./own-place.ts";
+import { useOpenStart } from "./own-place.ts";
 import { TodoBox } from "./todo-box.tsx";
 import { TodoList } from "./todo-list.tsx";
 import styles from "./todos.module.css";
@@ -27,8 +26,7 @@ export function TodosAppView({ root, path, focus }: AppProps) {
 	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
 	const todos = useTodos();
-	const startPath = useStartPath();
-	const goHome = () => navigate(startPath);
+	const goHome = useOpenStart();
 	const last = path.at(-1);
 	const shown =
 		focus?.kind === "workspace" && last?.kind === SessionWorkspace.name ? sessionOf(focus.workspace) : undefined;

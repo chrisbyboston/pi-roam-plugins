@@ -11,7 +11,6 @@ import {
 	type AppProps,
 	ErrorLine,
 	MenuIcon,
-	navigate,
 	useLinks,
 	useMakeIn,
 	useMessages,
@@ -37,7 +36,7 @@ import styles from "./learn.module.css";
 import { DRAWER, LearnDrawer, LearnSidebar, useRailCollapsed } from "./learn-rail.tsx";
 import { LessonView } from "./lesson-view.tsx";
 import { messages } from "./messages.ts";
-import { useOwnPlace, useStartPath } from "./own-place.ts";
+import { useOpenStart, useOwnPlace } from "./own-place.ts";
 import { shortTitleFromParts } from "./short-title.ts";
 import { useWhenKnown } from "./when-known.ts";
 
@@ -68,7 +67,7 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 	const links = useLinks();
 	const narrow = useNarrowViewport();
 	const scope = useOwnPlace();
-	const startPath = useStartPath();
+	const openStart = useOpenStart();
 	const parent = useWorkspace(scope ?? undefined, PARENT_READ);
 	const [kept, setKept] = useRailCollapsed();
 	// While something is open beside a lesson and both need the room, the sidebar is its icons.
@@ -147,12 +146,7 @@ export function LearnAppView({ root, path, focus }: AppProps) {
 					</button>
 					<div className={styles.topTitle}>{activeSessionId === undefined ? t("app") : lessonTitle}</div>
 					{activeSessionId === undefined ? null : (
-						<button
-							type="button"
-							className={styles.iconBtn}
-							aria-label={t("newChat")}
-							onClick={() => navigate(startPath)}
-						>
+						<button type="button" className={styles.iconBtn} aria-label={t("newChat")} onClick={openStart}>
 							<AddIcon />
 						</button>
 					)}
