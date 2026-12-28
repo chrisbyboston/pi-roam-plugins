@@ -7,8 +7,8 @@
 // - Serves `WorkflowRuns` to the Workflows side pane with live steps, evidence, reviews, pause info, and Stop.
 
 import { execFile } from "node:child_process";
-import { createCliCiClient } from "@dispatch/ci/client";
-import { planOf, stepOf } from "@dispatch/workflow";
+import { type CiClient, createCliCiClient } from "@dispatch/ci/client";
+import { planOf, type Run, stepOf } from "@dispatch/workflow";
 import {
 	createWorkflows,
 	type DurableApi,
@@ -40,6 +40,7 @@ import {
 	map,
 	obj,
 	opt,
+	type PersonId,
 	type RequestId,
 	reportError,
 	str,
@@ -66,11 +67,13 @@ import {
 	InboxDoc,
 	SubmissionSettled,
 	section,
+	type TaskId,
 	type ToolExecutionApi,
 	type ToolExecutionResult,
 	type ToolPark,
 	type ToolRegistration,
 	ToolTask,
+	type Tx,
 	UserEntry,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
@@ -88,9 +91,11 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { placeOf } from "@earendil-works/pi-roam/v1/worker/sessions";
 import {
+	type CiProfile,
 	type MergePolicy,
 	type PauseOutcome,
 	type RepositorySettings,
+	WorkflowCiProfiles,
 	WorkflowPauseOutcome,
 	WorkflowPauses,
 	type WorkflowRole,
@@ -99,6 +104,7 @@ import {
 	WorkflowsKind,
 } from "./contract.ts";
 import { workflowsPlugin } from "./plugin.ts";
+import { targetOf } from "./target.ts";
 import { buildRunViews, stepToolsWithFinish, uniqueSubagentName } from "./validation.ts";
 
 /** Pi Durable API passed to `createWorkflows` strictly from Pi Roam's single host copy. */
@@ -117,6 +123,18 @@ const DURABLE_API: DurableApi = {
 	UserEntry,
 	ConversationIdle,
 };
+
+/** The checkout, remote and worktrees folder each run started with: its files stay there when the settings change. */
+const RunPlaces = defineDoc<{ runs: Record<string, Pick<RepositorySettings, "checkout" | "remote" | "worktrees">> }>({
+	kind: workflowsPlugin.id("run-places"),
+	version: 1,
+	scope: "session",
+	checkpointWhen: () => false,
+	initial: () => ({ runs: {} }),
+});
+
+/** Whether `run` works in a repository; another works in the session's own folder and needs none. */
+const inRepository = (run: Run): boolean => planOf(run).definition.workspace === "git";
 
 const WORKFLOW_NAMESPACE = workflowsPlugin.name;
 const PREDEFINED_WORKFLOWS: Readonly<Record<string, unknown>> = { coding: workflows.coding };
@@ -165,20 +183,26 @@ type LiveConfig = {
 	repository: RepositorySettings | null;
 	policy: MergePolicy | null;
 	roles: readonly WorkflowRole[];
-	repoHost: RepositoryHost | undefined;
-	repoKey: string;
 };
 
-function buildRepoKey(repo: RepositorySettings | null, policy: MergePolicy | null): string {
-	return JSON.stringify({ repo, policy });
-}
+/** Stands in where a call uses no CI: cleaning up must work also when this host's CI profile is gone. */
+const NO_CI = new Proxy({} as CiClient, {
+	get: () => () => Promise.reject(new Error("workflows: this call has no CI profile")),
+});
 
-function buildRepoHost(repo: RepositorySettings, policy: MergePolicy | null): RepositoryHost {
+function buildRepoHost(
+	repo: RepositorySettings,
+	policy: MergePolicy | null,
+	profile: CiProfile | undefined,
+): RepositoryHost {
 	const git: Git = runGit;
-	const ci = createCliCiClient({
-		configPath: repo.ciConfigPath,
-		...(repo.ciCommand === undefined ? {} : { command: repo.ciCommand }),
-	});
+	const ci =
+		profile === undefined
+			? NO_CI
+			: createCliCiClient({
+					configPath: profile.config,
+					...(profile.command === undefined ? {} : { command: profile.command }),
+				});
 	return createRepositoryHost({
 		repository: repo.repository,
 		checkout: repo.checkout,
@@ -187,9 +211,9 @@ function buildRepoHost(repo: RepositorySettings, policy: MergePolicy | null): Re
 		worktrees: repo.worktrees,
 		git,
 		ci,
-		trustedKeys: repo.trustedKeys,
+		trustedKeys: profile?.trustedKeys ?? {},
 		requiredChecks: [...repo.requiredChecks],
-		...(policy === null ? {} : { policy }),
+		...(policy === null ? {} : { policy: { ...policy, target: targetOf(repo) } }),
 		pullRequest: githubPullRequests(makeGhRunner(repo.checkout), repo.repository),
 	});
 }
@@ -225,6 +249,9 @@ export default defineFacet((host) => {
 	// Shared coordinator state between the host-lifetime runtime object and `WorkflowRuns` remote instances.
 	const listeners = new Set<(runs: readonly WorkflowRunView[]) => void>();
 	let currentRuns: WorkflowRunView[] = [];
+	let answerHandler:
+		| ((answer: { run: string; turn: number; text: string }, person: PersonId, ctx: Context) => Promise<void>)
+		| undefined;
 	let stopHandler: ((runId: string, ctx: Context) => Promise<{ stopped: boolean; message: string }>) | undefined;
 
 	const broadcastRuns = (next: WorkflowRunView[]): void => {
@@ -242,18 +269,71 @@ export default defineFacet((host) => {
 			repository: null,
 			policy: null,
 			roles: [],
-			repoHost: undefined,
-			repoKey: "",
 		};
 
-		const requireRepoHost = (): RepositoryHost => {
-			if (live.repoHost === undefined) {
-				throw new Error("No repository is configured in Workflows settings for this place.");
-			}
-			return live.repoHost;
+		/** The operator's CI profile `name`, as the host's file says it now. */
+		const ciProfile = (name: string): Promise<CiProfile> =>
+			runtime.value.host.root(async (ctx) => {
+				const profiles = await ctx.get(WorkflowCiProfiles, { session: runtime.value.session });
+				const { profile, problem } = await profiles.find({ name }, ctx);
+				if (profile === null) throw new Error(problem ?? `This host has no CI profile "${name}".`);
+				return profile;
+			}, BACKGROUND_CONTEXT);
+
+		const openHarness = async (): Promise<OpenHarness> => {
+			const open = await until(harness, (value) => value !== undefined, BACKGROUND_CONTEXT);
+			if (open === undefined || open.closing) throw new Error("workflows: session harness is not open");
+			return open;
+		};
+
+		/**
+		 * The repository for one call of `run`: its rules, and where it `needs` CI the host's profile, as they are now, in
+		 * the folders the run started with.
+		 */
+		const repositoryFor = async (run: Run, needs: "ci" | "git"): Promise<RepositoryHost> => {
+			const { repository, policy } = live;
+			if (repository === null)
+				throw new Error(
+					run.target === undefined
+						? "No repository is configured in Workflows settings for this place."
+						: `This run works on ${run.target}, but no repository is configured now. Set it back to finish or stop it.`,
+				);
+			const place = (await (await openHarness()).durable.snapshot(RunPlaces, BACKGROUND_CONTEXT))?.runs[run.key];
+			return buildRepoHost(
+				{ ...repository, ...place },
+				policy,
+				needs === "ci" ? await ciProfile(repository.ciProfile) : undefined,
+			);
+		};
+
+		/** Keeps `run`'s folders before its first file exists; whether this call was the first. */
+		const keepPlace = async (run: Run): Promise<boolean> => {
+			const { repository } = live;
+			if (repository === null) return false;
+			const { checkout, remote, worktrees } = repository;
+			return (await openHarness()).durable.commit(async (tx) => {
+				const places = await tx.doc(RunPlaces);
+				if (places.runs[run.key] !== undefined) return false;
+				places.runs[run.key] = { checkout, remote, worktrees };
+				return true;
+			}, BACKGROUND_CONTEXT);
+		};
+		const forgetPlace = async (run: Run): Promise<void> => {
+			await (await openHarness()).durable.commit(async (tx) => {
+				delete (await tx.doc(RunPlaces)).runs[run.key];
+			}, BACKGROUND_CONTEXT);
 		};
 
 		let bundle!: WorkflowBundle;
+		let stopRun!: (
+			runId: string,
+			callKey: string,
+			ctx: Context,
+			via: {
+				readonly commit: <T>(write: (tx: Tx) => Promise<T>) => Promise<T>;
+				readonly ended: (task: TaskId<null>) => Promise<unknown>;
+			},
+		) => Promise<{ readonly known: boolean; readonly stopped: boolean; readonly message: string }>;
 
 		/** Resolves a folder on the session's current machine (or fallback local machine if session works nowhere). */
 		const resolveStepLocation = async (
@@ -291,11 +371,25 @@ export default defineFacet((host) => {
 					...(live.repository === null ? {} : { workspaces: new Set(["git"]) }),
 				};
 			},
+			get target() {
+				return live.repository === null ? undefined : targetOf(live.repository);
+			},
 			workflows: PREDEFINED_WORKFLOWS,
 			author: () => ({ kind: "agent", role: "coordinator" }),
 			// Agents can NEVER answer a paused run as a person; answers come strictly from verified Inbox requests.
 			verifyPerson: () => undefined,
-			prepareAgent: (input) => requireRepoHost().prepareAgent(input),
+			// Asks for the CI profile already here, so a wrong name shows before any agent has worked.
+			prepareAgent: async (input) => {
+				if (!inRepository(input.run)) return;
+				const first = await keepPlace(input.run);
+				try {
+					return await (await repositoryFor(input.run, "ci")).prepareAgent(input);
+				} catch (error) {
+					// Nothing was made there, so corrected settings may still give the run another place.
+					if (first) await forgetPlace(input.run);
+					throw error;
+				}
+			},
 			// Must perform no table reads after conversation creation; Pi Roam configures model/tools/location via addAgent.
 			configureAgent: () => {},
 			readyAgent: async ({ run, step, role, context, conversationId }) => {
@@ -365,19 +459,25 @@ export default defineFacet((host) => {
 				// Wait until ConversationSettings has reconciled model, thinking level, tools and location into Durable.
 				await open.ready(ctx);
 			},
-			handOver: (input) => requireRepoHost().handOver(input),
+			handOver: async (input) =>
+				inRepository(input.run)
+					? (await repositoryFor(input.run, "git")).handOver(input)
+					: { problem: "This workflow has no workspace. One that hands over work needs `workspace: git`." },
 			actions: {
 				[qualify]: {
-					run: (input, ctx) => requireRepoHost().actions[qualify]!.run(input, ctx),
-					confirm: (input, ctx) => requireRepoHost().actions[qualify]!.confirm(input, ctx),
+					run: async (input, ctx) => (await repositoryFor(input.run, "ci")).actions[qualify]!.run(input, ctx),
+					confirm: async (input, ctx) =>
+						(await repositoryFor(input.run, "git")).actions[qualify]!.confirm(input, ctx),
 				},
 				[merge]: {
-					run: (input, ctx) => requireRepoHost().actions[merge]!.run(input, ctx),
-					confirm: (input, ctx) => requireRepoHost().actions[merge]!.confirm(input, ctx),
+					run: async (input, ctx) => (await repositoryFor(input.run, "git")).actions[merge]!.run(input, ctx),
+					confirm: async (input, ctx) =>
+						(await repositoryFor(input.run, "git")).actions[merge]!.confirm(input, ctx),
 				},
 			},
-			policy: (action, input) => requireRepoHost().policy(action, input),
-			release: (run, ctx) => requireRepoHost().release(run, ctx),
+			policy: async (action, input) => (await repositoryFor(input.run, "ci")).policy(action, input),
+			release: async (run, ctx) =>
+				inRepository(run) ? (await repositoryFor(run, "git")).release(run, ctx) : undefined,
 		};
 
 		bundle = createWorkflows(DURABLE_API, workflowHost);
@@ -418,7 +518,6 @@ export default defineFacet((host) => {
 		const statusInner = toolByName(bundle.extension, "workflow_status");
 		const messageInner = toolByName(bundle.extension, "message_workflow");
 		const changePlanInner = toolByName(bundle.extension, "change_plan");
-		const stopInner = toolByName(bundle.extension, "stop_workflow");
 
 		const toolName = (verb: string) => agentTool(WorkflowsKind.name, verb);
 
@@ -531,9 +630,12 @@ export default defineFacet((host) => {
 			}),
 			structuredOutputSchema: obj({ text: str() }),
 			execute: async (args, api, context) => {
-				const res = unwrapToolResult(await stopInner.execute(args as never, api as ToolExecutionApi, context));
-				if (res.isError) return { isError: true, output: [{ type: "text", text: res.text }] };
-				return answered({ text: res.text });
+				const { known, message } = await stopRun(args.run, String(api.taskId), context, {
+					commit: (write) => api.commit(write, context),
+					ended: (task) => api.waitForTask(task, context),
+				});
+				if (!known) return { isError: true, output: [{ type: "text", text: message }] };
+				return answered({ text: message });
 			},
 		});
 
@@ -584,8 +686,6 @@ export default defineFacet((host) => {
 				live.repository = null;
 				live.policy = null;
 				live.roles = [];
-				live.repoHost = undefined;
-				live.repoKey = "";
 				return {};
 			}
 			const repo = use.repository.value;
@@ -594,11 +694,6 @@ export default defineFacet((host) => {
 			live.repository = repo;
 			live.policy = policy;
 			live.roles = roles;
-			const nextKey = buildRepoKey(repo, policy);
-			if (nextKey !== live.repoKey) {
-				live.repoKey = nextKey;
-				live.repoHost = repo === null ? undefined : buildRepoHost(repo, policy);
-			}
 			const again = againAll(
 				againWhen([use.repository], (value) => JSON.stringify(value)),
 				againWhen([use.policy], (value) => JSON.stringify(value)),
@@ -618,6 +713,7 @@ export default defineFacet((host) => {
 		let lastDocState: Readonly<WorkflowDocState> | undefined;
 		let docWatch: Awaited<ReturnType<OpenHarness["durable"]["watchDoc"]>>;
 		let watchedHarness: OpenHarness | undefined;
+		const docListeners = new Set<() => void>();
 
 		const publishRuns = (): void => {
 			broadcastRuns(buildRunViews(lastDocState, sessionSettings.value, pauseRequests));
@@ -743,6 +839,7 @@ export default defineFacet((host) => {
 						if (watchedHarness !== open || open.closing) return;
 						if (call.kind === "value") {
 							lastDocState = call.value;
+							for (const look of [...docListeners]) look();
 							syncPauses(open, call.value);
 							publishRuns();
 						}
@@ -753,28 +850,68 @@ export default defineFacet((host) => {
 			})();
 		};
 
+		/** The first moment `runId`'s cleanup fails: it is tried again until it works, which nobody can wait for. */
+		const cleanupFails = (runId: string) => {
+			const failed = Promise.withResolvers<string>();
+			const look = () => {
+				const why = lastDocState?.runs[runId]?.released?.lastError;
+				if (why !== undefined) failed.resolve(why);
+			};
+			docListeners.add(look);
+			look();
+			return { why: failed.promise, stop: () => docListeners.delete(look) };
+		};
+
+		/** Stops `runId` for the pane or the agents' tool, and answers once it is cleaned up or that has to wait. */
+		stopRun = async (runId, callKey, ctx, { commit, ended }) => {
+			const asked = await commit((tx) => bundle.stop(tx, { runId, callKey }));
+			if (asked === undefined) return { known: false, stopped: false, message: `Unknown run: ${runId}` };
+			const cleanup = cleanupFails(runId);
+			const end = ended(asked.taskId).then(() => undefined);
+			// When the cleanup has to wait, nobody is left to hear how the task ends.
+			end.catch(() => {});
+			const waits = await Promise.race([end, cleanup.why]).finally(cleanup.stop);
+			const saved = (await (await openHarness()).durable.snapshot(bundle.doc, ctx))?.runs[runId];
+			if (saved?.run.status === "finished")
+				return { known: true, stopped: false, message: `Run ${runId} had already finished.` };
+			const more = waits === undefined ? saved?.released?.report : `Its cleanup waits: ${waits}`;
+			return { known: true, stopped: true, message: `Run ${runId} stopped.${more ? ` ${more}` : ""}` };
+		};
+
+		answerHandler = async ({ run, turn, text }, person, ctx) => {
+			const open = harness.value;
+			if (open === undefined || open.closing) throw invalid("args", "Session worker is not running.");
+			const receipt = await open.durable.commit(
+				(tx) =>
+					bundle.answer(tx, {
+						runId: run,
+						turn,
+						by: { kind: "person", id: person },
+						message: text,
+						callKey: `pane:turn:${turn}`,
+					}),
+				ctx,
+			);
+			if (receipt.status === "refused") throw invalid("args", receipt.message);
+		};
+
 		stopHandler = async (runId, ctx) => {
 			const open = harness.value;
 			if (open === undefined || open.closing) {
 				return { stopped: false, message: "Session worker is not running." };
 			}
-			const callKey = `ui-stop:${runId}:${Date.now()}`;
-			const stopped = await open.durable.commit((tx) => bundle.stop(tx, { runId, callKey }), ctx);
-			if (stopped === undefined) {
-				return { stopped: false, message: `Unknown run: ${runId}` };
-			}
-			await open.durable.waitForTask(stopped.taskId, ctx);
-			const final = (await open.durable.snapshot(bundle.doc, ctx))?.runs[runId];
-			if (final?.run.status === "finished") {
-				return { stopped: false, message: `Run ${runId} had already finished.` };
-			}
-			return { stopped: true, message: `Run ${runId} stopped.` };
+			const { stopped, message } = await stopRun(runId, `ui-stop:${runId}:${Date.now()}`, ctx, {
+				commit: (write) => open.durable.commit(write, ctx),
+				ended: (task) => open.durable.waitForTask(task, ctx),
+			});
+			return { stopped, message };
 		};
 
 		self.open(
 			async () => {
 				attachDocWatch(harness.value);
 				return () => {
+					answerHandler = undefined;
 					stopHandler = undefined;
 					detachDocWatch();
 				};
@@ -810,6 +947,14 @@ export default defineFacet((host) => {
 			);
 			return {
 				runs: () => runsSelf.derive([rows], ([runs]) => runs),
+				answerRun: async (answer, ctx) => {
+					// The session's agents hold every tick on their own worker, so the tick alone does not say a person asks.
+					const { principal } = ctx;
+					if (principal?.kind !== "person") throw forbidden("workflows: only a person can answer a paused run");
+					if (answerHandler === undefined) throw invalid("args", "Session worker is not running.");
+					await answerHandler(answer, principal.person, ctx);
+					return null;
+				},
 				stopRun: async ({ run: runId }, ctx) => {
 					if (stopHandler === undefined) {
 						return { stopped: false, message: "Session worker is not running." };

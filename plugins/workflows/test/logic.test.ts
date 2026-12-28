@@ -16,6 +16,7 @@ import type { KnownSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { MergePolicy, RepositorySettings, WorkflowRole } from "../contract.ts";
 import {
 	buildRunViews,
+	ciProfileProblem,
 	FINISH_STEP_TOOL,
 	stepToolsWithFinish,
 	uniqueSubagentName,
@@ -34,13 +35,10 @@ const validRepo: RepositorySettings = {
 	base: "main",
 	worktrees: "/tmp/worktrees",
 	requiredChecks: ["./scripts/check"],
-	ciConfigPath: "/tmp/ci.json",
-	ciCommand: ["dispatch-ci"],
-	trustedKeys: { "worker-1": [keys.publicKeyPem] },
+	ciProfile: "local",
 };
 
 const validPolicy: MergePolicy = {
-	target: "example/app#main",
 	allows: ["repo.merge"],
 	requires: [{ receipt: "ci.qualify" }, { review: "code-reviewer", independent: true }],
 };
@@ -70,12 +68,20 @@ describe("settings validation", () => {
 	it("rejects malformed repository settings", () => {
 		assert.match(validateRepositorySettings({ ...validRepo, repository: "no-slash" }) ?? "", /owner\/name/);
 		assert.match(validateRepositorySettings({ ...validRepo, checkout: "  " }) ?? "", /checkout/);
-		assert.match(validateRepositorySettings({ ...validRepo, ciCommand: [] }) ?? "", /command/);
+		assert.match(validateRepositorySettings({ ...validRepo, ciProfile: " " }) ?? "", /CI profile/);
 		assert.match(
-			validateRepositorySettings({ ...validRepo, trustedKeys: { w: ["not-a-pem"] } }) ?? "",
-			/PEM-encoded/,
+			validateRepositorySettings({ ...validRepo, remote: "--upload-pack=x" }) ?? "",
+			/name of a Git remote/,
 		);
-		assert.match(validateRepositorySettings({ ...validRepo, trustedKeys: { w: [] } }) ?? "", /at least one/);
+	});
+
+	it("checks the operator's CI profiles", () => {
+		const profile = { config: "/srv/ci.json", trustedKeys: { w: [keys.publicKeyPem] } };
+		assert.equal(ciProfileProblem(profile), undefined);
+		assert.match(ciProfileProblem({ ...profile, command: [] }) ?? "", /command/);
+		assert.match(ciProfileProblem({ ...profile, config: "ci.json" }) ?? "", /full path/);
+		assert.match(ciProfileProblem({ ...profile, trustedKeys: { w: ["not-a-pem"] } }) ?? "", /PEM/);
+		assert.match(ciProfileProblem({ ...profile, trustedKeys: { w: [] } }) ?? "", /PEM/);
 	});
 
 	it("rejects malformed policies and roles", () => {

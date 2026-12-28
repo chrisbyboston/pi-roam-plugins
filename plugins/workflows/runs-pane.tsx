@@ -3,9 +3,10 @@
 // (with an inline Inbox request form), and a Stop button. Plain and readable on phone and desktop.
 
 import { Button } from "@earendil-works/elanor-react";
-import type { RequestId } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, useAction, useHeld, useMessages, useRequest } from "@earendil-works/pi-roam/v1/web";
+import { Request, type RequestId } from "@earendil-works/pi-roam/v1";
+import { ErrorLine, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type SidePartProps, useOpenConversation } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useState } from "react";
 import { WorkflowRuns, type WorkflowRunView, type WorkflowStepView } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./workflows.module.css";
@@ -80,6 +81,7 @@ export function WorkflowsPaneView({ session }: SidePartProps<undefined>) {
 						key={run.id}
 						onOpenConversation={openConversation}
 						run={run}
+						answer={held.held.can.send}
 						stop={held.held.can.stop}
 						watched={held.held}
 					/>
@@ -89,13 +91,19 @@ export function WorkflowsPaneView({ session }: SidePartProps<undefined>) {
 	);
 }
 
+type Answer = {
+	readonly answerRun: (args: { run: string; turn: number; text: string }, ctx: never) => Promise<unknown>;
+};
+
 function RunCard({
 	run,
+	answer,
 	stop,
 	watched,
 	onOpenConversation,
 }: {
 	readonly run: WorkflowRunView;
+	readonly answer: Answer | undefined;
 	readonly stop: { readonly stopRun: (args: { run: string }, ctx: never) => Promise<unknown> } | undefined;
 	readonly watched: Parameters<typeof useAction>[0];
 	readonly onOpenConversation: ReturnType<typeof useOpenConversation>;
@@ -147,18 +155,17 @@ function RunCard({
 			{run.paused !== null ? (
 				<section className={styles.pauseBox} data-workflows-needs-you={run.id}>
 					<h4 className={styles.sectionHeading}>{t("needsYou")}</h4>
-					{run.paused.request !== null ? (
-						<InlinePauseRequest
-							cause={run.paused.cause}
-							reason={run.paused.reason}
+					<div className={styles.meta}>{t("pauseStepLabel", run.paused.step, run.paused.cause)}</div>
+					<p className={styles.requestText}>{run.paused.reason}</p>
+					{answer === undefined ? null : (
+						<AnswerField
+							answer={answer}
+							key={run.paused.turn}
 							request={run.paused.request}
-							step={run.paused.step}
+							run={run.id}
+							turn={run.paused.turn}
+							watched={watched}
 						/>
-					) : (
-						<>
-							<div className={styles.meta}>{t("pauseStepLabel", run.paused.step, run.paused.cause)}</div>
-							<p className={styles.requestText}>{run.paused.reason}</p>
-						</>
 					)}
 				</section>
 			) : null}
@@ -298,25 +305,59 @@ function RunCard({
 	);
 }
 
-function InlinePauseRequest({
+/**
+ * The pane's own answer to a paused run. It works also when the Inbox question was declined or has expired; while that is
+ * still open the answer goes through it, so that nobody is asked again there.
+ */
+function AnswerField({
+	run,
+	turn,
 	request,
-	step,
-	cause,
-	reason,
+	answer,
+	watched,
 }: {
-	readonly request: RequestId;
-	readonly step: string;
-	readonly cause: string;
-	readonly reason: string;
+	readonly run: string;
+	readonly turn: number;
+	readonly request: RequestId | null;
+	readonly answer: Answer;
+	readonly watched: Parameters<typeof useAction>[0];
 }) {
 	const { t } = useMessages(messages);
-	const state = useRequest(request);
-	const form = state.renderForm();
-	if (form !== null) return <>{form}</>;
+	const action = useAction(watched);
+	const [text, setText] = useState("");
+	const said = text.trim();
+	const question = useHeld(Request, request === null ? undefined : { request }, []);
+	const respond = question.kind === "ready" ? question.held.can.respond : undefined;
 	return (
-		<>
-			<div className={styles.meta}>{t("pauseStepLabel", step, cause)}</div>
-			<p className={styles.requestText}>{reason}</p>
-		</>
+		<div className={styles.pauseForm} data-workflows-answer={run}>
+			<label className={styles.fieldGroup}>
+				<span className={styles.fieldLabel}>{t("pauseAnswerLabel")}</span>
+				<textarea
+					className={styles.textarea}
+					data-workflows-answer-input={run}
+					disabled={action.pending}
+					onChange={(event) => setText(event.target.value)}
+					placeholder={t("pauseAnswerPlaceholder")}
+					value={text}
+				/>
+			</label>
+			<div className={styles.actionsRow}>
+				<Button
+					data-workflows-answer-send={run}
+					disabled={action.pending || said.length === 0}
+					hierarchy="primary"
+					onClick={() => {
+						void action.run(async (ctx) => {
+							// Someone may have closed the question since; then the run takes the answer itself.
+							const asked = await respond?.answer({ answer: { text: said } }, ctx).catch(() => undefined);
+							if (asked === undefined) await answer.answerRun({ run, turn, text: said }, ctx as never);
+						});
+					}}
+				>
+					{t("pauseSubmit")}
+				</Button>
+			</div>
+			<ErrorLine text={action.error} />
+		</div>
 	);
 }

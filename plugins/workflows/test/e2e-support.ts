@@ -27,13 +27,15 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeThing, makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type TestServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
-import type { CapturedRequest } from "../../../test-support/stand-in-provider.ts";
+import type { CapturedRequest, StandInReply } from "../../../test-support/stand-in-provider.ts";
 import {
+	type CiProfile,
 	type MergePolicy,
 	type RepositorySettings,
 	type WorkflowRole,
 	WorkflowRuns,
 	type WorkflowRunView,
+	type WorkflowsChange,
 	type WorkflowsId,
 	WorkflowsKind,
 } from "../contract.ts";
@@ -69,6 +71,7 @@ export type RepoFixture = {
 	readonly workerName: string;
 	readonly publicKeyPem: string;
 	readonly repoSettings: RepositorySettings;
+	readonly hostProfiles: Record<string, CiProfile>;
 	readonly restorePath: () => void;
 	readonly tip: () => string;
 	readonly commitCount: () => number;
@@ -236,9 +239,14 @@ process.exit(1);
 		base: "main",
 		worktrees,
 		requiredChecks: ["./scripts/check"],
-		ciConfigPath,
-		ciCommand: [process.execPath, CI_CLI_PATH],
-		trustedKeys: { [workerName]: [keys.publicKeyPem] },
+		ciProfile: "local",
+	};
+	const hostProfiles: Record<string, CiProfile> = {
+		local: {
+			command: [process.execPath, CI_CLI_PATH],
+			config: ciConfigPath,
+			trustedKeys: { [workerName]: [keys.publicKeyPem] },
+		},
 	};
 
 	return {
@@ -254,6 +262,7 @@ process.exit(1);
 		workerName,
 		publicKeyPem: keys.publicKeyPem,
 		repoSettings,
+		hostProfiles,
 		restorePath,
 		tip: () => gitSync(origin, "rev-parse", "main"),
 		commitCount: () => Number(gitSync(origin, "rev-list", "--count", "main")),
@@ -281,6 +290,10 @@ export async function thisDeviceOf(server: TestServer): Promise<MachineId> {
 		return (await until(one.thing, (v) => v !== "", within("this device machine", root))) as MachineId;
 	}, ctx);
 }
+
+/** Writes the host's CI profiles as its operator would. */
+export const writeHostProfiles = (server: TestServer, ci: Record<string, unknown>): Promise<void> =>
+	writeFile(join(server.dataDir, "chrisbyboston.workflows.json"), JSON.stringify({ ci }), { mode: 0o600 });
 
 /** Creates a WorkflowsKind settings thing in Global as Owner (Admin). */
 export async function configureWorkflowsInGlobal(
@@ -484,3 +497,46 @@ export async function answerInboxRequest(server: TestServer, request: RequestId,
 		{ principal: ownerPrincipal },
 	);
 }
+
+/** Changes the settings thing as its Admin. */
+export async function changeSettings(server: TestServer, thing: WorkflowsId, change: WorkflowsChange): Promise<void> {
+	const workspace = await piOf(server);
+	await server.host.root(
+		async (asOwner) => {
+			const ref = await asOwner.get(WorkflowsKind.contract, { workspace, thing });
+			await withTicks(ref, "edit")!.configure(change, asOwner);
+		},
+		ctx,
+		{ principal: await owner(server, ctx) },
+	);
+}
+
+/** Kills `session`'s worker; the next hold starts one that reads the settings as they are then. */
+export async function killWorker(server: TestServer, session: SessionId): Promise<void> {
+	const pid = await workerPidOf(server, session);
+	assert.ok(pid !== undefined, "the session's worker runs");
+	process.kill(pid, "SIGKILL");
+}
+
+/** The main agent's answers for a test that starts one plan and then does nothing more. */
+export const startsPlan =
+	(definition: object, request = "Do it.") =>
+	(req: CapturedRequest): StandInReply =>
+		toolResultCount(req) > 0
+			? "Started."
+			: {
+					toolCalls: [
+						{
+							name: "codemode",
+							arguments: {
+								code: `return await tools.chrisbyboston__workflows__settings__start(${JSON.stringify({ definition, request })});`,
+							},
+						},
+					],
+				};
+
+export const calls = (name: string, args: Record<string, unknown>): StandInReply => ({
+	toolCalls: [{ name, arguments: args }],
+});
+export const finishes = (result: "done" | "blocked" | "changes", summary: string): StandInReply =>
+	calls("finish_step", { result, summary });

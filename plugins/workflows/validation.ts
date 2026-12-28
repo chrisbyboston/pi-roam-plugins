@@ -1,11 +1,13 @@
 // Pure validation, subagent naming, tools allowlist, and run-view projection logic.
 
+import { isAbsolute } from "node:path";
 import { planOf } from "@dispatch/workflow";
 import type { SavedRun, WorkflowDocState } from "@dispatch/workflow/durable";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type {
+	CiProfile,
 	MergePolicy,
 	RepositorySettings,
 	WorkflowCiView,
@@ -17,6 +19,7 @@ import type {
 } from "./contract.ts";
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REMOTE_RE = /^[A-Za-z0-9_][\w.-]*$/;
 const ROLE_NAME_RE = /^[a-z][a-z0-9-]*$/;
 const RESERVED_NAMES = new Set(["constructor", "prototype", "main"]);
 
@@ -42,32 +45,30 @@ export function validateWorkflowsChange(change: WorkflowsChange): string | undef
 
 /** Validates repository settings. */
 export function validateRepositorySettings(repo: RepositorySettings): string | undefined {
-	if (!REPO_RE.test(repo.repository.trim())) {
+	if (!REPO_RE.test(repo.repository)) {
 		return "repository must be owner/name (letters, digits, ., _, -).";
 	}
 	if (!repo.checkout.trim()) return "checkout folder is required.";
-	if (!repo.remote.trim()) return "remote is required.";
+	// Git reads a remote that starts with a dash as an option, and some options run a program.
+	if (!REMOTE_RE.test(repo.remote)) return "remote must be the name of a Git remote, such as origin.";
 	if (!repo.base.trim()) return "base branch is required.";
 	if (!repo.worktrees.trim()) return "worktrees folder is required.";
-	if (!repo.ciConfigPath.trim()) return "dispatch-ci config path is required.";
-	if (repo.ciCommand !== undefined && repo.ciCommand.length === 0) {
-		return "dispatch-ci command, when set, must have at least one entry.";
-	}
-	for (const [worker, keys] of Object.entries(repo.trustedKeys)) {
-		if (!worker.trim()) return "trustedKeys worker name must not be empty.";
-		if (keys.length === 0) return `trustedKeys["${worker}"] must contain at least one public key PEM.`;
-		for (const pem of keys) {
-			if (!pem.includes("BEGIN PUBLIC KEY")) {
-				return `trustedKeys["${worker}"] must contain PEM-encoded public keys.`;
-			}
-		}
-	}
+	if (!repo.ciProfile.trim()) return "a CI profile is required: the name of one of this host's.";
+	return undefined;
+}
+
+/** Why the operator's CI profile can't be used, or nothing. */
+export function ciProfileProblem({ command, config, trustedKeys }: CiProfile): string | undefined {
+	if (command?.length === 0) return "command must name a program, or be left out";
+	if (!isAbsolute(config)) return "config must be a full path";
+	for (const [worker, keys] of Object.entries(trustedKeys))
+		if (keys.length === 0 || keys.some((pem) => !pem.includes("BEGIN PUBLIC KEY")))
+			return `trustedKeys of ${worker} must be a list of PEM public keys`;
 	return undefined;
 }
 
 /** Validates a target merge policy. */
 export function validateMergePolicy(policy: MergePolicy): string | undefined {
-	if (!policy.target.trim()) return "policy.target is required.";
 	if (policy.allows.length === 0) return "policy.allows must list at least one action.";
 	for (const req of policy.requires) {
 		if ("receipt" in req) {
@@ -295,6 +296,10 @@ function buildOneRunView(
 		ci,
 		reviews,
 		paused,
-		releaseReport: saved.released?.report ?? null,
+		cleaned: saved.released?.done === true,
+		// A cleanup that fails is tried again until it works, so people must see what it waits for.
+		releaseReport:
+			saved.released?.report ??
+			(saved.released?.lastError === undefined ? null : `Waiting: ${saved.released.lastError}`),
 	};
 }

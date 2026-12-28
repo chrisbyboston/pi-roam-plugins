@@ -24,6 +24,7 @@ import {
 	waitForFile,
 	waitForRuns,
 	workerPidOf,
+	writeHostProfiles,
 } from "./e2e-support.ts";
 
 it("survives worker SIGKILL during a CI check and during a merge, landing the exact commit once", async (t) => {
@@ -150,7 +151,6 @@ done
 
 	const [mainModel, testLeadModel, coderModel, reviewerModel, prMakerModel] = await provider.addTo(server);
 	const policy: MergePolicy = {
-		target: "example/app#main",
 		allows: ["repo.merge"],
 		requires: [{ receipt: "ci.qualify" }, { review: "code-reviewer", independent: true }],
 	};
@@ -160,6 +160,7 @@ done
 		{ name: "code-reviewer", instructions: "Review.", model: reviewerModel!, tools: ["read"] },
 		{ name: "pr-maker", instructions: "Open PR.", model: prMakerModel!, tools: ["bash"] },
 	];
+	await writeHostProfiles(server, fixture.hostProfiles);
 	await configureWorkflowsInGlobal(server, { repository: fixture.repoSettings, policy, roles });
 
 	const session = await makeWorkflowSession(server, "Crash Resilience", mainModel!, fixture.checkout);
@@ -315,6 +316,7 @@ it("answers a paused run directly from the Inbox and refuses agent message_workf
 	t.after(() => server.close(ctx));
 
 	const [mainModel, coderModel] = await provider.addTo(server);
+	await writeHostProfiles(server, fixture.hostProfiles);
 	await configureWorkflowsInGlobal(server, {
 		repository: fixture.repoSettings,
 		policy: null,
@@ -409,6 +411,7 @@ it("stop leaves nothing working and cleans up the run's worktree", async (t) => 
 	t.after(() => server.close(ctx));
 
 	const [mainModel, coderModel] = await provider.addTo(server);
+	await writeHostProfiles(server, fixture.hostProfiles);
 	await configureWorkflowsInGlobal(server, {
 		repository: fixture.repoSettings,
 		policy: null,

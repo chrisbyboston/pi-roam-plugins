@@ -27,6 +27,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import {
+	ConfigFiles,
 	RequestOutcomeOf,
 	raiseAsServer,
 	serveRequestTypes,
@@ -45,6 +46,7 @@ import {
 	WorkflowsId,
 	WorkflowsKind,
 } from "./contract.ts";
+import { serveCiProfiles, WorkflowsHostFile } from "./host-file.ts";
 import { workflowsPlugin } from "./plugin.ts";
 import { validateWorkflowsChange } from "./validation.ts";
 
@@ -89,6 +91,8 @@ export default defineFacet((host, self) => {
 	serveWorkflowsStore(host);
 	serveRequestTypes(self, [WorkflowPauseRequest]);
 	servePauseBridges(host);
+	self.contribute(ConfigFiles, [WorkflowsHostFile]);
+	serveCiProfiles(host);
 
 	thingServer(host, WorkflowsKind, {
 		implement: ({ thing: workflows, self: thingSelf }) => {

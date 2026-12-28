@@ -20,6 +20,7 @@ import {
 	sendToSession,
 	toolResultCount,
 	waitForRuns,
+	writeHostProfiles,
 } from "./e2e-support.ts";
 
 it("refuses an agent-written plan without review at the merge and leaves main untouched", async (t) => {
@@ -101,7 +102,6 @@ it("refuses an agent-written plan without review at the merge and leaves main un
 
 	const [mainModel, coderModel, prMakerModel] = await provider.addTo(server);
 	const policy: MergePolicy = {
-		target: "example/app#main",
 		allows: ["repo.merge"],
 		requires: [{ receipt: "ci.qualify" }, { review: "code-reviewer", independent: true }],
 	};
@@ -109,6 +109,7 @@ it("refuses an agent-written plan without review at the merge and leaves main un
 		{ name: "coder", instructions: "Write code.", model: coderModel!, tools: ["bash"] },
 		{ name: "pr-maker", instructions: "Open PR.", model: prMakerModel!, tools: ["bash"] },
 	];
+	await writeHostProfiles(server, fixture.hostProfiles);
 	await configureWorkflowsInGlobal(server, { repository: fixture.repoSettings, policy, roles });
 
 	const session = await makeWorkflowSession(server, "No Review Refused", mainModel!, fixture.checkout);
@@ -185,6 +186,7 @@ it("refuses merge when policy is missing (null)", async (t) => {
 	t.after(() => server.close(ctx));
 
 	const [mainModel, coderModel] = await provider.addTo(server);
+	await writeHostProfiles(server, fixture.hostProfiles);
 	await configureWorkflowsInGlobal(server, {
 		repository: fixture.repoSettings,
 		policy: null,
@@ -219,7 +221,7 @@ it("enforces Admin-only settings: agents and non-Admin people cannot edit or sha
 	const workspace = await k.workspace(session);
 	const thing = await k.thingIn(workspace, "Project Workflows", {
 		repository: null,
-		policy: { target: "example/app#main", allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] },
+		policy: { allows: ["repo.merge"], requires: [{ receipt: "ci.qualify" }] },
 		roles: [],
 	});
 

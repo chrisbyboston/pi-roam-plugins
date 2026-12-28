@@ -23,6 +23,7 @@ import {
 	subagentNamesOf,
 	toolResultCount,
 	waitForRuns,
+	writeHostProfiles,
 } from "./e2e-support.ts";
 
 it("runs coding.yaml end-to-end: CI rejects commit 1, review rejects commit 2, exact commit 3 lands on main, subagents visible", async (t) => {
@@ -220,7 +221,6 @@ it("runs coding.yaml end-to-end: CI rejects commit 1, review rejects commit 2, e
 	{
 		const [mainModel, testLeadModel, coderModel, reviewerModel, prMakerModel] = await provider.addTo(server);
 		const policy: MergePolicy = {
-			target: "example/app#main",
 			allows: ["repo.merge"],
 			requires: [{ receipt: "ci.qualify" }, { review: "code-reviewer", independent: true }],
 		};
@@ -250,6 +250,7 @@ it("runs coding.yaml end-to-end: CI rejects commit 1, review rejects commit 2, e
 				tools: ["bash"],
 			},
 		];
+		await writeHostProfiles(server, fixture.hostProfiles);
 		await configureWorkflowsInGlobal(server, {
 			repository: fixture.repoSettings,
 			policy,

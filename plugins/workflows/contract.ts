@@ -31,7 +31,7 @@ import { ConversationKey, ModelChoice, ToolsAllowlist } from "@earendil-works/pi
 import { messages } from "./messages.ts";
 import { workflowsPlugin } from "./plugin.ts";
 
-/** One Git repository and its local CI worker trust settings. */
+/** One Git repository, and by name the CI profile of this host that checks it. */
 export const RepositorySettings = obj({
 	/** `owner/name`, as CI and policies know it. */
 	repository: str({ min: 1, max: 200 }),
@@ -45,14 +45,35 @@ export const RepositorySettings = obj({
 	worktrees: str({ min: 1, max: 1_000 }),
 	/** Commands a CI receipt must show as passed (`["./scripts/check"]`). */
 	requiredChecks: arr(str({ min: 1, max: 500 })),
-	/** Path to the `dispatch-ci` worker configuration file. */
-	ciConfigPath: str({ min: 1, max: 1_000 }),
-	/** Command argv used to invoke `dispatch-ci` (defaults to `["dispatch-ci"]` on PATH). */
-	ciCommand: opt(arr(str({ min: 1, max: 500 }))),
-	/** Trusted CI worker names mapped to their Ed25519 public key PEMs. */
-	trustedKeys: map(arr(str({ min: 1, max: 4_000 }))),
+	/** A profile of the host's `chrisbyboston.workflows.json`: what runs there is the operator's to say, never a place's. */
+	ciProfile: str({ min: 1, max: 100 }),
 });
 export type RepositorySettings = Static<typeof RepositorySettings>;
+
+/** One CI profile as the host's operator writes it. */
+export const CiProfile = obj({
+	/** The `dispatch-ci` command and its first arguments; `dispatch-ci` on PATH when left out. */
+	command: opt(arr(str({ min: 1, max: 1_000 }))),
+	/** The full path of the CI worker's configuration. */
+	config: str({ min: 1, max: 1_000 }),
+	/** CI workers whose receipts count, each with its Ed25519 public keys (PEM). */
+	trustedKeys: map(arr(str({ min: 1, max: 4_000 }))),
+});
+export type CiProfile = Static<typeof CiProfile>;
+
+/** This host's CI profiles, for a session's own worker. */
+export const WorkflowCiProfiles = workflowsPlugin.remote("ci-profiles", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server({}),
+	admission: obj({}),
+	methods: {
+		find: method(
+			obj({ name: str({ min: 1, max: 100 }) }),
+			obj({ profile: union([CiProfile, nul()]), problem: union([str(), nul()]) }),
+		),
+	},
+});
 
 /** One requirement of a target merge policy (matches `@dispatch/workflow`'s `Requirement`). */
 export const PolicyRequirement = union([
@@ -61,9 +82,11 @@ export const PolicyRequirement = union([
 ]);
 export type PolicyRequirement = Static<typeof PolicyRequirement>;
 
-/** Target merge policy (matches `@dispatch/workflow`'s `Policy`). A missing policy means nothing merges. */
+/**
+ * What a merge needs. Its target is always the repository and base branch configured beside it (`targetOf`), so nobody can
+ * write a rule for one branch and have it used on another. A missing policy means nothing merges.
+ */
 export const MergePolicy = obj({
-	target: str({ min: 1, max: 300 }),
 	allows: arr(str({ min: 1, max: 100 })),
 	requires: arr(PolicyRequirement),
 });
@@ -260,6 +283,8 @@ export const WorkflowRunView = obj({
 	ci: arr(WorkflowCiView),
 	reviews: arr(WorkflowReviewView),
 	paused: union([WorkflowPausedView, nul()]),
+	/** Whether what the run owned is cleaned up; it ends shortly before that. */
+	cleaned: bool(),
 	releaseReport: union([str(), nul()]),
 });
 export type WorkflowRunView = Static<typeof WorkflowRunView>;
@@ -276,9 +301,14 @@ export const WorkflowRuns = workflowsPlugin.remote("runs", {
 	state: { runs: arr(WorkflowRunView) },
 	methods: {
 		stopRun: method(obj({ run: str({ min: 1, max: 100 }) }), obj({ stopped: bool(), message: str() })),
+		/** A person's answer to run `run`, paused at `turn`, whether or not its Inbox question is still open. */
+		answerRun: method(
+			obj({ run: str({ min: 1, max: 100 }), turn: int({ min: 0 }), text: str({ min: 1, max: 20_000 }) }),
+		),
 	},
 	ticks: {
 		read: { gives: ["runs"] },
+		send: { gives: ["answerRun"] },
 		stop: { gives: ["stopRun"] },
 	},
 });

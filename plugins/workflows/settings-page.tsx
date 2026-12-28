@@ -20,6 +20,7 @@ import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/pr
 import { useState } from "react";
 import type { MergePolicy, RepositorySettings, WorkflowRole, WorkflowsChange, WorkflowsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { targetOf } from "./target.ts";
 import styles from "./workflows.module.css";
 
 /** What the Settings part reads (`thingPage`'s `settings.read`). */
@@ -32,9 +33,7 @@ type RepoDraft = {
 	base: string;
 	worktrees: string;
 	requiredChecks: string;
-	ciConfigPath: string;
-	ciCommand: string;
-	trustedKeys: string;
+	ciProfile: string;
 };
 
 type RoleDraft = {
@@ -54,9 +53,7 @@ function repoToDraft(repo: RepositorySettings | null): RepoDraft {
 			base: "main",
 			worktrees: "",
 			requiredChecks: "./scripts/check",
-			ciConfigPath: "",
-			ciCommand: "",
-			trustedKeys: "{}",
+			ciProfile: "",
 		};
 	}
 	return {
@@ -66,43 +63,22 @@ function repoToDraft(repo: RepositorySettings | null): RepoDraft {
 		base: repo.base,
 		worktrees: repo.worktrees,
 		requiredChecks: repo.requiredChecks.join("\n"),
-		ciConfigPath: repo.ciConfigPath,
-		ciCommand: repo.ciCommand?.join(" ") ?? "",
-		trustedKeys: JSON.stringify(repo.trustedKeys, null, 2),
+		ciProfile: repo.ciProfile,
 	};
 }
 
-function parseRepoDraft(draft: RepoDraft): { readonly value: RepositorySettings } | { readonly error: string } {
-	let trustedKeys: Record<string, string[]>;
-	try {
-		const parsed = JSON.parse(draft.trustedKeys.trim() || "{}") as unknown;
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-			return { error: "Trusted keys must be a JSON object mapping worker names to PEM arrays." };
-		}
-		trustedKeys = parsed as Record<string, string[]>;
-	} catch (error) {
-		return { error: `Invalid trusted keys JSON: ${error instanceof Error ? error.message : String(error)}` };
-	}
-	const requiredChecks = draft.requiredChecks
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	const ciCommandParts = draft.ciCommand
-		.trim()
-		.split(/\s+/)
-		.filter((part) => part.length > 0);
+function parseRepoDraft(draft: RepoDraft): RepositorySettings {
 	return {
-		value: {
-			repository: draft.repository.trim(),
-			checkout: draft.checkout.trim(),
-			remote: draft.remote.trim() || "origin",
-			base: draft.base.trim() || "main",
-			worktrees: draft.worktrees.trim(),
-			requiredChecks,
-			ciConfigPath: draft.ciConfigPath.trim(),
-			...(ciCommandParts.length > 0 ? { ciCommand: ciCommandParts } : {}),
-			trustedKeys,
-		},
+		repository: draft.repository.trim(),
+		checkout: draft.checkout.trim(),
+		remote: draft.remote.trim() || "origin",
+		base: draft.base.trim() || "main",
+		worktrees: draft.worktrees.trim(),
+		requiredChecks: draft.requiredChecks
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0),
+		ciProfile: draft.ciProfile.trim(),
 	};
 }
 
@@ -195,10 +171,19 @@ export function WorkflowsSettings({
 						<>
 							<ValueRow label={t("checkoutFolder")} value={repository.checkout} />
 							<ValueRow label={t("worktreesFolder")} value={repository.worktrees} />
-							<ValueRow label={t("ciConfigPath")} value={repository.ciConfigPath} />
+							<ValueRow label={t("ciProfile")} value={repository.ciProfile} />
 						</>
 					)}
-					<ValueRow label={t("policyHeading")} value={policy === null ? t("noPolicy") : policy.target} />
+					<ValueRow
+						label={t("policyHeading")}
+						value={
+							policy === null
+								? t("noPolicy")
+								: repository === null
+									? t("notConfigured")
+									: t("policyFor", targetOf(repository))
+						}
+					/>
 					<ValueRow
 						label={t("rolesHeading")}
 						value={roles.length === 0 ? t("noRoles") : roles.map((r) => r.name).join(", ")}
@@ -215,12 +200,7 @@ export function WorkflowsSettings({
 	};
 
 	const saveRepository = () => {
-		const parsed = parseRepoDraft(repoDraft);
-		if ("error" in parsed) {
-			setFormError(parsed.error);
-			return;
-		}
-		void save((ctx) => edit.configure({ repository: parsed.value }, ctx));
+		void save((ctx) => edit.configure({ repository: parseRepoDraft(repoDraft) }, ctx));
 	};
 
 	const savePolicy = () => {
@@ -272,30 +252,18 @@ export function WorkflowsSettings({
 						value={repoDraft.worktrees}
 					/>
 					<InputRow
-						label={t("ciConfigPath")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, ciConfigPath: value }))}
-						value={repoDraft.ciConfigPath}
-					/>
-					<InputRow
-						label={t("ciCommand")}
-						onChange={(value) => setRepoDraft((prev) => ({ ...prev, ciCommand: value }))}
-						value={repoDraft.ciCommand}
+						label={t("ciProfile")}
+						onChange={(value) => setRepoDraft((prev) => ({ ...prev, ciProfile: value }))}
+						value={repoDraft.ciProfile}
 					/>
 				</RowList>
+				<RowNote>{t("ciProfileNote")}</RowNote>
 				<label className={styles.fieldGroup}>
 					<span className={styles.fieldLabel}>{t("requiredChecks")}</span>
 					<textarea
 						className={styles.codeTextarea}
 						onChange={(event) => setRepoDraft((prev) => ({ ...prev, requiredChecks: event.target.value }))}
 						value={repoDraft.requiredChecks}
-					/>
-				</label>
-				<label className={styles.fieldGroup}>
-					<span className={styles.fieldLabel}>{t("trustedKeys")}</span>
-					<textarea
-						className={styles.codeTextarea}
-						onChange={(event) => setRepoDraft((prev) => ({ ...prev, trustedKeys: event.target.value }))}
-						value={repoDraft.trustedKeys}
 					/>
 				</label>
 				<div className={styles.actionsRow}>
@@ -324,6 +292,13 @@ export function WorkflowsSettings({
 			<section className={styles.section}>
 				<h3 className={styles.sectionHeading}>{t("policyHeading")}</h3>
 				<RowNote>{t("policyNote")}</RowNote>
+				<RowList>
+					<ValueRow
+						data={{ "data-workflows-target": "" }}
+						label={t("policyTarget")}
+						value={repository === null ? t("notConfigured") : targetOf(repository)}
+					/>
+				</RowList>
 				<label className={styles.fieldGroup}>
 					<span className={styles.fieldLabel}>{t("policyJson")}</span>
 					<textarea

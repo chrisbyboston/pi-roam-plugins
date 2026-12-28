@@ -2,12 +2,12 @@
 // - Opens the Workflows side pane from the session's "+" menu.
 // - Verifies the live pane displays: request, each step with its state, exact revisions,
 //   step agent button (clicking opens the subagent's tab), CI result with evidence, review findings,
-//   the paused "Needs you" Inbox form, and the Stop button (clicking stops the run).
+//   the paused "Needs you" part with its answer field, and the Stop button (clicking stops the run).
 // - Verifies layout at both desktop and phone widths with no horizontal overflow.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as ctx, Request, withTicks } from "@earendil-works/pi-roam/v1";
 import { type Browser, DESKTOP, openPage, owner, PHONE, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { standInProvider } from "../../../test-support/stand-in-provider.ts";
 import type { MergePolicy, WorkflowRole } from "../contract.ts";
@@ -21,6 +21,7 @@ import {
 	sendToSession,
 	toolResultCount,
 	waitForRuns,
+	writeHostProfiles,
 } from "./e2e-support.ts";
 
 async function waitPage(browser: Browser, server: TestServer, expr: string, label: string, timeoutMs = 20_000) {
@@ -129,7 +130,6 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 
 	const [mainModel, coderModel, reviewerModel] = await provider.addTo(opened.server);
 	const policy: MergePolicy = {
-		target: "example/app#main",
 		allows: ["repo.merge"],
 		requires: [{ receipt: "ci.qualify" }, { review: "code-reviewer", independent: true }],
 	};
@@ -137,6 +137,7 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 		{ name: "coder", instructions: "Write code.", model: coderModel!, tools: ["bash"] },
 		{ name: "code-reviewer", instructions: "Review.", model: reviewerModel!, tools: ["read"] },
 	];
+	await writeHostProfiles(opened.server, fixture.hostProfiles);
 	await configureWorkflowsInGlobal(opened.server, { repository: fixture.repoSettings, policy, roles });
 
 	const pi = await piOf(opened.server);
@@ -170,12 +171,12 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 	);
 	await opened.browser.click('[data-coding-add-item="chrisbyboston.workflows.pane"]');
 
-	// Verify the Workflows side pane renders all required sections including the interactive pause form.
+	// Verify the Workflows side pane renders all required sections including the pane's own answer field.
 	await waitPage(
 		opened.browser,
 		opened.server,
-		`document.querySelector('[data-workflows-pane]') !== null && document.querySelector('[data-workflows-pause-form="r1"]') !== null`,
-		"Workflows side pane populated with run r1 and pause form",
+		`document.querySelector('[data-workflows-pane]') !== null && document.querySelector('[data-workflows-answer-input="r1"]') !== null`,
+		"Workflows side pane populated with run r1 and its answer field",
 	);
 
 	const paneSnapshot = (await opened.browser.evaluate(`(() => {
@@ -208,6 +209,50 @@ it("renders the Workflows side pane from the session menu on desktop and phone, 
 	assert.equal(paneSnapshot.hasStop, true, "shows Stop button");
 	assert.equal(paneSnapshot.hasAgentBtn, true, "shows step agent button");
 	assert.equal(paneSnapshot.desktopOverflow, false, "no horizontal overflow at desktop width");
+
+	// Declining the Inbox question takes the question away, never the pane's answer field.
+	const [asking] = await waitForRuns(opened.server, session, () => true, "the paused run");
+	const turn = asking!.paused!.turn;
+	await opened.server.host.root(
+		async (call) => {
+			const ref = await call.get(Request, { request: asking!.paused!.request! });
+			await withTicks(ref, "respond")!.decline({}, call);
+		},
+		ctx,
+		{ principal: opened.as },
+	);
+	await opened.browser.type('[data-workflows-answer-input="r1"]', "In the README.");
+	await opened.browser.click('[data-workflows-answer-send="r1"]');
+	const [asksAgain] = await waitForRuns(
+		opened.server,
+		session,
+		([run]) => run?.paused != null && run.paused.turn > turn && run.paused.request !== null,
+		"the answered run to go on, and to ask its next question",
+	);
+	// With the next question open, the pane's answer settles it in the Inbox too.
+	await waitPage(
+		opened.browser,
+		opened.server,
+		`document.querySelector('[data-workflows-answer-input="r1"]')?.value === ""`,
+		"an empty field for the next question",
+	);
+	await opened.browser.type('[data-workflows-answer-input="r1"]', "Still in the README.");
+	await opened.browser.click('[data-workflows-answer-send="r1"]');
+	await waitForRuns(
+		opened.server,
+		session,
+		([run]) => run?.paused != null && run.paused.turn > asksAgain!.paused!.turn,
+		"the second answer to arrive",
+	);
+	const outcome = await opened.server.host.root(
+		async (call) => {
+			const ref = await call.get(Request, { request: asksAgain!.paused!.request! });
+			return (await withTicks(ref, "view")!.read({}, call)).outcome?.kind;
+		},
+		ctx,
+		{ principal: opened.as },
+	);
+	assert.equal(outcome, "resolved", "no question is left open in the Inbox");
 
 	// Clicking a step's agent button opens its subagent tab.
 	await opened.browser.click('[data-workflows-open-agent="r1:code"]');

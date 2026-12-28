@@ -19,12 +19,14 @@ export const messages = workflowsPlugin.messages({
 		baseBranch: "Base branch",
 		worktreesFolder: "Worktrees folder",
 		requiredChecks: "Required checks (one per line)",
-		ciConfigPath: "dispatch-ci config path",
-		ciCommand: "dispatch-ci command (optional, space-separated)",
-		trustedKeys: "Trusted worker public keys (JSON map of worker to PEM list)",
+		ciProfile: "CI profile",
+		ciProfileNote:
+			"The name of a CI profile of this host. Its operator writes them in chrisbyboston.workflows.json: the command, its configuration and the keys to trust.",
 		policyHeading: "Merge policy",
 		policyNote: "Without a merge policy, nothing merges.",
-		policyJson: "Policy (JSON, empty for none)",
+		policyTarget: "Applies to",
+		policyFor: (target: string) => `For ${target}`,
+		policyJson: "What a merge needs (JSON with allows and requires, empty for none)",
 		rolesHeading: "Roles",
 		rolesNote:
 			"Roles define the agents a workflow step can name, with their model, thinking level, instructions and optional tools allowlist.",
