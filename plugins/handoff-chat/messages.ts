@@ -24,7 +24,6 @@ export const messages = handoffChatPlugin.messages({
 		summarizing: "Summing up the chat…",
 		seconds: (n: number) => `${n}s`,
 		draftGone: "This sidequest was never started. Start a new one under any answer.",
-		tooLong: "That message is too long to start a sidequest with. Start with the gist, then paste the rest in the sidequest.",
 		openFull: "Open as a full chat",
 		promote: "Promote sidequest",
 		promoteTitle: "Promote to a chat of its own",

@@ -30,7 +30,6 @@ import {
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { handoffChatPlugin } from "./plugin.ts";
 
-export const MAX_INSTRUCTIONS_LENGTH = 50_000;
 export const MAX_TRANSCRIPT_LENGTH = 500_000;
 export const MAX_SNIPPET_LENGTH = 160;
 export const MAX_NAME_LENGTH = 200;
@@ -56,7 +55,7 @@ export const ReadContextResult = obj({
 
 export const RunHandoffInput = obj({
 	transcriptText: str({ min: 1, max: MAX_TRANSCRIPT_LENGTH }),
-	instructions: opt(str({ max: MAX_INSTRUCTIONS_LENGTH })),
+	instructions: opt(str()),
 });
 
 export const RunHandoffResult = obj({
@@ -159,7 +158,7 @@ export const PromoteResult = obj({
 export const HandoffRequest = obj({
 	session: SessionId,
 	timestamp: int({ min: 0 }),
-	instructions: opt(str({ max: MAX_INSTRUCTIONS_LENGTH })),
+	instructions: opt(str()),
 	conversation: opt(ConversationKey),
 	/** What the new chat runs on, its summary too; left out: what the conversation handed off runs on. */
 	model: opt(ModelChoice),

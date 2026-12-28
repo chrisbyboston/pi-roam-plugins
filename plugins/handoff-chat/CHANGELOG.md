@@ -18,7 +18,7 @@ Sidequests use Pi Roam's own tabs, composer and sidebar rows in place of copies 
 - Fixed: a sidequest could be promoted while it was still being made, and then deleted.
 - Fixed: Promote moved a chat for people who may not move it (Pi Roam asks Share on the chat too).
 - Fixed: deleting a chat failed for good if one of its sidequests had been moved and archived.
-- Your message to start with may be 50,000 characters long, up from 4,000.
+- Your message to start with may be as long as any message in Pi. It was cut at 4,000 characters.
 - Tabs left open by 0.4.0 are gone; their sidequests are in the sidebar.
 
 ## [0.4.0]

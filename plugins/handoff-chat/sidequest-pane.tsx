@@ -55,7 +55,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { askFocus, useAskedFocus } from "./ask-focus.ts";
-import { HandoffService, MAX_INSTRUCTIONS_LENGTH } from "./contract.ts";
+import { HandoffService } from "./contract.ts";
 import { Drafts, type SidequestDraft, SidequestPane } from "./contract.web.ts";
 import { connectionDown, handoffOf, isDraftId, isUnanswered, isWaiting, onWaiting, startDraft, wordsOf } from "./drafts.ts";
 import { messages } from "./messages.ts";
@@ -211,7 +211,6 @@ function OpenDraft({ id, draft }: { readonly id: string; readonly draft: Sideque
 	const start = useCallback(
 		async (text: string) => {
 			if (service === undefined) throw new Error(hold.kind === "failed" ? hold.error : t("draftGone"));
-			if (text.length > MAX_INSTRUCTIONS_LENGTH) throw new Error(t("tooLong"));
 			setProblem(undefined);
 			slot.set((now) => (now === null ? now : { ...now, sent: { text, at: Date.now() } }));
 			await startDraft(slot, id, handoffOf(service));
