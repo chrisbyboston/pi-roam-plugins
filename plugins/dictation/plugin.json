@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.dictation",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"title": "Voice Dictation",
 	"description": "A microphone in the composer that dictates prompts through a speech-to-text service of your own, set up in Settings, with the names of the chat as words to expect.",
 	"requires": ["pi.transcript", "pi.preferences", "pi.secrets"]

@@ -36,8 +36,9 @@ beforeEach(async () => {
 	await setUp(server, service.address);
 });
 
-const ask = (who: PersonId | undefined, path: string, body?: Uint8Array<ArrayBuffer>) =>
+const ask = (who: PersonId | undefined, path: string, body?: Uint8Array<ArrayBuffer>, signal?: AbortSignal) =>
 	fetch(`http://127.0.0.1:${server.port}${path}`, {
+		...(signal === undefined ? {} : { signal }),
 		headers: {
 			...(who === undefined
 				? {}
@@ -142,6 +143,20 @@ test("e2e: an admin sets the service up; others see it without its token, and no
 			await refused(held.setFields!(fields, own), "invalid", why);
 		assert.equal(held.address!.value, service.address, "a refused change changes nothing");
 	});
+});
+
+test("e2e: a page leaving at any moment of a request is no failure of the plugin", async () => {
+	for (const [path, body] of [[STATUS_PATH], [TRANSCRIBE_PATH, new Uint8Array(AUDIO)]] as const) {
+		const started = performance.now();
+		await ask(owner, path, body);
+		const whole = performance.now() - started;
+		for (let step = 0; step < 60; step += 1) {
+			await ask(owner, path, body, AbortSignal.timeout(Math.round((whole * step) / 40))).catch(() => undefined);
+		}
+	}
+	// What a request left behind ends before one asked after it.
+	await dictate(owner, chat);
+	assert.deepEqual(server.errors, []);
 });
 
 test("e2e: what 0.1 kept in stt.json is taken over, its token into the vault", async () => {

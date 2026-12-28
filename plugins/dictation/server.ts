@@ -44,27 +44,36 @@ export default defineFacet((host, self) => {
 		own.contribute(Http, {
 			routes: {
 				[`GET ${STATUS_PATH}`]: {
-					handler: async (_request, ctx) => {
-						const connected = await asServer(connection, ctx);
-						return json(connected === null ? { failed: "notSetUp" } : await status(connected, ctx.abortSignal));
-					},
+					handler: (_request, ctx) =>
+						answered(ctx, async () => {
+							const connected = await asServer(connection, ctx);
+							return connected === null ? { failed: "notSetUp" } : status(connected, ctx.abortSignal);
+						}),
 				},
 				[`POST ${TRANSCRIBE_PATH}`]: {
-					handler: async (request, ctx) => {
-						// A larger recording is answered 413 by the body's reader.
-						const parts: Uint8Array[] = [];
-						for await (const part of request.body(MAX_AUDIO_BYTES)) parts.push(part);
-						const audio = new Uint8Array(Buffer.concat(parts));
-						const type = request.headers.get("content-type") ?? "audio/webm";
-						return json(await dictated({ query: request.query, type, audio }, ctx, asServer));
-					},
+					handler: (request, ctx) =>
+						answered(ctx, async () => {
+							// A larger recording is answered 413 by the body's reader.
+							const parts: Uint8Array[] = [];
+							for await (const part of request.body(MAX_AUDIO_BYTES)) parts.push(part);
+							const audio = new Uint8Array(Buffer.concat(parts));
+							const type = request.headers.get("content-type") ?? "audio/webm";
+							return dictated({ query: request.query, type, audio }, ctx, asServer);
+						}),
 				},
 			},
 		});
 	});
 });
 
-const json = (value: Dictated | ServiceStatus): HttpResponse => ({ kind: "json", value: value satisfies JsonValue });
+/** What `answer` says. A page that left hears nothing, and leaving is no failure for Pi to report. */
+async function answered(ctx: Ctx, answer: () => Promise<Dictated | ServiceStatus>): Promise<HttpResponse> {
+	const value = await answer().catch((error: unknown) => {
+		if (ctx.abortSignal?.aborted !== true) throw error;
+		return { failed: "unreachable" } as const;
+	});
+	return { kind: "json", value: value satisfies JsonValue };
+}
 
 async function dictated(
 	{ query, type, audio }: Sent,
@@ -75,7 +84,7 @@ async function dictated(
 		asServer(connection, ctx),
 		asServer((server) => namesOf(query.get("session") ?? "", ctx, server), ctx).catch((error: unknown) => {
 			// Dictation works without the names, only less exactly.
-			console.error("dictation: couldn't read the chat's names:", error);
+			if (ctx.abortSignal?.aborted !== true) console.error("dictation: couldn't read the chat's names:", error);
 			return [];
 		}),
 	]);

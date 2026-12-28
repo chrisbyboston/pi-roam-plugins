@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-dictation",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"type": "module",
 	"description": "A microphone in Pi Roam's composer that dictates prompts through a speech-to-text service of your own.",
 	"license": "MIT",

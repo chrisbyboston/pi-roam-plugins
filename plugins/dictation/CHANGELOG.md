@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.1]
+
+- Leaving the page while it dictates or asks for the service no longer shows in Pi's log as a failure of the plugin.
+
 ## [0.2.0]
 
 - The speech service is set up in Pi Roam's Settings, its token kept in Pi's vault, instead of in `~/.config/pi/stt.json`. The file is taken over once; delete it afterwards. `PI_STT_URL` and `PI_STT_TOKEN` are no longer read.
