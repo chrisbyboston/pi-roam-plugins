@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { BACKGROUND_CONTEXT, type PersonId } from "@earendil-works/pi-roam/v1";
 import { person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { makeChat, ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
-import { MEDIA_PATH } from "../contract.ts";
+import { mediaPath } from "../media.ts";
 import { resetFieldProbe } from "../x-client.ts";
 import { accountOf, keptIds, signIn, withAccount, withStore } from "./signed-in.ts";
 import { CLIENT, ME, PUBLIC_CLIENT, type StandInX, saved, standInX, VIDEO } from "./stand-in-x.ts";
@@ -838,21 +838,24 @@ test("e2e: only Pi Admins see bookmarks or sign in (Editors and Viewers are refu
 	});
 });
 
-test("e2e: the media route serves X's media whole and in parts, to signed-in people, and nothing else", async () => {
+test("e2e: the media route serves X's media whole and in parts, only to signed-in admins, and nothing else", async () => {
 	await withPi(async () => {
-		const get = (of: string, headers: Record<string, string> = {}, signedIn = true) =>
-			fetch(`http://127.0.0.1:${server.port}${MEDIA_PATH}?of=${encodeURIComponent(of)}`, {
+		const get = (of: string, headers: Record<string, string> = {}, as: PersonId | null = owner) =>
+			fetch(`http://127.0.0.1:${server.port}${mediaPath(of)}`, {
 				headers: {
 					...headers,
-					...(signedIn ? { Authorization: `Bearer ${server.token({ kind: "person", person: owner, name: "Owner" })}` } : {}),
+					...(as ? { Authorization: `Bearer ${server.token({ kind: "person", person: as, name: "Reader" })}` } : {}),
 				},
 			});
 		const picture = "https://pbs.twimg.com/media/a.png?name=small";
+		const viewer = await person(server, { name: "Reader", in: [await piOf(server)], role: "viewer" }, ctx);
+		const denied = await get(picture, {}, viewer.person);
+		assert.equal(denied.status, 403);
 		const served = await get(picture);
 		assert.equal(served.status, 200);
 		assert.equal(served.headers.get("content-type"), "image/png");
 		assert.match(served.headers.get("cache-control") ?? "", /immutable/);
-		assert.equal((await get(picture, {}, false)).status, 401);
+		assert.equal((await get(picture, {}, null)).status, 401);
 
 		const film = "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/1280x720/x.mp4?tag=12";
 		const whole = await get(film);

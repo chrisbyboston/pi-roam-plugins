@@ -1,10 +1,10 @@
 // Pictures and videos of X's, served from this Pi (`MEDIA_PATH`): its pages load nothing from elsewhere. Only addresses
-// on X's own media hosts are fetched (`mediaAt`), and only for a signed-in person. A video is read as its player asks for
+// on X's own media hosts are fetched (`mediaAt`), and only for a Bookmarks reader. A video is read as its player asks for
 // it, from one request to X as long as the player reads on.
 
-import type { Ctx, FacetSelf } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
-import { MEDIA_PATH } from "./contract.ts";
+import { type Ctx, type IdOf, isChordError, PI_WORKSPACE, type PiRoamPrincipal, type StoreSelf } from "@earendil-works/pi-roam/v1";
+import { Http, type HttpResponse, OneThing } from "@earendil-works/pi-roam/v1/server";
+import { AccountKind, MEDIA_PATH } from "./contract.ts";
 import { mediaAt } from "./x-hosts.ts";
 
 /** A picture larger than this is no picture of a post. */
@@ -15,12 +15,27 @@ const KINDS = /^(?:image|video)\//;
 /** What X serves at an address never changes. */
 const KEEP = { "Cache-Control": "private, max-age=31536000, immutable" };
 
-export function serveMedia(self: FacetSelf): void {
+/** Pi's URL tokens cover the path, not the query. Bind the whole X address (including sizing or video parameters)
+ * to a single path segment, so the URL can never authorize a different file. */
+export const mediaPath = (address: string): string => `${MEDIA_PATH}/${Buffer.from(address).toString("base64url")}`;
+
+export function serveMedia(self: StoreSelf<PiRoamPrincipal>): void {
+	const account = self.get(OneThing, { kind: AccountKind.name });
 	self.contribute(Http, {
 		routes: {
-			[`GET ${MEDIA_PATH}`]: {
+			[`GET ${MEDIA_PATH}/*`]: {
 				handler: async (request, ctx) => {
-					const at = mediaAt(request.query.get("of") ?? "");
+					// Check Read again on every request, including a range or a direct authenticated fetch.
+					const thing = account.thing.value;
+					if (thing === "") return { kind: "error", status: 404 };
+					try {
+						const reader = await ctx.get(AccountKind.contract, { workspace: PI_WORKSPACE, thing: thing as IdOf<typeof AccountKind> });
+						if (reader.mediaUrl === undefined) return { kind: "error", status: 403 };
+					} catch (error) {
+						if (isChordError(error) && error.code === "forbidden") return { kind: "error", status: 403 };
+						throw error;
+					}
+					const at = mediaAt(Buffer.from(request.params["*"] ?? "", "base64url").toString());
 					if (at === undefined) return { kind: "error", status: 404 };
 					return at.includes(".mp4") ? video(at, ctx) : picture(at, ctx);
 				},

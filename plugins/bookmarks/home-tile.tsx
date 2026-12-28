@@ -4,7 +4,7 @@
 import { HomeApp } from "@earendil-works/pi-roam/v1/home";
 import { createPortal, homePath, navigate, useMessages, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { useLayoutEffect, useState } from "react";
-import { useCanReadBookmarks } from "./account.ts";
+import { useBookmarkRead } from "./account.ts";
 import { BookmarksApp } from "./contract.ts";
 import styles from "./home-tile.module.css";
 import { messages } from "./messages.ts";
@@ -15,7 +15,7 @@ export function BookmarksHomeTile() {
 }
 
 function HomeAccess() {
-	return useCanReadBookmarks() ? <Tile /> : null;
+	return useBookmarkRead() ? <Tile /> : null;
 }
 
 function Tile() {

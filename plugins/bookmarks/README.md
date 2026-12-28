@@ -24,7 +24,7 @@ Your X bookmarks inside Pi Roam as an X-style feed. Press any post to open a com
 - **Private to Pi admins:** Only Pi admins can view bookmarks, sync from X, or configure the X app. Bookmark chats live in a private `Bookmarks` workspace separate from Coding sessions.
 - **Low-cost incremental sync:** Automatic refreshes on tab focus first run a 1-bookmark head probe (`max_results=1` with no expansions—1 Owned Read resource) and stop immediately when nothing new was saved. When new bookmarks arrive, catch-up grows from small pages (`5 → 20 → 100`) until aligned with your local store.
 - **Local persistence & X API limits:** X's bookmarks endpoint returns at most your ~800 most recent bookmarks and can occasionally omit `meta.next_token` early when deleted posts appear on a page. Bookmarks already captured in Pi stay stored locally even if X stops returning older pages or older saves roll past X's 800-post window.
-- **No third-party browser requests:** Avatars, photos, GIFs, and MP4 videos are proxied through Pi's authenticated media route, strictly allowlisted to `https://` on `pbs.twimg.com`, `video.twimg.com`, and `abs.twimg.com`.
+- **No third-party browser requests:** Avatars, photos, GIFs, and MP4 videos are proxied through Pi's authenticated media route, strictly allowlisted to `https://` on `pbs.twimg.com`, `video.twimg.com`, and `abs.twimg.com`. Media URLs are specific to one file and expire after a day or when the Pi sign-in ends. Reopen Bookmarks to refresh them.
 - **Self-contained mentions:** Starting a chat attaches the stored post snapshot directly in the message; the session worker expands it into text plus up to four images without making another X API call.
 
 ## Verification

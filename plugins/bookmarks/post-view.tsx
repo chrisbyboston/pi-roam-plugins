@@ -3,15 +3,12 @@
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import { memo, type ReactNode, useEffect, useRef } from "react";
-import { MEDIA_PATH } from "./contract.ts";
+import { useMediaSrc } from "./media-urls.tsx";
 import { messages } from "./messages.ts";
 import { type Author, type InnerPost, lengthOf, type Media, type Post, photoIn, plainText } from "./post.ts";
 import styles from "./post-view.module.css";
 import { longTime, shortCount, shortTime } from "./x-format.ts";
 import { BadgeIcon, BookmarkedIcon, LikesIcon, RepliesIcon, RepostsIcon, ViewsIcon } from "./x-icons.tsx";
-
-/** Where this Pi serves the picture or video at `address`. */
-export const mediaSrc = (address: string): string => `${MEDIA_PATH}?of=${encodeURIComponent(address)}`;
 
 /** A post in the feed: the whole of it a link to `href`; `foot` stands at the end of its counts. */
 export const PostView = memo(function PostView({
@@ -141,12 +138,14 @@ function Text({ post, className }: { readonly post: InnerPost; readonly classNam
 function Attached({ post, whole }: { readonly post: InnerPost; readonly whole: boolean }) {
 	const { t, locale } = useMessages(messages);
 	const { article, poll, card, media } = post;
+	const cover = useMediaSrc(article?.image && photoIn("medium", article.image));
+	const preview = useMediaSrc(card?.image);
 	const votes = poll?.options.reduce((sum, option) => sum + option.votes, 0) ?? 0;
 	return (
 		<>
 			{article === undefined ? null : (
 				<a className={styles.card} href={post.url} rel="noreferrer" target="_blank">
-					{article.image === undefined ? null : <img alt="" loading="lazy" src={mediaSrc(photoIn("medium", article.image))} />}
+					{article.image === undefined ? null : <img alt="" loading="lazy" src={cover} />}
 					<span className={styles.cardWords}>
 						<b>{article.title}</b>
 						<span className={whole ? styles.articleText : styles.cardText}>{article.text}</span>
@@ -180,7 +179,7 @@ function Attached({ post, whole }: { readonly post: InnerPost; readonly whole: b
 			)}
 			{card === undefined ? null : (
 				<a className={styles.card} href={card.url} rel="noreferrer" target="_blank">
-					{card.image === undefined ? null : <img alt="" loading="lazy" src={mediaSrc(card.image)} />}
+					{card.image === undefined ? null : <img alt="" loading="lazy" src={preview} />}
 					<span className={styles.cardWords}>
 						<span className={styles.quiet}>{card.site}</span>
 						<b>{card.title}</b>
@@ -197,8 +196,9 @@ function Picture({ media, alone }: { readonly media: Media; readonly alone: bool
 	const { kind, image, video, width, height, alt, seconds } = media;
 	// The place is held before the picture comes, so the feed never jumps. Alone, a tall one is cut at 3 by 4, as on X.
 	const shape = alone && width > 0 && height > 0 ? { aspectRatio: String(Math.max(width / height, 0.75)) } : undefined;
-	const poster = image === "" ? undefined : mediaSrc(photoIn("medium", image));
-	if (video !== undefined && kind === "gif") return <Gif alt={alt} poster={poster} shape={shape} src={mediaSrc(video)} />;
+	const poster = useMediaSrc(image && photoIn(alone || video !== undefined ? "medium" : "small", image));
+	const src = useMediaSrc(video);
+	if (video !== undefined && kind === "gif") return <Gif alt={alt} poster={poster} shape={shape} src={src} />;
 	if (video !== undefined)
 		return (
 			<div className={styles.film} style={shape}>
@@ -210,11 +210,11 @@ function Picture({ media, alone }: { readonly media: Media; readonly alone: bool
 					playsInline
 					poster={poster}
 					preload="none"
-					src={mediaSrc(video)}
+					src={src}
 				/>
 			</div>
 		);
-	return <img alt={alt ?? t("photo")} loading="lazy" src={mediaSrc(photoIn(alone ? "medium" : "small", image))} style={shape} />;
+	return <img alt={alt ?? t("photo")} loading="lazy" src={poster} style={shape} />;
 }
 
 /** A GIF, which X serves as a silent video: it plays while it is seen, unless the reader wants no motion. */
@@ -224,7 +224,7 @@ function Gif({
 	alt,
 	shape,
 }: {
-	readonly src: string;
+	readonly src: string | undefined;
 	readonly poster: string | undefined;
 	readonly alt: string | undefined;
 	readonly shape: { readonly aspectRatio: string } | undefined;
@@ -232,7 +232,7 @@ function Gif({
 	const video = useRef<HTMLVideoElement>(null);
 	useEffect(() => {
 		const element = video.current;
-		if (element === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		if (!src || element === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		const seen = new IntersectionObserver((entries) => {
 			// A play cut short by a scroll rejects: nothing to do about it.
 			if (entries.some((entry) => entry.isIntersecting)) element.play().catch(() => undefined);
@@ -240,16 +240,17 @@ function Gif({
 		});
 		seen.observe(element);
 		return () => seen.disconnect();
-	}, []);
+	}, [src]);
 	return <video aria-label={alt ?? "GIF"} loop muted playsInline poster={poster} preload="none" ref={video} src={src} style={shape} />;
 }
 
 function Avatar({ author, small = false }: { readonly author: Author; readonly small?: boolean }) {
+	const src = useMediaSrc(author.avatar);
 	const className = small ? styles.avatarSmall : styles.avatar;
-	return author.avatar === "" ? (
+	return !src ? (
 		<span className={className} />
 	) : (
-		<img alt="" className={className} loading="lazy" src={mediaSrc(author.avatar)} />
+		<img alt="" className={className} loading="lazy" src={src} />
 	);
 }
 

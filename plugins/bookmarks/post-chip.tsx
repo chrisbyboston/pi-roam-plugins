@@ -4,8 +4,10 @@ import { Mention } from "@earendil-works/elanor-react";
 import { SheetFrame, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ChipProps, LookProps } from "@earendil-works/pi-roam/v1/web/mentions";
 import { useContext, useEffect } from "react";
+import { useBookmarkRead } from "./account.ts";
 import { ChipWatchContext } from "./chip-watch.ts";
 import type { PostSubject } from "./contract.ts";
+import { MediaUrls } from "./media-urls.tsx";
 import { messages } from "./messages.ts";
 import { plainText } from "./post.ts";
 import { WholePost } from "./post-view.tsx";
@@ -23,9 +25,12 @@ export function PostChip({ subject, label, WithTooltip }: ChipProps<PostSubject>
 
 export function PostLook({ subject, label, ended }: LookProps<PostSubject>) {
 	const { t } = useMessages(messages);
+	const read = useBookmarkRead();
 	return (
 		<SheetFrame onClose={() => ended("closed")} title={label === "" ? t("sessionName") : label}>
-			<WholePost post={subject.post} />
+			<MediaUrls read={read}>
+				<WholePost post={subject.post} />
+			</MediaUrls>
 		</SheetFrame>
 	);
 }

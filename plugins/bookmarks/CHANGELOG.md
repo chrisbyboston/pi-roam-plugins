@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.2] - 2026-12-27
+
+- Fix missing avatars, images, video posters and playback. Give each media element a Pi URL for that file and sign-in, and check Bookmarks access on every request.
+
 ## [0.1.1] - 2026-12-27
 
 - Add an admin-only Bookmarks tile to Home without displacing Learn or another app beside Coding. Opening Home does not sync with X.

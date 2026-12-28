@@ -26,10 +26,10 @@ function useAccountThing() {
 	return { accounts, thing: row && idOf(AccountKind, row) };
 }
 
-export function useCanReadBookmarks(): boolean {
+export function useBookmarkRead() {
 	const { thing } = useAccountThing();
 	const hold = useThing(AccountKind, PI_WORKSPACE, thing, []);
-	return hold.kind === "ready" && hold.held.can.read !== undefined;
+	return hold.kind === "ready" ? hold.held.can.read : undefined;
 }
 
 /** `unavailable` for a reader who may not see the bookmarks. */

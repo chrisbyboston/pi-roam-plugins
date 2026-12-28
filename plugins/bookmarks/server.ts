@@ -1,15 +1,16 @@
 // The Bookmarks plugin's server facet: the X account (`store.ts` does its work), the place its chats are in, and X's
 // pictures and videos.
 
-import { contribute, defineFacet, invalid } from "@earendil-works/pi-roam/v1";
+import { constant, contribute, defineFacet, invalid } from "@earendil-works/pi-roam/v1";
 import { thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { OAUTH_CALLBACK_PATH } from "@earendil-works/pi-roam/v1/server/auth";
-import { constant } from "@earendil-works/pi-roam/v1";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { AccountKind, BookmarksApp, BookmarksLibrary } from "./contract.ts";
-import { serveMedia } from "./media.ts";
+import { mediaPath, serveMedia } from "./media.ts";
 import { messages } from "./messages.ts";
 import { bookmarksPlugin } from "./plugin.ts";
 import { BookmarksStore, serveStore } from "./store.ts";
+import { mediaAt } from "./x-hosts.ts";
 
 /** How many posts a page starts with, and how many more each `more` shows. */
 const PAGE = 30;
@@ -23,6 +24,7 @@ export default defineFacet((host) => {
 	thingServer(host, AccountKind, {
 		implement: ({ thing, self }) => {
 			const store = self.get(BookmarksStore, {});
+			const signIns = self.get(SignIns, {});
 			let posts: ReturnType<typeof list> | undefined;
 			const list = () => self.list("posts", [[store.posts.feed, {}]], { first: PAGE });
 			const thePosts = () => {
@@ -41,6 +43,13 @@ export default defineFacet((host) => {
 				problem: () => store.problem,
 				more: (_args, ctx) => thePosts().more(ctx),
 				post: (args, ctx) => store.post(args, ctx),
+				mediaUrl: async ({ address }, ctx) => {
+					// The account is shared across the person's devices. Bind to the calling sign-in, not the account's.
+					const caller = ctx.principal;
+					if (caller?.kind !== "person" || caller.signIn === undefined || mediaAt(address) === undefined) return null;
+					// A lazy image can load much later; video players fetch a new range on each seek.
+					return (await signIns.urlToken({ signIn: caller.signIn, path: mediaPath(address), lasts: "day" }, ctx)).url;
+				},
 				refresh: ({ now }, ctx) => store.refresh({ thing, now }, ctx),
 				readOlder: (_args, ctx) => store.readOlder({ thing }, ctx),
 				noteChat: (chat, ctx) => store.noteChat(chat, ctx),

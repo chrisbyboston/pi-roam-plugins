@@ -80,22 +80,30 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 				},
 				attachments: { media_keys: ["img500"] },
 				referenced_tweets: [{ type: "quoted", id: "499" }],
-				article: { title: "Benchmark Notes", preview_text: "Short preview", plain_text: "Full hydrated article prose." },
+				article: { title: "Benchmark Notes", cover_media: "cover", preview_text: "Short preview", plain_text: "Full hydrated article prose." },
 			},
 			{
-				media: [photo("img500", { alt_text: "A garden chart" })],
+				media: [photo("img500", { alt_text: "A garden chart" }), photo("cover"), photo("quoted")],
 				tweets: [
 					{
 						id: "499",
 						author_id: OTHER.id,
 						created_at: "2026-12-19T10:00:00.000Z",
 						text: "Original quoted claim",
+						attachments: { media_keys: ["quoted"] },
 					},
 				],
 			},
 			"Full hydrated article prose.",
 		),
-		saved("498", "Second bookmark"),
+		saved("498", "Second bookmark", { attachments: { media_keys: ["clip"] } }, {
+			media: [{
+				media_key: "clip",
+				type: "video",
+				preview_image_url: "https://pbs.twimg.com/media/still.png",
+				variants: [{ content_type: "video/mp4", url: "https://video.twimg.com/ext_tw_video/clip.mp4?tag=1" }],
+			}],
+		}),
 	];
 
 	const requests: string[] = [];
@@ -131,6 +139,17 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			await sleep(75);
 		}
 		assert.fail(`timed out waiting for ${label}; body=${(await browser.text("body")).slice(0, 600)} errors=${browser.errors.join(",")}`);
+	}
+
+	// An element with a URL can still be a broken image. Ask Chromium to decode both avatars, the cover and both photos.
+	async function checkPictures(selector: string) {
+		await waitFor(`document.querySelectorAll('${selector} img[src]').length === 5`, `pictures in ${selector}`);
+		const decoded = await browser.evaluate(`Promise.all([...document.querySelectorAll('${selector} img')].map(async img => {
+			img.loading = 'eager';
+			await img.decode().catch(() => {});
+			return new URL(img.src).origin === location.origin && img.complete && img.naturalWidth === 12 && img.naturalHeight === 8;
+		}))`);
+		assert.deepEqual(decoded, [true, true, true, true, true], `decoded pictures in ${selector}`);
 	}
 
 	try {
@@ -186,6 +205,27 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 
 		// Feed loads automatically with both bookmarks, photo, quote, and hydrated article.
 		await waitFor(`document.querySelectorAll('[data-bookmark]').length === 2`, "2 bookmarks in feed");
+		await checkPictures('[data-bookmark="500"]');
+		assert.ok(x.media.includes("/media/cover.png?name=medium"));
+		assert.ok(x.media.includes("/media/img500.png?name=medium"));
+		assert.ok(x.media.includes("/media/quoted.png?name=medium"));
+		// A media element has no Authorization header. The sign-in for one file must not authorize a different one.
+		assert.equal(await browser.evaluate(`(async () => {
+			const [avatar, cover] = document.querySelectorAll('[data-bookmark="500"] img');
+			const other = new URL(cover.src);
+			other.search = new URL(avatar.src).search;
+			return (await fetch(other)).status;
+		})()`), 401);
+		await waitFor(`document.querySelector('[data-bookmark="498"] video[src][poster]')`, "video and poster");
+		assert.deepEqual(await browser.evaluate(`(async () => {
+			const video = document.querySelector('[data-bookmark="498"] video');
+			const poster = new Image();
+			poster.src = video.poster;
+			await poster.decode();
+			const range = start => fetch(video.src, { headers: { Range: 'bytes=' + start + '-' + (start + 3) } });
+			const first = await range(0), seek = await range(10);
+			return [poster.naturalWidth, first.status, seek.status, ...new Uint8Array(await seek.arrayBuffer())];
+		})()`), [12, 206, 206, 10, 11, 12, 13]);
 		const readsAfterSignIn = x.asked.filter((req) => req.includes("/bookmarks")).length;
 		assert.equal(readsAfterSignIn, 1);
 
@@ -202,6 +242,7 @@ test("Chromium: Home → Bookmarks, OAuth setup, rich feed, attached post & phot
 			`document.querySelector('[data-bookmarks-new-chat="500"] [data-message]')?.textContent.includes('Ada Quill')`,
 			"pre-populated post mention chip",
 		);
+		await checkPictures('[data-whole-post="500"]');
 		await waitFor(`document.querySelector('[data-providers-model-trigger]')?.textContent.includes('mock-bookmarks')`, "model selected");
 
 		await browser.type("[data-message]", "Please check this claim.");

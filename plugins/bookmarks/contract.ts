@@ -30,7 +30,7 @@ export const BookmarksLibrary = bookmarksPlugin.workspace("library", {
 	input: obj({}),
 });
 
-/** Serves a picture or a video of X's (`?of=<address>`): the page itself loads nothing from elsewhere. */
+/** Serves a picture or a video of X's: the page itself loads nothing from elsewhere. */
 export const MEDIA_PATH = bookmarksPlugin.route("media");
 
 /** Why X gave nothing: its sign-in ended, its prepaid credits ran out, too many requests, or no usable answer. */
@@ -80,6 +80,8 @@ export const AccountKind = bookmarksPlugin.thing("account", {
 		more: method(obj({})),
 		/** One post kept here, also one no longer bookmarked. */
 		post: method(obj({ id: str() }), union([Post, nul()])),
+		/** One media element's same-origin URL, for this sign-in only. Never part of a stored post or mention. */
+		mediaUrl: method(obj({ address: str() }), union([str(), nul()])),
 		/** Asks X for what was bookmarked since; not again within a minute, unless `now`. */
 		refresh: method(obj({ now: bool() })),
 		/** Asks X for the next older bookmarks. */
@@ -108,6 +110,7 @@ export const AccountKind = bookmarksPlugin.thing("account", {
 				"problem",
 				"more",
 				"post",
+				"mediaUrl",
 				"refresh",
 				"readOlder",
 				"noteChat",
