@@ -1,0 +1,194 @@
+/* Todos: the title bar's button, the quick box and the app. */
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	block-size: 28px;
+	padding-inline: 8px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.chip svg {
+	inline-size: 15px;
+	block-size: 15px;
+}
+
+.chip:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.quick,
+.column,
+.lists {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-inline-size: 0;
+}
+
+.box {
+	min-inline-size: 0;
+}
+
+.list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-block-size: 40px;
+	padding-inline: 8px;
+	border-radius: 8px;
+}
+
+.row:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.row:has([aria-current]) {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.check {
+	flex: none;
+}
+
+.open,
+.finished {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 10px;
+	min-inline-size: 0;
+	min-block-size: 40px;
+	padding-inline-start: 6px;
+	color: var(--semantic-color-text-primary);
+	text-decoration: none;
+}
+
+.finished {
+	color: var(--semantic-color-text-secondary);
+}
+
+.name {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.finished .name {
+	text-decoration: line-through;
+}
+
+.time {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+}
+
+.note {
+	margin: 0;
+	padding: 8px;
+	color: var(--semantic-color-text-secondary);
+}
+
+.fold {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-block-size: 32px;
+	padding-inline: 8px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.fold:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.chevron {
+	inline-size: 16px;
+	block-size: 16px;
+	rotate: -90deg;
+}
+
+.fold[aria-expanded="true"] .chevron {
+	rotate: 0deg;
+}
+
+.app {
+	display: flex;
+	inline-size: 100%;
+	block-size: 100%;
+	min-block-size: 0;
+	overflow: hidden;
+}
+
+.side {
+	flex: none;
+	inline-size: clamp(320px, 38%, 440px);
+	min-block-size: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border-inline-end: 1px solid var(--semantic-color-border-secondary);
+}
+
+.side[data-alone] {
+	flex: 1;
+	border: 0;
+}
+
+.side[hidden] {
+	display: none;
+}
+
+.column {
+	box-sizing: border-box;
+	max-inline-size: 44rem;
+	margin-inline: auto;
+	padding: 16px 12px 24px;
+}
+
+.chat {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+.chatHead {
+	display: flex;
+	flex: none;
+	padding: 4px 8px 0;
+}
+
+.session {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+}

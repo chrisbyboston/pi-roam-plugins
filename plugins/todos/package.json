@@ -1,0 +1,16 @@
+{
+	"name": "@chrisbyboston/pi-roam-todos",
+	"version": "0.1.0",
+	"type": "module",
+	"description": "A todo list where every todo is a chat with an agent that starts on it at once. Type one from any page.",
+	"license": "MIT",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"scripts": {
+		"check": "pi-roam plugin check ."
+	}
+}

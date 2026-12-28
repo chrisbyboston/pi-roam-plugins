@@ -76,4 +76,5 @@ exec_with_pi_roam --test --test-timeout=120000 \
 	session-eval/test/browser.test.ts \
 	session-eval/test/inspect.e2e.test.ts \
 	session-eval/test/inspect.browser.test.ts \
-	session-eval/test/subagent.browser.test.ts
+	session-eval/test/subagent.browser.test.ts \
+	todos/test/browser.test.ts
