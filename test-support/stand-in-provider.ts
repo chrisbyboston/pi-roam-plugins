@@ -50,6 +50,7 @@ export async function standInProvider(answerOrOptions: string | StandInOptions) 
 	const asked: string[] = [];
 	const requests: CapturedRequest[] = [];
 	const holds = new Set<Hold>();
+	const releaseKeepers: (() => void)[] = [];
 
 	const service = createServer(async (request, response) => {
 		let raw = "";
@@ -140,24 +141,36 @@ export async function standInProvider(answerOrOptions: string | StandInOptions) 
 					},
 				}),
 			);
-			return server.host.root(async (root) => {
-				const workspace = (await root.get(Workspace, { workspace: "" as never })).info.value.workspace;
-				const offered = await root.get(SessionModels, { workspace, agents: "new" });
-				await until(offered.providers, (ids) => ids.length >= 1, within("stand-in provider to appear", root));
-				await until(offered.complete, (complete) => complete, within("stand-in model catalog to load", root));
-				const rows = await withTicks(offered, "worker")!.list({}, root);
-				return specs.map(({ id, reasoning, thinking }) => {
-					const row = rows.find(({ models }) => models.some((one) => one.model === id));
-					if (row === undefined) throw new Error(`stand-in model ${id} missing from offered catalog`);
-					return {
-						provider: row.provider as ProviderId,
-						model: id as ModelId,
-						thinking: thinking ?? (reasoning ? "low" : "off"),
-					};
-				});
-			}, BACKGROUND_CONTEXT);
+			const ready = Promise.withResolvers<ModelChoice[]>();
+			const done = Promise.withResolvers<void>();
+			releaseKeepers.push(() => done.resolve());
+			// Hold `SessionModels` open for the provider's lifetime so `ModelProviderAccount` -> `ProviderSetup`
+			// stays live instead of closing and re-opening `things.pi()` under concurrent `pi.things.store` writes.
+			void server.host
+				.root(async (root) => {
+					const workspace = (await root.get(Workspace, { workspace: "" as never })).info.value.workspace;
+					const offered = await root.get(SessionModels, { workspace, agents: "new" });
+					await until(offered.providers, (ids) => ids.length >= 1, within("stand-in provider to appear", root));
+					await until(offered.complete, (complete) => complete, within("stand-in model catalog to load", root));
+					const rows = await withTicks(offered, "worker")!.list({}, root);
+					const choices = specs.map(({ id, reasoning, thinking }) => {
+						const row = rows.find(({ models }) => models.some((one) => one.model === id));
+						if (row === undefined) throw new Error(`stand-in model ${id} missing from offered catalog`);
+						return {
+							provider: row.provider as ProviderId,
+							model: id as ModelId,
+							thinking: thinking ?? (reasoning ? "low" : "off"),
+						};
+					});
+					ready.resolve(choices);
+					await done.promise;
+				}, BACKGROUND_CONTEXT)
+				.catch((error) => ready.reject(error));
+			return ready.promise;
 		},
 		close: () => {
+			for (const release of releaseKeepers) release();
+			releaseKeepers.length = 0;
 			for (const wait of holds) wait.arrive();
 			holds.clear();
 			service.closeAllConnections();
