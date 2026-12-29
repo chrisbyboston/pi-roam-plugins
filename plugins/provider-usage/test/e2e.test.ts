@@ -1,6 +1,6 @@
 // Hermetic server E2E test for Provider Usage:
-// - Signs in real OpenRouter (supported) and Google (unsupported) providers via `CredentialSignIn`.
-// - Points OpenRouter's usage origin at a loopback mock HTTP server via `PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS`.
+// - Signs in real OpenRouter, Fireworks (supported) and Google (unsupported) providers via `CredentialSignIn`.
+// - Points OpenRouter's and Fireworks' usage origins at a loopback mock HTTP server via `PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS`.
 // - Verifies Owner gets normalized quota + unsupported breakdown, Stranger sees no providers (permission
 //   isolation), and HTTP 429 retains the last good sample as stale without leaking tokens or raw bodies.
 
@@ -40,6 +40,7 @@ async function waitInHook<T>(what: string, base: Context, run: (scoped: Context)
 }
 const OPENROUTER_KEY = "sk-or-v1-hermetic-test-secret-key";
 const GOOGLE_KEY = "AIza-hermetic-test-google-key";
+const FIREWORKS_KEY = "fw_hermetic_test_key";
 
 let server: TestServer;
 let owner: PersonId;
@@ -47,6 +48,13 @@ let mockMode: "ok" | "rate_limited" = "ok";
 let requestCount = 0;
 
 const mockUpstream = createServer((req, res) => {
+	if (req.url?.startsWith("/v1/accounts") && req.headers.authorization === `Bearer ${FIREWORKS_KEY}`) {
+		const body = req.url.endsWith("/quotas/monthly-spend-usd")
+			? { usage: 50, value: "200" }
+			: { accounts: [{ name: "accounts/test", email: "fw@example.org", suspendState: "UNSUSPENDED" }] };
+		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+		return;
+	}
 	if (req.url === "/api/v1/key") {
 		requestCount++;
 		if (req.headers.authorization !== `Bearer ${OPENROUTER_KEY}`) {
@@ -129,6 +137,7 @@ before(async () => {
 	const port = (mockUpstream.address() as AddressInfo).port;
 	process.env.PI_ROAM_PROVIDER_USAGE_TEST_ORIGINS = JSON.stringify({
 		openrouter: `http://127.0.0.1:${port}`,
+		fireworks: `http://127.0.0.1:${port}`,
 	});
 	server = await testServer({ plugins: plugins("provider-usage") }, ctx);
 	owner = await ownerOf(server);
@@ -146,6 +155,7 @@ before(async () => {
 	}, ctx);
 	await addApiKeyProvider(server, owner, "openrouter", "OpenRouter Test", OPENROUTER_KEY);
 	await addApiKeyProvider(server, owner, "google", "Google Gemini", GOOGLE_KEY);
+	await addApiKeyProvider(server, owner, "fireworks", "Fireworks Test", FIREWORKS_KEY);
 });
 
 after(async () => {
@@ -164,7 +174,7 @@ test("e2e: owner sees supported OpenRouter quota and unsupported Google reason, 
 		try {
 			const settled = await until(
 				ref.snapshot,
-				(s) => !s.refreshing && s.providers.length >= 2,
+				(s) => !s.refreshing && s.providers.length >= 3,
 				within("owner provider usage snapshot to settle", asOwner),
 			);
 			assert.ok(settled !== undefined);
@@ -175,7 +185,7 @@ test("e2e: owner sees supported OpenRouter quota and unsupported Google reason, 
 	}, ctx);
 
 	assert.equal(requestCount, 1);
-	assert.equal(snap.providers.length, 2);
+	assert.equal(snap.providers.length, 3);
 
 	const openrouter = snap.providers.find((p) => p.providerType === "openrouter");
 	assert.ok(openrouter !== undefined);
@@ -187,6 +197,11 @@ test("e2e: owner sees supported OpenRouter quota and unsupported Google reason, 
 	assert.equal(openrouter.windows[0]?.usedPercent, 68);
 	assert.match(openrouter.extraUsage?.note ?? "", /Today \$2\.50/);
 
+	const fireworks = snap.providers.find((p) => p.providerType === "fireworks");
+	assert.equal(fireworks?.status, "ok");
+	assert.equal(fireworks?.accountLabel, "fw@example.org");
+	assert.equal(fireworks?.windows[0]?.remainingPercent, 75);
+
 	const google = snap.providers.find((p) => p.providerType === "google");
 	assert.ok(google !== undefined);
 	assert.equal(google.status, "unsupported");
@@ -195,6 +210,7 @@ test("e2e: owner sees supported OpenRouter quota and unsupported Google reason, 
 	const serialized = JSON.stringify(snap);
 	assert.ok(!serialized.includes(OPENROUTER_KEY), "API key must never appear in snapshot");
 	assert.ok(!serialized.includes(GOOGLE_KEY), "API key must never appear in snapshot");
+	assert.ok(!serialized.includes(FIREWORKS_KEY), "API key must never appear in snapshot");
 	assert.deepEqual(server.errors, []);
 });
 

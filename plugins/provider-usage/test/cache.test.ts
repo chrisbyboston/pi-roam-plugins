@@ -205,3 +205,74 @@ test("cache: a changed local account binding cannot reuse the previous sample", 
 	assert.equal(next.status, "error");
 	assert.deepEqual(next.windows, []);
 });
+
+test("cache: a post-turn observation supersedes backoff and an older in-flight read", async () => {
+	const now = 1_700_000_000_000;
+	const cache = new UsageCache({ now: () => now });
+	const success = okResult(97);
+	assert.equal(success.kind, "ok");
+	if (success.kind !== "ok") return;
+	cache.record(DESC, "muse-subscription", success);
+	assert.equal(cache.peek(DESC)?.windows[0]?.remainingPercent, 97);
+	assert.equal(cache.peek(DESC)?.retryAt, null);
+	const finish = Promise.withResolvers<{ tokenFingerprint: string; result: AdapterResult }>();
+	const flight = cache.getOrFetch(DESC, { force: true, scope: "muse-subscription" }, () => finish.promise);
+	await Promise.resolve();
+	cache.record(DESC, "muse-subscription", success);
+	assert.equal((await flight).windows[0]?.remainingPercent, 97, "existing waiters must be released by the report");
+	const released = await cache.getOrFetch(DESC, { scope: "muse-subscription" }, async () => {
+		throw new Error("fresh report must be served without joining the superseded poll");
+	});
+	assert.equal(released.windows[0]?.remainingPercent, 97);
+	finish.resolve({ tokenFingerprint: "muse-subscription", result: okResult(1) });
+	assert.equal((await flight).windows[0]?.remainingPercent, 97, "the older poll must not overwrite the report");
+	assert.equal(cache.peek(DESC)?.windows[0]?.remainingPercent, 97);
+});
+
+test("cache: invalidation settles an obsolete fetch as a per-provider error, not a rejected collection", async () => {
+	const cache = new UsageCache();
+	const finish = Promise.withResolvers<{ tokenFingerprint: string; result: AdapterResult }>();
+	const flight = cache.getOrFetch(DESC, {}, () => finish.promise);
+	await Promise.resolve();
+	cache.delete(DESC.provider);
+	finish.resolve({ tokenFingerprint: "tok-1", result: okResult(90) });
+	const result = await flight;
+	assert.equal(result.status, "error");
+	assert.equal(result.error?.code, "invalidated");
+});
+
+test("cache: a new binding invalidates, rather than answers, the old binding’s waiters", async () => {
+	const cache = new UsageCache();
+	const success = okResult(97);
+	assert.equal(success.kind, "ok");
+	if (success.kind !== "ok") return;
+	const finish = Promise.withResolvers<{ tokenFingerprint: string; result: AdapterResult }>();
+	const flight = cache.getOrFetch(DESC, { scope: "account-a" }, () => finish.promise);
+	await Promise.resolve();
+	cache.record(DESC, "account-b", success);
+	const result = await flight;
+	assert.equal(result.status, "error");
+	assert.equal(result.error?.code, "invalidated");
+	finish.resolve({ tokenFingerprint: "account-a", result: okResult(1) });
+});
+
+test("cache: forced refresh joins its in-flight request before applying cooldown", async () => {
+	const cache = new UsageCache();
+	let calls = 0;
+	const finish = Promise.withResolvers<{ tokenFingerprint: string; result: AdapterResult }>();
+	const run = () => {
+		calls++;
+		return finish.promise;
+	};
+	const first = cache.getOrFetch(DESC, { force: true }, run);
+	const second = cache.getOrFetch(DESC, { force: true }, run);
+	await Promise.resolve();
+	const success = okResult(97);
+	assert.equal(success.kind, "ok");
+	if (success.kind !== "ok") return;
+	cache.record(DESC, undefined, success);
+	assert.equal((await first).windows[0]?.remainingPercent, 97);
+	assert.equal((await second).windows[0]?.remainingPercent, 97);
+	assert.equal(calls, 1);
+	finish.resolve({ tokenFingerprint: "", result: okResult(1) });
+});

@@ -115,6 +115,8 @@ function ProviderCard({
 	readonly current: boolean;
 }) {
 	const { t } = useMessages(messages);
+	const prepaid = provider.providerType === "google" || provider.providerType === "compatible";
+	const linked = provider.linkedUsage;
 	const showStaleOrError = provider.error !== null;
 	const isHardError = provider.status === "error" || provider.status === "needs_sign_in";
 
@@ -161,8 +163,8 @@ function ProviderCard({
 						<WindowBar key={win.id} nowMs={nowMs} win={win} />
 					))}
 				</div>
-			) : provider.status === "ok" && provider.providerType !== "google" ? (
-				<span className={styles.metaText}>{t("unknownWindow")}</span>
+			) : provider.status === "ok" && !prepaid ? (
+				<span className={styles.metaText}>{provider.reason ?? t("unknownWindow")}</span>
 			) : null}
 
 			{provider.extraUsage !== null &&
@@ -172,9 +174,7 @@ function ProviderCard({
 				provider.extraUsage.remaining !== null ||
 				provider.extraUsage.note !== null) ? (
 				<div className={styles.subSection} data-provider-usage-extra="">
-					<span className={styles.subHeading}>
-						{provider.providerType === "google" ? t("prepaidHeading") : t("extraUsageHeading")}
-					</span>
+					<span className={styles.subHeading}>{prepaid ? t("prepaidHeading") : t("extraUsageHeading")}</span>
 					<span className={styles.subValue}>{formatExtraUsage(provider.extraUsage)}</span>
 				</div>
 			) : null}
@@ -222,12 +222,39 @@ function ProviderCard({
 			{provider.fetchedAt !== null ? (
 				<span className={styles.metaText}>{t("updatedAt", formatAge(provider.fetchedAt, nowMs))}</span>
 			) : null}
+			{linked ? (
+				<section className={styles.subSection} data-provider-usage-linked="">
+					<span className={styles.subHeading}>{linked.label}</span>
+					{linked.error ? (
+						<span className={styles.metaText}>
+							{linked.status === "stale" ? `${t("staleBanner")}: ` : null}
+							{linked.error.message}
+						</span>
+					) : null}
+					<div className={styles.windows}>
+						{linked.windows.map((win) => (
+							<WindowBar key={win.id} nowMs={nowMs} win={win} />
+						))}
+					</div>
+					{linked.fetchedAt !== null ? (
+						<span className={styles.metaText}>{t("updatedAt", formatAge(linked.fetchedAt, nowMs))}</span>
+					) : null}
+				</section>
+			) : null}
 		</article>
 	);
 }
 
 function WindowBar({ win, nowMs }: { readonly win: QuotaWindow; readonly nowMs: number }) {
 	const { t } = useMessages(messages);
+	if (win.resetsAt !== null && win.resetsAt <= nowMs) {
+		return (
+			<div className={styles.windowRow} data-provider-usage-window={win.id}>
+				<span className={styles.windowLabel}>{win.label}</span>
+				<span className={styles.metaText}>{t("awaitingRefresh")}</span>
+			</div>
+		);
+	}
 	const severity = windowSeverity(win);
 	const remainingPct = win.remainingPercent;
 	const fillWidth = remainingPct === null ? 0 : Math.max(0, Math.min(100, remainingPct));
@@ -246,6 +273,11 @@ function WindowBar({ win, nowMs }: { readonly win: QuotaWindow; readonly nowMs: 
 			{win.spend ? (
 				<span className={styles.subValue} data-provider-usage-spend="">
 					{`$${win.spend.used.toFixed(2)} of $${win.spend.limit.toFixed(2)} used · $${win.spend.remaining.toFixed(2)} left`}
+				</span>
+			) : null}
+			{win.note ? (
+				<span className={styles.metaText} data-provider-usage-note="">
+					{win.note}
 				</span>
 			) : null}
 			<div className={styles.windowSub}>

@@ -1,17 +1,15 @@
 // AI Studio Prepay is not an API-key quota. Only a locally bound Google thing may
 // use the dedicated local CUA Space. No host browser, SSH or remote fallback.
-import { execFile } from "node:child_process";
+
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { QuotaWindow } from "../contract.ts";
+import { DESKTOP, readDashboard, SPACE } from "./dashboard.ts";
 import { type AdapterResult, clampPercent, type UsageAdapter } from "./types.ts";
 
 export const GOOGLE_TTL_MS = 30 * 60_000;
-const DESKTOP = "personal-provider-usage";
-const SPACE = "direct:127.0.0.1:43174";
-
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -105,61 +103,11 @@ export function parseGoogleUsage(value: unknown, now = Date.now()): AdapterResul
 	};
 }
 
-function readStudio(input: string, signal: AbortSignal): Promise<unknown> {
-	return new Promise((resolve, reject) => {
-		const child = execFile(
-			"cua-desktop",
-			[
-				"reserve",
-				DESKTOP,
-				"cua",
-				"sb",
-				"exec",
-				"--embedded",
-				"-i",
-				"--user",
-				"cua",
-				SPACE,
-				"--",
-				"desktop-env",
-				"/usr/bin/python3",
-				"-I",
-				"/home/cua/pi-google.py",
-			],
-			{
-				signal,
-				timeout: 35_000,
-				maxBuffer: 4096,
-				encoding: "utf8",
-				env: {
-					...process.env,
-					CUA_TELEMETRY: "0",
-					CUA_TELEMETRY_ENABLED: "false",
-					CUA_TELEMETRY_DISABLED: "1",
-					CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
-					CUA_SPACESD_TELEMETRY: "0",
-					DO_NOT_TRACK: "1",
-				},
-			},
-			(error, stdout) => {
-				if (error) return reject(error);
-				try {
-					resolve(JSON.parse(stdout));
-				} catch {
-					resolve(null);
-				}
-			},
-		);
-		child.stdin?.on("error", reject);
-		child.stdin?.end(input);
-	});
-}
-
 /** No binding means unsupported, never a guess based on a provider name or a default Google login. */
 export async function googleAdapterFor(
 	dataDir: string,
 	provider: string,
-	read = readStudio,
+	read = readDashboard,
 ): Promise<UsageAdapter | undefined> {
 	let cfg: unknown;
 	try {

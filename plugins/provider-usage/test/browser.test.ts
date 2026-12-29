@@ -19,7 +19,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { CredentialSignIn, flowOf } from "@earendil-works/pi-roam/v1/auth";
-import { builtInKindOf, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { builtInKindOf, CompatibleKind, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { openPage, type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
@@ -36,7 +36,7 @@ async function addApiKeyProvider(
 	name: string,
 	apiKey: string,
 ) {
-	const Kind = builtInKindOf(providerType)!;
+	const Kind = providerType === "compatible" ? CompatibleKind : builtInKindOf(providerType)!;
 	const pi = await piOf(server);
 	const client = await server.client({ kind: "person", person, name: "Owner" }, ctx);
 	return await client.root(async (asOwner) => {
@@ -63,7 +63,22 @@ async function addApiKeyProvider(
 			assert.equal(finished?.status, "done");
 			const ws = await asOwner.get(Workspace, { workspace: pi });
 			try {
-				return (await ws.makeThing!({ kind: Kind.name, name, input: { attempt } }, asOwner)).thing;
+				return (
+					await ws.makeThing!(
+						{
+							kind: Kind.name,
+							name,
+							input:
+								providerType === "compatible"
+									? {
+											attempt,
+											connection: { api: "openai-completions", baseUrl: "https://api.refuseless.com/v1" },
+										}
+									: { attempt },
+						},
+						asOwner,
+					)
+				).thing;
 			} finally {
 				ws.release();
 			}
@@ -116,19 +131,29 @@ test("browser e2e: usage stays beside the account on desktop, phone and Duo; chi
 		const owner = await ownerOf(server);
 		const router = await addApiKeyProvider(server, owner, "openrouter", "OpenRouter", OPENROUTER_KEY);
 		const provider = await addApiKeyProvider(server, owner, "google", "Google", GOOGLE_KEY);
+		const compatible = await addApiKeyProvider(server, owner, "compatible", "Refuseless", "private-compatible-key");
 		// Exercise the real server binding and CUA transport without a network or Chromium login.
 		const bin = join(server.dataDir, "test-bin");
 		await mkdir(bin);
 		await writeFile(
 			join(bin, "cua-desktop"),
 			`#!/bin/sh
-[ "$*" = "reserve personal-provider-usage cua sb exec --embedded -i --user cua direct:127.0.0.1:43174 -- desktop-env /usr/bin/python3 -I /home/cua/pi-google.py" ] || exit 3
-[ "$(cat)" = '{"email":"test@example.org","billing":"ABC123-123ABC-123456","project":"test-project"}' ] || exit 4
+[ "$*" = "reserve personal-provider-usage cua sb exec --embedded -i --user cua direct:127.0.0.1:43174 -- desktop-env /usr/bin/python3 -I /home/cua/pi-dashboards.py" ] || exit 3
+input=$(cat)
+if [ "$input" = '{"site":"refuseless","email":"me@example.org"}' ]; then
+ echo '{"balanceCents":2345,"monthCents":123}'
+ exit 0
+fi
+[ "$input" = '{"email":"test@example.org","billing":"ABC123-123ABC-123456","project":"test-project"}' ] || exit 4
 echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCents":10000,"resetsAt":${Date.now() + 86400000}}}'
 `,
 			{ mode: 0o700 },
 		);
 		process.env.PATH = `${bin}:${oldPath}`;
+		await writeFile(
+			join(server.dataDir, "provider-usage-refuseless.json"),
+			JSON.stringify({ provider: compatible, space: "direct:127.0.0.1:43174", email: "me@example.org" }),
+		);
 		await writeFile(
 			join(server.dataDir, "provider-usage-google.json"),
 			JSON.stringify({
@@ -175,6 +200,9 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 		assert.match(modalText, /10% left/);
 		assert.doesNotMatch(modalText, /test@example|ABC123/);
 		assert.match(modalText, /Google/);
+		assert.match(modalText, /Refuseless Billing/);
+		assert.match(modalText, /\$23\.45 remaining · Spent this month: \$1\.23/);
+		assert.doesNotMatch(modalText, /me@example|private-compatible-key/);
 
 		// Refresh asks the provider again (pressed until the cache's gap between refreshes is over).
 		const before = asked;

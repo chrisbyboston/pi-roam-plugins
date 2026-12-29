@@ -118,7 +118,12 @@ test("severity thresholds and formatting helpers", () => {
 	assert.equal(severityOf(21), "ok");
 
 	assert.equal(formatPercent(null), "—");
-	assert.equal(formatPercent(42.4), "42%");
+	assert.equal(formatPercent(42.4), "42.4%");
+	assert.equal(formatPercent(99.9), "99.9%");
+	assert.equal(formatPercent(0.1), "0.1%");
+	assert.equal(formatPercent(0.04758), "<0.1%");
+	assert.equal(formatPercent(99.95242), ">99.9%");
+	assert.equal(formatPercent(100), "100%");
 	assert.equal(formatPercent(3.5), "3.5%");
 
 	const now = 1_700_000_000_000;
@@ -165,6 +170,13 @@ test("chat scope follows the exact account and model, not the lowest quota in th
 	});
 	const other = { ...codex, provider: "01900000-0000-7000-8000-000000000002" as ThingId, windows: [window(14)] };
 	const astra = { provider: codex.provider, model: "gpt-6.3-astra" };
+	const reset = 1700000000000 as EpochMs;
+	const resetting = { ...codex, windows: [{ ...window(0), resetsAt: reset }] };
+	assert.equal(summarizeForChip([resetting], astra, reset - 1).tightestRemaining, 0);
+	assert.equal(summarizeForChip([resetting], astra, reset).tightestRemaining, null);
+	const cliOnly = { ...codex, windows: [{ ...window(0), application: "Muse Code" }] };
+	assert.equal(summarizeForChip([cliOnly], astra).tightestRemaining, null);
+	assert.equal(summarizeForChip([other, cliOnly]).tightestRemaining, 14);
 	assert.equal(summarizeForChip([other, codex], astra).tightestRemaining, 99);
 	assert.equal(summarizeForChip([other, codex], { ...astra, model: "other-model" }).tightestRemaining, 2);
 	assert.equal(summarizeForChip([other, codex], { ...astra, provider: other.provider }).tightestRemaining, 14);

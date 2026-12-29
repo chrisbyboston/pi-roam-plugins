@@ -41,6 +41,10 @@ export type AdapterSuccess = {
 	readonly kind: "ok";
 	/** Provider-specific lifetime for slow reads such as a browser dashboard. */
 	readonly freshForMs?: number;
+	/** Provider observation timestamp, used only to prevent an older reply rolling back a newer one. */
+	readonly observedAt?: EpochMs;
+	/** A successful read that explicitly reports no current limits. */
+	readonly emptyReason?: string;
 	readonly identity: ProviderIdentity;
 	readonly windows: readonly QuotaWindow[];
 	readonly extraUsage: ExtraUsage | null;
@@ -60,8 +64,16 @@ export type AdapterFailure = {
 
 export type AdapterResult = AdapterSuccess | AdapterFailure;
 
+/** A separately authenticated application sharing a plan, but not the provider's limits. */
+export type LinkedReader = {
+	readonly label: string;
+	isBound(dataDir: string, provider: string): Promise<boolean>;
+	fetch(signal: AbortSignal): Promise<AdapterResult>;
+};
+
 /** A provider quota adapter for one or more `(providerType, method)` pairs. */
 export type UsageAdapter = {
+	readonly linked?: LinkedReader;
 	/** Local account binding; invalidate prior data immediately if it changes. */
 	readonly cacheScope?: string;
 	readonly id: string;
@@ -189,6 +201,24 @@ export function clampPercent(value: unknown): number | null {
 	if (typeof value !== "number" || !Number.isFinite(value)) return null;
 	const clamped = Math.max(0, Math.min(100, value));
 	return Math.round(clamped * 10) / 10;
+}
+
+/** Whether `value` is a plain JSON object. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The secret a provider's request auth carries: its key, or the token of its Bearer header (the Google AI Ultra
+ * plan's sign-in gives only that). `undefined`: neither.
+ */
+export function credentialOf(auth: {
+	readonly apiKey?: string;
+	readonly headers?: Readonly<Record<string, string | null>>;
+}): string | undefined {
+	if (auth.apiKey) return auth.apiKey;
+	const header = Object.entries(auth.headers ?? {}).find(([name]) => name.toLowerCase() === "authorization")?.[1];
+	return /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
 }
 
 /** Reads a finite non-negative number, or `null`. */

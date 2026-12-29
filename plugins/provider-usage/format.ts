@@ -26,7 +26,11 @@ export function severityOf(remainingPercent: number | null): UsageSeverity {
 	return "ok";
 }
 
-export function summarizeForChip(providers: readonly ProviderQuota[], scope: ChipScope = "all"): ChipSummary {
+export function summarizeForChip(
+	providers: readonly ProviderQuota[],
+	scope: ChipScope = "all",
+	nowMs = Date.now(),
+): ChipSummary {
 	let supportedCount = 0;
 	let tightestRemaining: number | null = null;
 	let tightestLabel: string | null = null;
@@ -43,7 +47,8 @@ export function summarizeForChip(providers: readonly ProviderQuota[], scope: Chi
 		if (provider.status !== "ok") continue;
 
 		for (const win of provider.windows) {
-			if (win.remainingPercent === null || win.active === false) continue;
+			if (win.resetsAt !== null && win.resetsAt <= nowMs) continue;
+			if (win.application || win.remainingPercent === null || win.active === false) continue;
 			// A shared window applies to every model. Only include scoped limits when the
 			// provider names this exact model, never an unrelated feature like code review.
 			if (win.model !== null && (scope === "all" || win.model !== scope.model)) continue;
@@ -64,13 +69,13 @@ export function summarizeForChip(providers: readonly ProviderQuota[], scope: Chi
 	};
 }
 
-/** Formats a percentage cleanly (whole number unless fractional < 10%). */
+/** Use the same precision on both sides of a bar. Reserve 0% and 100% for actual endpoints. */
 export function formatPercent(value: number | null): string {
 	if (value === null) return "—";
-	if (value > 0 && value < 10 && Math.abs(value - Math.round(value)) >= 0.05) {
-		return `${value.toFixed(1)}%`;
-	}
-	return `${Math.round(value)}%`;
+	const rounded = Math.round(value * 10) / 10;
+	if (rounded === 0 && value > 0) return "<0.1%";
+	if (rounded === 100 && value < 100) return ">99.9%";
+	return `${rounded}%`;
 }
 
 /** Formats a relative countdown until `targetMs` (e.g. "in 2h 14m", "in 3d 5h", "now"). */
@@ -135,7 +140,7 @@ export function formatExtraUsage(extra: ExtraUsage): string {
 	if (extra.used !== null && extra.limit !== null) {
 		parts.push(`${fmtVal(extra.used)} / ${fmtVal(extra.limit)}`);
 	} else if (extra.remaining !== null) {
-		parts.push(`${fmtVal(extra.remaining)} remaining`);
+		parts.push(`${fmtVal(extra.remaining)} ${extra.prepaid ? "prepaid balance" : "remaining"}`);
 	} else if (extra.used !== null) {
 		parts.push(`${fmtVal(extra.used)} used`);
 	}

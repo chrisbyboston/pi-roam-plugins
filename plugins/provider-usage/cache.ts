@@ -51,7 +51,16 @@ export function fingerprintToken(token: string): string {
  */
 export class UsageCache {
 	readonly #entries = new Map<ThingId, CacheEntry>();
-	readonly #inFlight = new Map<ThingId, Promise<ProviderQuota>>();
+	readonly #generations = new Map<ThingId, number>();
+	readonly #inFlight = new Map<
+		ThingId,
+		{
+			desc: ProviderDescriptor;
+			scope: string | undefined;
+			promise: Promise<ProviderQuota>;
+			superseded: ReturnType<typeof Promise.withResolvers<ProviderQuota>>;
+		}
+	>();
 	readonly #now: () => EpochMs;
 	readonly #freshTtlMs: number;
 	readonly #manualCooldownMs: number;
@@ -82,7 +91,10 @@ export class UsageCache {
 
 	/** Removes cached state for a provider (e.g. when the thing is deleted or needs sign-in). */
 	delete(provider: ThingId): void {
+		this.#generations.set(provider, (this.#generations.get(provider) ?? 0) + 1);
 		this.#entries.delete(provider);
+		const flight = this.#inFlight.get(provider);
+		if (flight) flight.superseded.resolve(invalidated(flight.desc));
 		this.#inFlight.delete(provider);
 	}
 
@@ -91,6 +103,36 @@ export class UsageCache {
 	 * When `force` is true (user pressed Refresh), bypasses `freshTtlMs` and normal error backoff,
 	 * but still honors an explicit 429 `Retry-After` window and a short `manualCooldownMs` anti-spam guard.
 	 */
+	/** A fresh local observation supersedes errors/backoff and releases older readers. */
+	record(desc: ProviderDescriptor, scope: string | undefined, result: AdapterSuccess): boolean {
+		const current = this.#entries.get(desc.provider);
+		if (
+			result.observedAt !== undefined &&
+			current?.sample?.observedAt !== undefined &&
+			result.observedAt < current.sample.observedAt
+		)
+			return false;
+		this.#generations.set(desc.provider, (this.#generations.get(desc.provider) ?? 0) + 1);
+		this.#entries.set(desc.provider, {
+			scope,
+			tokenFingerprint: scope ?? null,
+			sample: { ...result, fetchedAt: this.#now() },
+			error: null,
+			needsSignIn: false,
+			retryAt: null,
+			failures: 0,
+			lastAttemptAt: this.#now(),
+		});
+		const entry = this.#entries.get(desc.provider)!;
+		const flight = this.#inFlight.get(desc.provider);
+		if (flight)
+			flight.superseded.resolve(
+				flight.scope === scope ? this.#toQuota(desc, entry, false) : invalidated(flight.desc),
+			);
+		this.#inFlight.delete(desc.provider);
+		return true;
+	}
+
 	async getOrFetch(
 		desc: ProviderDescriptor,
 		options: { readonly force?: boolean; readonly scope?: string },
@@ -102,25 +144,26 @@ export class UsageCache {
 		if (this.#entries.get(desc.provider)?.scope !== options.scope) {
 			this.delete(desc.provider);
 		}
-		const existingFlight = this.#inFlight.get(desc.provider);
-		if (existingFlight !== undefined) {
-			return existingFlight;
-		}
-
 		const now = this.#now();
 		const existing = this.#entries.get(desc.provider);
+		const existingFlight = this.#inFlight.get(desc.provider);
+		if (existingFlight !== undefined)
+			return Promise.race([existingFlight.promise, existingFlight.superseded.promise]);
 		if (existing !== undefined && this.#shouldServeCached(existing, now, options.force === true)) {
 			return this.#toQuota(desc, existing, true);
 		}
 
-		const promise = this.#execute(desc, existing, options.scope, run);
-		this.#inFlight.set(desc.provider, promise);
+		const flight = {
+			desc,
+			scope: options.scope,
+			promise: this.#execute(desc, existing, options.scope, run),
+			superseded: Promise.withResolvers<ProviderQuota>(),
+		};
+		this.#inFlight.set(desc.provider, flight);
 		try {
-			return await promise;
+			return await Promise.race([flight.promise, flight.superseded.promise]);
 		} finally {
-			if (this.#inFlight.get(desc.provider) === promise) {
-				this.#inFlight.delete(desc.provider);
-			}
+			if (this.#inFlight.get(desc.provider) === flight) this.#inFlight.delete(desc.provider);
 		}
 	}
 
@@ -169,6 +212,7 @@ export class UsageCache {
 			lastAttemptAt: null,
 		};
 		this.#entries.set(desc.provider, entry);
+		const generation = this.#generations.get(desc.provider) ?? 0;
 
 		const attemptStart = this.#now();
 		entry.lastAttemptAt = attemptStart;
@@ -187,6 +231,12 @@ export class UsageCache {
 			};
 		}
 
+		if ((this.#generations.get(desc.provider) ?? 0) !== generation) {
+			const current = this.#entries.get(desc.provider);
+			if (current !== undefined && current.scope === scope) return this.#toQuota(desc, current, false);
+			return invalidated(desc);
+		}
+
 		// If the provider was re-authenticated with a different credential, discard prior account's sample.
 		if (entry.tokenFingerprint !== null && tokenFingerprint !== "" && entry.tokenFingerprint !== tokenFingerprint) {
 			entry.sample = null;
@@ -198,6 +248,14 @@ export class UsageCache {
 		}
 
 		const settledAt = this.#now();
+		if (
+			result.kind === "ok" &&
+			result.observedAt !== undefined &&
+			entry.sample?.observedAt !== undefined &&
+			result.observedAt < entry.sample.observedAt
+		) {
+			return this.#toQuota(desc, entry, false);
+		}
 		if (result.kind === "ok") {
 			entry.sample = { ...result, fetchedAt: settledAt };
 			entry.error = null;
@@ -270,7 +328,7 @@ export class UsageCache {
 			return {
 				...desc,
 				status: isStale ? "stale" : "ok",
-				reason: null,
+				reason: sample.emptyReason ?? null,
 				plan: sample.identity.plan,
 				accountLabel: sample.identity.accountLabel,
 				windows: [...sample.windows],
@@ -300,4 +358,22 @@ export class UsageCache {
 			error: { code: "unknown", message: "No usage data available yet." },
 		};
 	}
+}
+
+function invalidated(desc: ProviderDescriptor): ProviderQuota {
+	return {
+		...desc,
+		status: "error",
+		reason: null,
+		plan: null,
+		accountLabel: null,
+		windows: [],
+		extraUsage: null,
+		resets: null,
+		resetError: null,
+		fetchedAt: null,
+		retryAt: null,
+		cached: false,
+		error: { code: "invalidated", message: "Provider usage configuration changed during refresh." },
+	};
 }

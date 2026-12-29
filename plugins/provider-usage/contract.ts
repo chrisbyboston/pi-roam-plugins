@@ -42,6 +42,8 @@ export type QuotaError = Static<typeof QuotaError>;
 export const QuotaWindow = obj({
 	id: str({ min: 1, max: 160 }),
 	label: str({ min: 1, max: 160 }),
+	/** Limits exclusive to another application (not Pi's direct model calls). */
+	application: opt(str({ min: 1, max: 80 })),
 	/** Percentage used (0–100); `null` when unknown — never fabricated as 0. */
 	usedPercent: union([num(), nul()]),
 	/** Percentage remaining (0–100); `null` when unknown. */
@@ -58,6 +60,8 @@ export const QuotaWindow = obj({
 	limitReached: union([bool(), nul()]),
 	/** Money scoped to this window, independent of any account-wide prepaid balance. */
 	spend: opt(obj({ used: num(), limit: num(), remaining: num(), currency: str({ max: 8 }) })),
+	/** Short detail about this window (e.g. each model's share of its use, or why it is paused). */
+	note: opt(str({ max: 300 })),
 });
 export type QuotaWindow = Static<typeof QuotaWindow>;
 
@@ -71,6 +75,8 @@ export const ExtraUsage = obj({
 	used: union([num(), nul()]),
 	/** Monthly or total cap in the same unit; `null` when none or unknown. */
 	limit: union([num(), nul()]),
+	/** Label purchased top-ups separately from the provider’s included quota. */
+	prepaid: opt(bool()),
 	/** Remaining balance/credit in the same unit; `null` when unknown. */
 	remaining: union([num(), nul()]),
 	/** Percentage of cap used (0–100); `null` when unknown. */
@@ -108,6 +114,16 @@ export type ResetSummary = Static<typeof ResetSummary>;
 export const QuotaStatus = oneOf("ok", "stale", "unsupported", "needs_sign_in", "error");
 export type QuotaStatus = Static<typeof QuotaStatus>;
 
+/** Independent limits of a linked application. These never restrict Pi's own model requests. */
+export const LinkedUsage = obj({
+	label: str({ min: 1, max: 100 }),
+	status: QuotaStatus,
+	windows: arr(QuotaWindow),
+	fetchedAt: union([EpochMs, nul()]),
+	error: union([QuotaError, nul()]),
+});
+export type LinkedUsage = Static<typeof LinkedUsage>;
+
 /** Normalized quota snapshot for one Pi Roam model provider thing. */
 export const ProviderQuota = obj({
 	provider: ThingId,
@@ -117,11 +133,12 @@ export const ProviderQuota = obj({
 	providerName: str({ min: 1, max: 200 }),
 	method: oneOf("oauth", "api_key"),
 	status: QuotaStatus,
-	/** Explanation when `status === "unsupported"` or `"needs_sign_in"`; `null` otherwise. */
+	/** Explanation for unavailable usage, including a successful read with no current limits. */
 	reason: union([str({ max: 300 }), nul()]),
 	plan: union([str({ max: 120 }), nul()]),
 	accountLabel: union([str({ max: 200 }), nul()]),
 	windows: arr(QuotaWindow),
+	linkedUsage: opt(LinkedUsage),
 	extraUsage: union([ExtraUsage, nul()]),
 	resets: union([ResetSummary, nul()]),
 	/** Isolated reset-schema parse error so valid quota windows are never discarded. */
