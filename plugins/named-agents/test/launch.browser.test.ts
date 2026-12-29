@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { openPage } from "@earendil-works/pi-roam/v1/testing";
@@ -103,13 +106,46 @@ test("Opie starts with its own role, main tool and high reasoning; no foreign AC
 	}
 });
 
-test("imported role delegates to Muse independently of Opie and keeps its own primary model", async () => {
+const FAKE_MUSE = `#!${process.execPath}
+const args = process.argv.slice(2);
+const say = (data) => process.stdout.write(JSON.stringify(data) + "\\n");
+if (args[0] === "usage") say({ schemaVersion: 1, reason: null, allowance: { tier: "test" } });
+else require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+	const { id, method } = JSON.parse(line);
+	const reply = (result) => say({ jsonrpc: "2.0", id, result });
+	const model = args[args.indexOf("--model") + 1];
+	if (method === "initialize") reply({ protocolVersion: 1 });
+	else if (method === "session/new") reply({ sessionId: "s1", configOptions: [{ id: "model", currentValue: model }] });
+	else if (method === "session/prompt") {
+		const content = { type: "text", text: "fake-muse-answer" };
+		const update = { sessionUpdate: "agent_message_chunk", content };
+		say({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update } });
+		reply({ stopReason: "end_turn" });
+	}
+});
+`;
+
+test("imported role delegates to Muse independently of Opie and keeps its own primary model", async (t) => {
+	// A stand-in `muse` on PATH, so the delegation really launches on This device.
+	const bin = await mkdtemp(join(tmpdir(), "fake-muse-"));
+	await writeFile(join(bin, "muse"), FAKE_MUSE, { mode: 0o700 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	t.after(async () => {
+		process.env.PATH = path;
+		await rm(bin, { recursive: true, force: true });
+	});
+	let delegated = false;
 	const provider = await standInProvider({
 		models: [
 			{ id: "primary-demo", reasoning: true, thinking: "low" },
 			{ id: "claude-opus-5-6", reasoning: true, thinking: "high" },
 		],
-		answer: "review-complete",
+		answer: (request) => {
+			if (delegated || !request.raw.includes("hello reviewer")) return "review-complete";
+			delegated = true;
+			return { toolCalls: [{ name: "muse_delegate", arguments: { prompt: "Review it." } }] };
+		},
 	});
 	const page = await openPage(
 		{
@@ -177,6 +213,8 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 			assert.match(req.raw, new RegExp(`hello ${id}`));
 			assert.match(JSON.stringify(req.tools), /muse_delegate/);
 			if (id === "reviewer") {
+				// The delegation ran, and its answer went back to the model.
+				assert.match(req.raw, /fake-muse-answer/);
 				assert.equal(req.model, "primary-demo");
 				assert.equal(req.reasoning_effort, "low");
 				assert.match(req.raw, /You are the reviewer/);
