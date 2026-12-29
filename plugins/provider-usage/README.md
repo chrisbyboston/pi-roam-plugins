@@ -4,7 +4,7 @@ Shows remaining subscription quotas, reset countdowns, extra usage/credits and a
 
 ## What it adds
 
-- **Title bar chip**: Pinned immediately before your account, outside the `⋯` menu. In a chat, it shows the selected provider’s logo and lowest remaining percentage across its shared limits and any active limit naming that exact model. Switching chats or changing the model updates it. If there’s no fresh reading for that provider, the chip omits the percentage rather than showing another provider’s quota. Outside chats it shows an overview of shared limits. Click it to see all providers, with the active one first and marked **This chat**. The plugin replaces `TitleBarView` to position this one item and delegates the rest to Pi’s built-in layout. On Roam Duo it uses the camera-safe width instead of the zero-width title bar reported by the host.
+- **Usage in each chat**: Beside the model picker below a chat's message box: the logo of the provider that chat is on and the lowest remaining percentage across its shared limits and any active limit naming that exact model. Chats side by side, and a subagent's pane, each show their own; changing a chat's model updates it. If there's no fresh reading for that provider, it omits the percentage rather than showing another provider's quota. It hides with the rest of that row while a phone's keyboard is up. Click it to see all providers, that chat's first and marked **This chat**. There is nothing in the title bar, and none in a new chat until its first message.
 - **Provider Usage modal** (`?modal=chrisbyboston.provider-usage.usage`, also opened via **⌘K → Provider usage…**): One card per provider with remaining percentages, progress bars, human-readable reset countdowns and local reset times, extra usage/credits, available reset grants, freshness/backoff notices and a **Refresh** button.
 - **Read-only agent tool** (`chrisbyboston__provider_usage__status`): Lets a session's agent inspect remaining quotas and reset times for the model providers that session is allowed to use.
 
@@ -36,7 +36,7 @@ Sign in with `muse login` on the Pi server and verify `muse usage --json` report
 {"provider":"YOUR-META-THING-ID","machine":"THIS-MACHINE-THING-ID"}
 ```
 
-This is the local Muse Code subscription, not the credentials or billing of Pi’s direct Meta model calls. Its windows are marked `application: "Muse Code"` and do not affect the Pi title bar percentage. The reader checks that the CLI supports `usage` before invoking it, does not pass `META_API_KEY`, and never sends a model turn. The owner selects the linked account: update or remove this file when switching accounts. Callers with the provider permissions below can see the bound limits.
+This is the local Muse Code subscription, not the credentials or billing of Pi’s direct Meta model calls. Its windows are marked `application: "Muse Code"` and do not affect the Pi chip percentage. The reader checks that the CLI supports `usage` before invoking it, does not pass `META_API_KEY`, and never sends a model turn. The owner selects the linked account: update or remove this file when switching accounts. Callers with the provider permissions below can see the bound limits.
 
 ## Optional Antigravity (agy) limits on the Google AI Ultra card
 
@@ -48,7 +48,7 @@ Run `agy usage --json` as the Pi server user and confirm the intended account is
 
 The command reports five-hour and weekly availability for Gemini and for Claude/GPT, with resets where supplied. The CLI does not identify the account in this response. The owner chooses the association: if you switch CLI accounts, update or remove the binding. Everyone with access to that provider's usage can see these limits. No Pi token is passed to `agy` and no model turn is sent.
 
-These limits appear in `linkedUsage`, with their own cache and error status. They do not affect the title bar percentage or replace the monthly allowance Pi uses. A failed CLI check never hides the monthly quota, and vice versa.
+These limits appear in `linkedUsage`, with their own cache and error status. They do not affect a chat's percentage or replace the monthly allowance Pi uses. A failed CLI check never hides the monthly quota, and vice versa.
 
 ## Optional local billing dashboards
 

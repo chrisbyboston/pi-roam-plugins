@@ -1,0 +1,33 @@
+/* Pi's title bar in Roam Duo, known here by the style element the app adds to every page. */
+
+/* The app reports a title bar area without a width, which makes Pi keep the whole window as padding at its right. The bar
+ * has the window's width but the camera's insets. */
+:root:has([id="roam-duo-native-overrides"]) [data-title-bar] {
+	--titlebar-area-x: var(--safe-area-inset-left, 0px);
+	--titlebar-area-width: calc(100% - var(--titlebar-area-x) - var(--safe-area-inset-right, 0px));
+}
+
+/* The look of Pi's own mark, pressed anywhere in the bar's height: the unfolded bar is a touch target's height alone. */
+.home {
+	display: grid;
+	flex: none;
+	align-self: stretch;
+	place-items: center;
+	inline-size: 44px;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-icon-primary);
+}
+
+.home > svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+.home:active {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.home:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}

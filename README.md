@@ -34,7 +34,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 - **[`session-eval`](plugins/session-eval/)** (`chrisbyboston.session-eval`) — Open **+ → Session Inspector** for a private, resumable chat about a session’s live diagnostics with your normal tools and a model you choose. For a one-time review, use **Evaluate** under a finished answer and edit the suggested prompt if needed.
 - **[`session-watchdog`](plugins/session-watchdog/)** (`chrisbyboston.session-watchdog`) — Interrupt one stuck command without stopping the agent, see when a command has gone quiet, and optionally give commands a default timeout.
 - **[`model-shortlist`](plugins/model-shortlist/)** (`chrisbyboston.model-shortlist`) — Choose which models the model pickers list, instead of every model your providers offer.
-- **[`provider-usage`](plugins/provider-usage/)** (`chrisbyboston.provider-usage`) — Shows remaining quotas, Google AI Studio prepaid balances and monthly project caps, reset countdowns, extra usage/credits and available reset grants for your signed-in inference providers in a title bar chip, modal, `⌘K` command and read-only session agent tool.
+- **[`provider-usage`](plugins/provider-usage/)** (`chrisbyboston.provider-usage`) — Shows remaining quotas, Google AI Studio prepaid balances and monthly project caps, reset countdowns, extra usage/credits and available reset grants for your signed-in inference providers below each chat's message box, in a modal, `⌘K` command and read-only session agent tool.
 - **[`github-mcp`](plugins/github-mcp/)** (`chrisbyboston.github-mcp`) — Connects agents to GitHub's hosted MCP server with personal access tokens kept in Pi's vault, a different GitHub account for each project if you like. Nothing runs locally, and sign-ins survive restarts.
 - **[`slack-mcp`](plugins/slack-mcp/)** (`chrisbyboston.slack-mcp`) — Connects agents to Slack's hosted MCP server as you, through an internal Slack app of your own, a different Slack account for each project if you like. Secrets and tokens stay in Pi's vault, and signing out cancels them at Slack.
 - **[`model-relay`](plugins/model-relay/)** (`chrisbyboston.model-relay`) — For developing plugins: lets a test Pi on the same machine use the model providers signed in to this one, which sends the requests itself, so no key or token leaves it.
@@ -43,6 +43,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 - **[`bookmarks`](plugins/bookmarks/)** (`chrisbyboston.bookmarks`) — Your X bookmarks via the official X API v2 (OAuth 2.0 PKCE) as an X-style feed; press any post to start a private chat with its full text, links, article, quote, and media already attached.
 - **[`todos`](plugins/todos/)** (`chrisbyboston.todos`) — A todo list where every todo is a chat with an agent that starts on it at once. Type one from any page with `Ctrl+J` / `⌘J`.
 - **[`guest-home`](plugins/guest-home/)** (`chrisbyboston.guest-home`) — Someone with a role in a project or chat, and none in Global, starts in Coding there instead of on a Home listing apps they can't use.
+- **[`roam-duo`](plugins/roam-duo/)** (`chrisbyboston.roam-duo`) — Fits Pi's title bar to the Roam Duo iPhone app: a way Home on pages without one, such as Plugins, and room beside the camera.
 
 ## Checks
 

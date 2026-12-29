@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0]
+
+- Usage moved from the title bar into each chat's message box, beside its model picker, so chats side by side each show their own. Pressing it marks that chat's provider as **This chat**, also from a side pane.
+- The title bar no longer has an overview outside chats: **Provider usage…** in the command menu opens it.
+- The title bar's fit to Roam Duo moved to the Roam Duo plugin.
+
 ## [0.6.0]
 
 - Accept fresh provider- and machine-bound post-ACP Muse observations from Named Agents, update open quota views, and prevent slower polls from overwriting them. Preserve legacy Google dashboard helpers during migration.

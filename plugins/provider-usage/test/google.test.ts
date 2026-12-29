@@ -94,7 +94,7 @@ test("Google: 30-minute single-flight refresh, stale retained but not counted on
 	assert.equal(stale.status, "stale");
 	assert.equal(stale.extraUsage?.remaining, 63.5);
 	assert.equal(stale.fetchedAt, now);
-	assert.equal(summarizeForChip([stale]).tightestRemaining, null);
+	assert.equal(summarizeForChip([stale], { provider: desc.provider, model: "gemini" }).tightestRemaining, null);
 });
 
 test("Google: prompt for CUA sign-in, not Pi credentials or an invented zero", () => {

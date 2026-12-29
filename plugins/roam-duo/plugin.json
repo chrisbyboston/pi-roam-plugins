@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.roam-duo",
+	"version": "0.1.0",
+	"title": "Roam Duo",
+	"description": "Fits Pi's title bar to the Roam Duo iPhone app: a way Home on pages without one, and room beside the camera. Changes nothing anywhere else.",
+	"requires": ["pi.chrome", "pi.home"]
+}

@@ -1,76 +1,86 @@
-/* Styles for the Provider Usage title bar chip and modal cards.
+/* Styles for the Provider Usage composer chip and modal cards.
  * Uses Elanor semantic CSS tokens with clean fallbacks so light and dark themes both read crisply. */
 
-/* Roam Duo's bridge reports a zero-width titlebarArea. That makes Pi reserve the entire
- * window as right padding. Give just this bar the usable span between Duo's camera insets. */
-:root:has([id="roam-duo-native-overrides"]) [data-title-bar]:has(.chip) {
-	--titlebar-area-x: var(--safe-area-inset-left, 0px);
-	--titlebar-area-width: calc(100% - var(--titlebar-area-x) - var(--safe-area-inset-right, 0px));
-}
-
+/* One of the composer footer's quiet controls, in the look of the transcript's figures at its other end. Footer parts come
+ * before the pickers in the document: ordered between them and the figures, the usage reads after the model it is of. */
 .chip {
+	position: relative;
 	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	height: 28px;
-	padding: 0 8px;
-	border: 1px solid var(--semantic-color-border-subtle, color-mix(in srgb, currentColor 14%, transparent));
-	border-radius: 999px;
-	background: transparent;
-	color: var(--semantic-color-text-secondary, inherit);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 500;
+	flex: none;
+	order: 1;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block: calc(
+		var(--semantic-dimension-space-control-padding-block-small) -
+		var(--semantic-dimension-border-width-default)
+	);
+	padding-inline: calc(
+		var(--semantic-dimension-space-control-padding-inline-small) -
+		var(--semantic-dimension-border-width-default)
+	);
+	border: var(--semantic-dimension-border-width-default) solid transparent;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
 	font-variant-numeric: tabular-nums;
-	line-height: 1;
+	white-space: nowrap;
 	cursor: pointer;
-	transition:
-		background-color 120ms ease,
-		border-color 120ms ease,
-		color 120ms ease;
+	transition: background-color var(--semantic-transition-feedback);
 }
 
-.chip:hover {
-	background: var(--semantic-color-surface-hover, color-mix(in srgb, currentColor 8%, transparent));
-	color: var(--semantic-color-text-primary, inherit);
+[data-composer-footer]:has(> span > .chip) > :has([data-figure]) {
+	order: 2;
+}
+
+/* The target as tall as a control's, as the figures have it. */
+.chip::after {
+	content: "";
+	position: absolute;
+	inset-block: calc(-1 * var(--semantic-dimension-space-control-padding-block-small));
+	inset-inline: 0;
+}
+
+@media (hover: hover) {
+	.chip:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+.chip:active {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.chip:focus-visible {
+	border-color: var(--semantic-color-focus-ring);
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
 }
 
 .chip[data-severity="warn"] {
-	color: var(--semantic-color-text-warning, #b45309);
-	border-color: color-mix(in srgb, var(--semantic-color-text-warning, #d97706) 35%, transparent);
-	background: color-mix(in srgb, var(--semantic-color-text-warning, #d97706) 10%, transparent);
+	color: var(--semantic-color-text-warning);
 }
 
 .chip[data-severity="critical"] {
-	color: var(--semantic-color-text-danger, #dc2626);
-	border-color: color-mix(in srgb, var(--semantic-color-text-danger, #dc2626) 40%, transparent);
-	background: color-mix(in srgb, var(--semantic-color-text-danger, #dc2626) 12%, transparent);
+	color: var(--semantic-color-text-negative);
 }
 
 .chipIcon {
 	display: inline-flex;
-	align-items: center;
-	font-size: 15px;
+	align-self: center;
 }
 
-.dot {
-	width: 6px;
-	height: 6px;
-	border-radius: 999px;
-	background: var(--semantic-color-text-success, #16a34a);
-	flex-shrink: 0;
-}
-
-.dot[data-severity="warn"] {
-	background: var(--semantic-color-text-warning, #d97706);
-}
-
-.dot[data-severity="critical"] {
-	background: var(--semantic-color-text-danger, #dc2626);
-}
-
-.dot[data-severity="unknown"] {
-	background: var(--semantic-color-text-tertiary, color-mix(in srgb, currentColor 35%, transparent));
+/* With the on-screen keyboard up Pi hides the footer but keeps the parts' buttons, for those pressed while writing. Usage
+ * is read, not pressed while writing: it goes with the rest, and with it a footer in which no other part shows anything,
+ * also where there is no usage to show (a new chat): Pi keeps the row for a part's entry, a `span`, an empty one too. A
+ * picker's text is the one `span` of the footer's own. So the field stands on the keyboard. */
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+	[data-keyboard-up]:has([data-composer-field]:focus-within) .chip,
+	[data-keyboard-up]:has([data-composer-field]:focus-within)
+		[data-composer-footer]:not(:has(> span:not([data-providers-picker]) > :not(.chip))) {
+		display: none;
+	}
 }
 
 .modalBody {

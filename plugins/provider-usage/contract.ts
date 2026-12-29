@@ -22,11 +22,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { providerUsagePlugin } from "./plugin.ts";
 
-/** Modal route id opened by the title bar chip and the command palette (`?modal=chrisbyboston.provider-usage.usage`). */
+/** Modal route id opened by a composer's chip and the command palette (`?modal=chrisbyboston.provider-usage.usage`). */
 export const USAGE_MODAL_ROUTE = providerUsagePlugin.modalRoute("usage");
-
-/** Title bar item id so a custom `TitleBarView` can position or hide the chip. */
-export const USAGE_TITLE_BAR_ITEM = providerUsagePlugin.id("chip");
 
 /** Server socket command for diagnostics / CLI inspection. */
 export const USAGE_COMMAND = providerUsagePlugin.id("status");

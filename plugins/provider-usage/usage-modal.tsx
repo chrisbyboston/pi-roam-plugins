@@ -26,10 +26,13 @@ import {
 } from "./format.ts";
 import { messages } from "./messages.ts";
 import styles from "./usage.module.css";
-import { useUsageContext } from "./usage-context.ts";
+import { usePagePlace, useUsage } from "./usage-context.ts";
+import type { UsageChat } from "./usage-route.ts";
 
-export function UsageModalRoute({ close }: ModalRouteProps<undefined>) {
-	const { held, snapshot, active } = useUsageContext();
+/** Every provider's usage, the chat's own first: the chat whose chip was pressed, else the one the page addresses. */
+export function UsageModalRoute({ close, route }: ModalRouteProps<UsageChat | undefined>) {
+	const page = usePagePlace();
+	const { held, snapshot, active } = useUsage(route.value?.session ?? page.workspace, route.value ?? page.chat);
 	const { t } = useMessages(messages);
 	const refreshAction = useAction();
 

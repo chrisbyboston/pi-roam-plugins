@@ -83,7 +83,7 @@ test("Antigravity: only the bound Ultra provider runs the CLI; stale data is iso
 	const linkedUsage = await read();
 	assert.equal(linkedUsage?.status, "ok");
 	assert.equal(linkedUsage.windows.length, 4);
-	// Even a zero in agy can't change Pi's headroom, for the overview or a chat.
+	// Even a zero in agy can't change a chat's headroom.
 	const quota = {
 		...desc,
 		status: "ok" as const,
@@ -100,7 +100,6 @@ test("Antigravity: only the bound Ultra provider runs the CLI; stale data is iso
 		fetchedAt: null,
 		retryAt: null,
 	};
-	assert.equal(summarizeForChip([quota]).tightestRemaining, 72);
 	assert.equal(summarizeForChip([quota], { provider: desc.provider, model: "gemini" }).tightestRemaining, 72);
 	await writeFile(cli, "#!/bin/sh\necho private >&2\nexit 1\n");
 	assert.equal((await read())?.status, "ok");

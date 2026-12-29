@@ -1,4 +1,4 @@
-// Unit tests for formatting and title bar chip summary calculations.
+// Unit tests for formatting and chat chip summary calculations.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -37,8 +37,8 @@ function providerQuota(overrides: Partial<ProviderQuota>): ProviderQuota {
 	};
 }
 
-test("summarizeForChip picks tightest global remaining percentage and severity", () => {
-	const summary = summarizeForChip([
+test("summarizeForChip picks the tightest global remaining percentage and severity of the chat's provider", () => {
+	const providers = [
 		providerQuota({
 			name: "Anthropic",
 			windows: [
@@ -102,8 +102,9 @@ test("summarizeForChip picks tightest global remaining percentage and severity",
 			method: "api_key",
 			status: "unsupported",
 		}),
-	]);
-	assert.equal(summary.supportedCount, 2);
+	];
+	const summary = summarizeForChip(providers, { provider: providers[0]!.provider, model: "claude-opus-5-6" });
+	assert.equal(summary.supportedCount, 1);
 	assert.equal(summary.tightestRemaining, 16, "prefers global windows over scoped secondary buckets");
 	assert.equal(summary.tightestLabel, "Anthropic · Weekly (7d)");
 	assert.equal(summary.severity, "warn");
@@ -176,11 +177,9 @@ test("chat scope follows the exact account and model, not the lowest quota in th
 	assert.equal(summarizeForChip([resetting], astra, reset).tightestRemaining, null);
 	const cliOnly = { ...codex, windows: [{ ...window(0), application: "Muse Code" }] };
 	assert.equal(summarizeForChip([cliOnly], astra).tightestRemaining, null);
-	assert.equal(summarizeForChip([other, cliOnly]).tightestRemaining, 14);
 	assert.equal(summarizeForChip([other, codex], astra).tightestRemaining, 99);
 	assert.equal(summarizeForChip([other, codex], { ...astra, model: "other-model" }).tightestRemaining, 2);
 	assert.equal(summarizeForChip([other, codex], { ...astra, provider: other.provider }).tightestRemaining, 14);
-	assert.equal(summarizeForChip([other, codex], null).tightestRemaining, null);
 	assert.equal(summarizeForChip([other], astra).tightestRemaining, null);
 	assert.equal(
 		summarizeForChip([other, { ...codex, windows: [window(1, "code_review")] }], astra).tightestRemaining,

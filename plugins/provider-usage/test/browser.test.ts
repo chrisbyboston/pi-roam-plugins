@@ -1,29 +1,33 @@
 // Headless Chromium E2E test for Provider Usage:
-// Verifies the title bar chip displays the tightest remaining %, clicking it opens the Provider Usage
-// modal showing windows, extra usage and prepaid balances, Escape closes it, and ⌘K opens it.
+// Verifies each chat's message box shows the tightest remaining % of the model that chat is on, also with two side by side
+// and on a narrow phone, pressing it opens the Provider Usage modal on that chat, and ⌘K opens the modal anywhere, showing
+// windows, extra usage and prepaid balances.
 
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT,
 	callerKeyOf,
 	type PersonId,
+	type SessionId,
 	sessionOf,
 	until,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { CredentialSignIn, flowOf } from "@earendil-works/pi-roam/v1/auth";
+import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { builtInKindOf, CompatibleKind, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { openPage, type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ownerOf, piOf, plugins } from "../../../test-support/chats.ts";
+import { FixtureWorker } from "../../../test-support/subagent-fixture/contract.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const OPENROUTER_KEY = "sk-or-v1-browser-test-key";
@@ -88,7 +92,7 @@ async function addApiKeyProvider(
 	}, ctx);
 }
 
-test("browser e2e: usage stays beside the account on desktop, phone and Duo; chip and command open the modal", async () => {
+test("browser e2e: each chat shows the usage of its own model; its chip and the command open the modal", async () => {
 	let asked = 0;
 	const mockUpstream = createServer((req, res) => {
 		if (req.url === "/api/v1/key") {
@@ -120,7 +124,10 @@ test("browser e2e: usage stays beside the account on desktop, phone and Duo; chi
 	const oldPath = process.env.PATH;
 	const opened = await openPage(
 		{
-			plugins: plugins("provider-usage"),
+			plugins: [
+				...plugins("provider-usage"),
+				resolve(import.meta.dirname, "../../../test-support/subagent-fixture"),
+			],
 			as: async (server) => ({ kind: "person", person: await ownerOf(server), name: "Owner" }),
 			viewport: { width: 1280, height: 900, phone: false },
 		},
@@ -167,29 +174,30 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 
 		await opened.open(`/w/${await piOf(server)}?app=pi.home.app`);
 
-		// Wait for the title bar chip to render the tightest remaining % (Google project cap: 10%, severity="warn").
-		await browser.wait(`document.querySelector("[data-provider-usage-chip-pct]")?.textContent === "10%"`);
-		const severity = await browser.evaluate<string | null>(
-			`document.querySelector("[data-provider-usage-chip]")?.getAttribute("data-severity") ?? null`,
-		);
-		assert.equal(severity, "warn");
+		// Usage belongs to a chat: nothing of it in the title bar, on Home or in Coding. The command opens it anywhere.
+		const commandMenu = async () => {
+			await browser.click("[data-command-menu-button]");
+			await browser.wait(`document.querySelector("[data-command-menu] input") !== null`);
+			await browser.type("[data-command-menu] input", "provider usage");
+			await browser.wait(`document.querySelector("[data-command-row]")?.textContent.includes("Provider usage")`);
+			await browser.enter();
+			await browser.wait(`document.querySelector("[data-provider-usage-modal]") !== null`);
+		};
+		const chips = (within = "") => `document.querySelectorAll('${within} [data-provider-usage-chip]').length`;
+		await browser.wait(`document.querySelector("[data-title-bar] [data-account]") !== null`);
+		assert.equal(await browser.evaluate(chips()), 0);
+		await opened.open(`/w/${await piOf(server)}?app=pi.coding.app`);
+		await commandMenu();
+		assert.equal(await browser.evaluate(chips()), 0, "none in a new chat's message box either");
 
-		async function checkBar(width: number, rightInset = 0) {
-			const end = '[data-title-bar-slot="end"]';
-			await browser.wait(`document.querySelector('${end} [data-provider-usage-chip-pct]')?.textContent === "10%"`);
-			assert.equal(await browser.evaluate(`document.querySelectorAll('[data-provider-usage-chip]').length`), 1);
-			const chip = await browser.box(`${end} [data-provider-usage-chip]`);
-			const account = await browser.box(`${end} [data-account]`);
-			assert.ok(chip.x >= 0 && chip.width > 0 && chip.x + chip.width <= account.x);
-			const gap = width - account.x - account.width;
-			assert.ok(account.width > 0 && gap >= rightInset && gap <= Math.max(32, rightInset), `right gap: ${gap}`);
-		}
-		await checkBar(1280);
-
-		// Click the chip -> opens the Provider Usage modal with OpenRouter card + Google balance and monthly project cap.
-		await browser.click("[data-provider-usage-chip]");
-		await browser.wait(`document.querySelector("[data-provider-usage-modal]") !== null`);
+		// The modal shows the OpenRouter card and Google's balance and monthly project cap.
 		await browser.wait(`document.querySelector('[data-provider-usage-card="openrouter"]') !== null`);
+		await browser.wait(
+			`document.querySelector("[data-provider-usage-modal]").textContent.includes("Refuseless Billing")`,
+		);
+		await browser.wait(
+			`document.querySelector("[data-provider-usage-modal]").textContent.includes("Prepaid balance")`,
+		);
 		const modalText = await browser.text("[data-provider-usage-modal]");
 		assert.match(modalText, /OpenRouter/);
 		assert.match(modalText, /18% left/);
@@ -216,26 +224,9 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 		await browser.escape();
 		await browser.wait(`document.querySelector("[data-provider-usage-modal]") === null`);
 
-		// Open again via Command Menu on the Coding app (also confirms the chip renders there).
-		await opened.open(`/w/${await piOf(server)}?app=pi.coding.app`);
-		await browser.wait(`document.querySelector("[data-provider-usage-chip-pct]")?.textContent === "10%"`);
-		await checkBar(1280);
-		await browser.click("[data-command-menu-button]");
-		await browser.wait(`document.querySelector("[data-command-menu] input") !== null`);
-		await browser.type("[data-command-menu] input", "provider usage");
-		await browser.wait(`document.querySelector("[data-command-row]")?.textContent.includes("Provider usage")`);
-		await browser.enter();
-		await browser.wait(`document.querySelector("[data-provider-usage-modal]") !== null`);
-
-		await browser.size({ width: 320, height: 720, phone: true });
-		await opened.open(`/w/${await piOf(server)}?app=pi.coding.app`);
-		await browser.wait(`document.querySelector('[data-standalone-phone-bar]') !== null`);
-		await checkBar(320);
-
 		// A real session and its composer, with two different quotas. Never send a model request.
-		await browser.size({ width: 1280, height: 900, phone: false });
 		const workspace = await piOf(server);
-		const { chat, other, gemini } = await server.host.root(async (root) => {
+		const { chat, other, onRouter, gemini } = await server.host.root(async (root) => {
 			const offered = await root.get(SessionModels, { workspace, agents: "new" });
 			await until(offered.complete, (complete) => complete, within("session model catalog to load", root));
 			const rows = await withTicks(offered, "worker")!.list({}, root);
@@ -261,53 +252,117 @@ echo '{"balanceCents":4250,"autoReload":true,"monthly":{"spentCents":9000,"capCe
 			return {
 				chat: await make("Usage scope"),
 				other: await make("Other chat"),
+				onRouter: model,
 				gemini: { ...model, provider: google.provider, model: google.models[0]!.model },
 			};
 		}, ctx);
+		const setModel = (session: SessionId, conversation: ConversationKey, model: ModelChoice) =>
+			server.host.root(async (root) => {
+				const callerKey = callerKeyOf({ kind: "person", person: owner });
+				const access = await root.get(SessionAccess, { session, callerKey });
+				const agent = await root.get(AgentKind.contract, {
+					workspace: session,
+					thing: access.answer.value!.agentThing,
+				});
+				await withTicks(agent, "configure")!.setModel({ conversation, model }, root);
+			}, ctx);
+		const shows = (within: string, kind: string, percentage: string) =>
+			browser.wait(`(() => {
+				const found = document.querySelectorAll('${within} [data-composer-footer] [data-provider-usage-chip]');
+				return found.length === 1 && found[0].querySelector('[data-provider-mark="${kind}"]') !== null &&
+					found[0].querySelector('[data-provider-usage-chip-pct]')?.textContent === '${percentage}';
+			})()`);
+		/** The chip is whole in the footer's row, over nothing of it, and the footer no wider than its place. */
+		const fits = async () => {
+			const found = await browser.evaluate<{ over: string[]; wide: number; page: number }>(`(() => {
+				const footer = document.querySelector('[data-composer-footer]');
+				const chip = footer.querySelector('[data-provider-usage-chip]');
+				const at = chip.getBoundingClientRect();
+				const over = [...footer.querySelectorAll('button')].filter((one) => one !== chip).filter((one) => {
+					const box = one.getBoundingClientRect();
+					return box.width > 0 && box.left < at.right - 1 && at.left < box.right - 1 && box.top < at.bottom - 1 && at.top < box.bottom - 1;
+				}).map((one) => one.outerHTML.slice(0, 120));
+				if (at.left < 0 || at.right > innerWidth) over.push('the edge');
+				return { over, wide: footer.scrollWidth - footer.clientWidth, page: document.documentElement.scrollWidth - innerWidth };
+			})()`);
+			assert.deepEqual(found.over, []);
+			assert.ok(found.wide <= 8 && found.page <= 0, JSON.stringify(found));
+		};
+
+		// A chat's message box shows the usage of the model that chat is on, and follows a change of it without a reload.
 		await opened.open(`/w/${workspace}/${chat}?app=pi.coding.app`);
-		const routerShown = `document.querySelector('[data-provider-usage-chip-pct]')?.textContent === '18%'`;
-		await browser.wait(routerShown);
-		// Change the saved choice exactly as the composer does, without reloading the page.
-		await server.host.root(async (root) => {
+		await shows("", "openrouter", "18%");
+		await fits();
+		await setModel(chat, ROOT_MAIN, gemini);
+		await shows("", "google", "10%");
+		assert.equal(
+			await browser.evaluate(`document.querySelector("[data-provider-usage-chip]").getAttribute("data-severity")`),
+			"warn",
+		);
+		await browser.click(`[data-coding-row="${other}"]`);
+		await shows("", "openrouter", "18%");
+		assert.equal(await browser.evaluate(chips("[data-title-bar]")), 0);
+
+		// Two conversations side by side on different models: each message box shows its own, whichever is addressed, and
+		// a press opens the modal on the one pressed.
+		const helper = await server.host.root(async (root) => {
+			const conversation = await (await root.get(FixtureWorker, { session: chat })).makeConversation({}, root);
 			const callerKey = callerKeyOf({ kind: "person", person: owner });
 			const access = await root.get(SessionAccess, { session: chat, callerKey });
 			const agent = await root.get(AgentKind.contract, { workspace: chat, thing: access.answer.value!.agentThing });
-			await withTicks(agent, "configure")!.setModel({ conversation: ROOT_MAIN, model: gemini }, root);
+			await withTicks(agent, "spawn")!.addAgent(
+				{ conversation, name: "helper", model: onRouter, location: null },
+				root,
+			);
+			return conversation;
 		}, ctx);
-		await browser.wait(`document.querySelector('[data-provider-usage-chip] [data-provider-mark="google"]') !== null`);
-		await checkBar(1280);
-		await browser.click(`[data-coding-row="${other}"]`);
-		await browser.wait(routerShown);
-		await browser.click(`[data-coding-row="${chat}"]`);
-		await checkBar(1280);
-		await browser.click("[data-provider-usage-chip]");
-		await browser.wait(
-			`document.querySelector('[data-provider-usage-card]')?.textContent.includes('Google · This chat')`,
-		);
-		assert.match(await browser.text("[data-provider-usage-modal]"), /OpenRouter/);
+		const pane = `[data-subagents-pane="${helper}"]`;
+		const beside = `[data-composer]:not(${pane} *)`;
+		await browser.size({ width: 1600, height: 900, phone: false });
+		await opened.open(`/w/${workspace}/${chat}/-/~side/pi.subagents.pane/${helper}?app=pi.coding.app`);
+		await shows(pane, "openrouter", "18%");
+		await shows(beside, "google", "10%");
+		assert.equal(await browser.evaluate(chips()), 2);
+		const marked = (name: string) =>
+			browser.wait(`(() => {
+				const cards = [...document.querySelectorAll('[data-provider-usage-card]')].map((card) => card.textContent);
+				return cards[0]?.includes('${name} · This chat') && cards.filter((text) => text.includes('This chat')).length === 1;
+			})()`);
+		await browser.click(`${beside} [data-provider-usage-chip]`);
+		await marked("Google");
+		await browser.escape();
+		await browser.wait(`document.querySelector("[data-provider-usage-modal]") === null`);
+		await browser.click(`${pane} [data-provider-usage-chip]`);
+		await marked("OpenRouter");
+		await browser.escape();
+		await browser.wait(`document.querySelector("[data-provider-usage-modal]") === null`);
 
-		// Reproduce Duo's native bridge, including its zero-width titlebarArea and right camera inset.
-		await browser.size({ width: 940, height: 660, phone: true });
-		await browser.call("Page.addScriptToEvaluateOnNewDocument", {
-			source: `window.webkit = { messageHandlers: { piHost: { postMessage(message) {
-				if (message.kind !== 'hello') return;
-				const style = document.createElement('style');
-				style.id = 'roam-duo-native-overrides';
-				document.head.append(style);
-				const values = { titlebarArea: { x: 0, y: 0, width: 0, height: 0 },
-					insets: { top: 0, right: 60, bottom: 0, left: 0 }, regions: [] };
-				queueMicrotask(() => window.dispatchEvent(new CustomEvent('pi-host', { detail: {
-					kind: 'hello', version: 1, sequence: 1, capabilities: [], values
-				} })));
-			} } } };`,
-		});
+		// On the narrowest phone it fits. With the keyboard up the row goes with it, leaving no gap; both come back.
+		await browser.size({ width: 320, height: 720, phone: true });
 		await opened.open(`/w/${workspace}/${chat}?app=pi.coding.app`);
-		await browser.wait(`document.documentElement.style.getPropertyValue('--titlebar-area-width') === '0px'`);
-		await checkBar(940, 60);
-		assert.ok((await browser.text('[data-title-bar-slot="end"] [data-account]')).trim());
-		assert.equal(await browser.evaluate(`document.querySelector('[data-title-bar-more]')?.offsetWidth ?? 0`), 0);
-		await browser.click("[data-provider-usage-chip]");
-		await browser.wait(`document.querySelector('[data-provider-usage-modal]') !== null`);
+		await shows("", "google", "10%");
+		await fits();
+		const footer = `document.querySelector('[data-composer-footer]').getBoundingClientRect().height`;
+		/** The room below the field with the keyboard up: the 6px Pi keeps there. */
+		const room = `(() => {
+			const [panel, field] = ['[data-composer]', '[data-composer-field]'].map((at) => document.querySelector(at).getBoundingClientRect().bottom);
+			return Math.round(panel - field);
+		})()`;
+		const standsOnKeyboard = async () => {
+			await browser.click("[data-message]");
+			await browser.size({ width: 320, height: 400, phone: true });
+			await browser.wait(`document.querySelector('[data-composer][data-keyboard-up]') !== null`);
+			await browser.wait(`${footer} === 0`);
+			assert.equal(await browser.evaluate(room), 6);
+			await browser.size({ width: 320, height: 720, phone: true });
+			await browser.wait(`${footer} > 0`);
+		};
+		await standsOnKeyboard();
+		await shows("", "google", "10%");
+		// Also a new chat's, which has no usage to show.
+		await opened.open(`/w/${workspace}?app=pi.coding.app`);
+		await browser.wait(`document.querySelector('[data-composer-footer] [data-providers-model-trigger]') !== null`);
+		await standsOnKeyboard();
 
 		assert.deepEqual(server.errors, []);
 		assert.deepEqual(server.pageErrors, []);

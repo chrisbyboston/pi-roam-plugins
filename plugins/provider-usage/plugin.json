@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.provider-usage",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"title": "Provider Usage",
 	"description": "Shows remaining subscription quotas, reset countdowns, extra usage and available reset grants for your signed-in inference providers.",
-	"requires": ["pi.providers", "pi.chrome", "pi.commands", "pi.harness", "pi.sessions"]
+	"requires": ["pi.providers", "pi.commands", "pi.harness", "pi.sessions", "pi.transcript"]
 }

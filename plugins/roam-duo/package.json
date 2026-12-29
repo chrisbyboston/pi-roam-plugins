@@ -1,0 +1,14 @@
+{
+	"name": "@chrisbyboston/pi-roam-roam-duo",
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Fits Pi's title bar to the Roam Duo iPhone app: a way Home on pages without one, and room beside the camera. Changes nothing anywhere else.",
+	"license": "MIT",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"scripts": {
+		"test": "node --test \"test/*.test.ts\"",
+		"check": "pi-roam plugin check ."
+	}
+}

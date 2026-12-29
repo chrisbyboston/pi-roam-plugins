@@ -5,10 +5,10 @@ import type { ExtraUsage, ProviderQuota, QuotaWindow } from "./contract.ts";
 
 export type UsageSeverity = "ok" | "warn" | "critical" | "unknown";
 
-/** Only non-chat pages use the aggregate. A chat with no known choice must show no percentage. */
-export type ChipScope = "all" | { readonly provider: string; readonly model: string } | null;
+/** The model a chat is on, whose limits its chip summarizes. */
+export type ChipModel = { readonly provider: string; readonly model: string };
 
-/** The tightest applicable remaining quota for the title bar. */
+/** The tightest remaining quota that applies to a chat's model. */
 export type ChipSummary = {
 	readonly supportedCount: number;
 	readonly tightestRemaining: number | null;
@@ -28,7 +28,7 @@ export function severityOf(remainingPercent: number | null): UsageSeverity {
 
 export function summarizeForChip(
 	providers: readonly ProviderQuota[],
-	scope: ChipScope = "all",
+	scope: ChipModel,
 	nowMs = Date.now(),
 ): ChipSummary {
 	let supportedCount = 0;
@@ -38,11 +38,11 @@ export function summarizeForChip(
 	let anyNeedsSignIn = false;
 
 	for (const provider of providers) {
-		if (scope === null || (scope !== "all" && provider.provider !== scope.provider)) continue;
+		if (provider.provider !== scope.provider) continue;
 		if (provider.status === "unsupported") continue;
 		supportedCount++;
 		if (provider.status === "error" || provider.status === "stale") anyError = true;
-		// The title bar cannot show the stale banner. Never present old headroom as live.
+		// The chip cannot show the stale banner. Never present old headroom as live.
 		if (provider.status === "needs_sign_in") anyNeedsSignIn = true;
 		if (provider.status !== "ok") continue;
 
@@ -51,7 +51,7 @@ export function summarizeForChip(
 			if (win.application || win.remainingPercent === null || win.active === false) continue;
 			// A shared window applies to every model. Only include scoped limits when the
 			// provider names this exact model, never an unrelated feature like code review.
-			if (win.model !== null && (scope === "all" || win.model !== scope.model)) continue;
+			if (win.model !== null && win.model !== scope.model) continue;
 			if (tightestRemaining === null || win.remainingPercent < tightestRemaining) {
 				tightestRemaining = win.remainingPercent;
 				tightestLabel = `${provider.name} · ${win.label}`;
