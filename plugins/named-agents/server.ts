@@ -6,7 +6,7 @@ import { opie } from "./opie.generated.ts";
 import { named } from "./plugin.ts";
 
 const snapshot = named.thingValue(SelectionKind, "snapshot", {
-	version: 2,
+	version: 3,
 	migrate: upgradeSelection,
 	schema: Selection,
 	empty: { profile: opie, antigravity: false },
@@ -15,7 +15,18 @@ export default defineFacet((host, self) => {
 	self.contribute(Preferences, [Library]);
 	thingServer(host, SelectionKind, {
 		values: [snapshot],
-		accepts: { 1: { state: { selection: ({ profile, antigravity }) => ({ profile, antigravity }) } } },
+		accepts: {
+			2: {
+				state: {
+					selection: ({ profile, antigravity, muse }) => ({
+						profile,
+						antigravity,
+						...(muse === undefined ? {} : { muse }),
+					}),
+				},
+			},
+			1: { state: { selection: ({ profile, antigravity }) => ({ profile, antigravity }) } },
+		},
 		making: async ({ thing, input }, ctx) => {
 			await snapshot.start(thing, input, ctx);
 		},

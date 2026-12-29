@@ -35,8 +35,10 @@ export default defineFacet((host) => {
 			const selected = read();
 			if (!selected) return {};
 			const available = enabled(selected);
+			const pin = selected.antigravity ? selected.agyPin : undefined;
 			const role = [
 				selected.profile.instructions,
+				...(pin ? [`Antigravity worker: ${pin.model} · ${pin.thinking} thinking.`] : []),
 				...available.map(
 					(d) =>
 						`Use ${d.tool} to give ${d.label} a self-contained assignment. Pass its returned sessionId to the same tool to follow up. It cannot see this conversation. It runs with native permissions and may edit files. This plugin declines explicit approval requests.`,
@@ -86,6 +88,7 @@ export default defineFacet((host) => {
 							api.output(`Starting ${label}…\n`);
 							const result = await runAcp({
 								cli,
+								...(cli === "agy" && pin ? { agyPin: pin } : {}),
 								images: await readImages(env, imagePaths ?? [], ctx),
 								start: (options) => starter.value.start(env, options, ctx),
 								cwd: env.cwd,

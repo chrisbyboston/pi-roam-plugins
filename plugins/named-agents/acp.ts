@@ -1,8 +1,10 @@
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
+import type { AgyPin } from "./contract.ts";
 import type { Delegate } from "./delegates.ts";
 
 type Input = {
 	cli: Delegate["cli"];
+	agyPin?: AgyPin;
 	images?: readonly ImageBlock[];
 	start: (options: MachineProcessOptions) => Promise<MachineProcess>;
 	cwd: string;
@@ -38,6 +40,8 @@ export async function runAcp(input: Input): Promise<Turn> {
 	let partial = "";
 	let requestId = 0;
 	let pending = "";
+	const pin = cli === "agy" ? input.agyPin : undefined;
+	let configuring: "model" | "thought_level" | undefined;
 	let sessionId = input.sessionId;
 	let answer = "";
 
@@ -83,6 +87,29 @@ export async function runAcp(input: Input): Promise<Turn> {
 		}
 	}
 
+	// AGY replaces the available thought levels when the model changes. Read back each
+	// setting on new and resumed sessions before sending any of the assignment.
+	function configureOrPrompt(result: Packet) {
+		if (pin) {
+			const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
+			const model = options.find((o) => o.id === "model");
+			const level = options.find((o) => o.id === "thought_level");
+			const set = (id: "model" | "thought_level", option: Packet | undefined, value: string) => {
+				if (!Array.isArray(option?.options) || !option.options.some((o) => object(o).value === value))
+					throw new Error(`agy: ${id} ${value} unavailable for ${pin.model} on this machine`);
+				configuring = id;
+				call("session/set_config_option", { sessionId, configId: id, value });
+			};
+			if (!configuring && model?.currentValue !== pin.model) return set("model", model, pin.model);
+			if (model?.currentValue !== pin.model) throw new Error(`agy did not confirm model ${pin.model}`);
+			if (configuring !== "thought_level" && level?.currentValue !== pin.thinking)
+				return set("thought_level", level, pin.thinking);
+			if (level?.currentValue !== pin.thinking) throw new Error(`agy did not confirm thinking ${pin.thinking}`);
+			progress(`AGY: ${pin.model} · ${pin.thinking}`);
+		}
+		call("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }, ...(input.images ?? [])] });
+	}
+
 	function receive(packet: Packet) {
 		const { method, id } = packet;
 		if (packet.jsonrpc !== "2.0") throw new Error(`Invalid ${cli} ACP message`);
@@ -119,7 +146,9 @@ export async function runAcp(input: Input): Promise<Turn> {
 			) {
 				throw new Error(`Invalid ${cli} session ID`);
 			}
-			call("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }, ...(input.images ?? [])] });
+			configureOrPrompt(result);
+		} else if (pending === "session/set_config_option") {
+			configureOrPrompt(result);
 		} else {
 			const stopReason = summary(result.stopReason);
 			if (!stopReason || !sessionId) throw new Error(`Missing ${cli} stop reason`);

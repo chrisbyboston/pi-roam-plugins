@@ -47,7 +47,9 @@ export function options(
 				o.model.name,
 				p.thinking,
 				...(exact.length === 1 ? [] : [o.row.name]),
-				...workers.map((d) => d.cli),
+				...workers.map((d) =>
+					d.cli === "agy" && agent.agyPin ? `agy ${agent.agyPin.model} ${agent.agyPin.thinking}` : d.cli,
+				),
 			].join(" · ");
 			presets.push({
 				...o,

@@ -15,7 +15,7 @@ const update = (data: object, id = sessionId) => ({
 const text = (value: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } });
 const end = { id: 3, result: { stopReason: "end_turn" } };
 
-async function machine(resume?: string) {
+async function machine(resume?: string, agyPin?: { model: string; thinking: string }) {
 	const abort = new AbortController();
 	const writes: unknown[] = [];
 	const progress: string[] = [];
@@ -24,6 +24,7 @@ async function machine(resume?: string) {
 	let options!: MachineProcessOptions;
 	const result = runAcp({
 		cli: "agy",
+		agyPin,
 		cwd,
 		prompt,
 		signal: abort.signal,
@@ -344,4 +345,61 @@ test("a CLI lacking image support gets neither session nor prompt", async () => 
 		/does not support images/,
 	);
 	assert.deepEqual(writes, ["initialize"]);
+});
+
+const pin = { model: "gemini-4-carbon", thinking: "low" };
+function settings(model: string, thinking: string, levels = ["high", "low"]) {
+	return {
+		configOptions: [
+			{ id: "model", currentValue: model, options: [{ value: pin.model }] },
+			{ id: "thought_level", currentValue: thinking, options: levels.map((value) => ({ value })) },
+		],
+	};
+}
+for (const resume of [undefined, sessionId]) {
+	test(`AGY pin: ${resume ? "resume" : "new"} sets model first, then uses refreshed levels before sending prompt`, async () => {
+		const m = await machine(resume, pin);
+		m.emit({ id: 2, result: { sessionId, ...settings("neon", "high", ["high"]) } });
+		assert.deepEqual(m.writes.shift(), {
+			jsonrpc: "2.0",
+			id: 3,
+			method: "session/set_config_option",
+			params: { sessionId, configId: "model", value: pin.model },
+		});
+		m.emit({ id: 3, result: settings(pin.model, "high") });
+		assert.deepEqual(m.writes.shift(), {
+			jsonrpc: "2.0",
+			id: 4,
+			method: "session/set_config_option",
+			params: { sessionId, configId: "thought_level", value: "low" },
+		});
+		m.emit({ id: 4, result: settings(pin.model, "low") });
+		assert.deepEqual(m.writes, [
+			{
+				jsonrpc: "2.0",
+				id: 5,
+				method: "session/prompt",
+				params: { sessionId, prompt: [{ type: "text", text: prompt }] },
+			},
+		]);
+		m.emit({ ...end, id: 5 });
+		assert.deepEqual((await m.result).activity, ["AGY: gemini-4-carbon · low"]);
+	});
+}
+
+test("AGY pin: do not send a prompt when settings are unavailable or not confirmed", async () => {
+	for (const [start, ack, reason] of [
+		[{}, null, /model .*unavailable/],
+		[settings(pin.model, "high", ["high"]), null, /thought_level low unavailable/],
+		[settings("neon", "high"), settings("neon", "low"), /did not confirm model/],
+		[settings(pin.model, "high"), settings(pin.model, "high"), /did not confirm thinking/],
+		[settings(pin.model, "high"), settings("neon", "low"), /did not confirm model/],
+	] as const) {
+		const m = await machine(undefined, pin);
+		m.emit({ id: 2, result: { sessionId, ...start } });
+		if (ack) m.emit({ id: 3, result: ack });
+		await assert.rejects(m.result, reason);
+		assert.doesNotMatch(JSON.stringify(m.writes), /session\/prompt/);
+		assert.equal(m.closed(), 1);
+	}
 });

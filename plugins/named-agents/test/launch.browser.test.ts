@@ -132,6 +132,10 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 		await browser.settled(`${opie} [data-worker=muse]`);
 		await browser.click(`${opie} [data-worker=muse]`);
 		await browser.wait(`document.querySelector('${opie} [data-worker=muse]:checked:enabled')`);
+		await browser.evaluate(
+			`(()=>{const el=document.querySelector('${opie} [data-agy-pin]');el.value="gemini-4-carbon:low";el.dispatchEvent(new Event("change",{bubbles:true}));})()`,
+		);
+		await browser.wait(`document.querySelector('${opie} [data-agy-pin]:enabled')?.value==="gemini-4-carbon:low"`);
 		const role = {
 			id: "reviewer",
 			description: "An editor",
@@ -170,9 +174,11 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 				assert.equal(req.reasoning_effort, "low");
 				assert.match(req.raw, /You are the reviewer/);
 				assert.doesNotMatch(JSON.stringify(req.tools), /agy_delegate/);
+				assert.doesNotMatch(req.raw, /gemini-4-carbon/);
 			} else {
 				assert.equal(req.model, "claude-opus-5-6");
 				assert.match(JSON.stringify(req.tools), /agy_delegate/);
+				assert.match(req.raw, /gemini-4-carbon · low thinking/);
 			}
 		}
 	} catch (e) {
