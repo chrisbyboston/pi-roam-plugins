@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-named-agents",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"type": "module",
 	"description": "Start a fresh chat with a Dispatch role. Opie coordinates Antigravity workers in the selected project.",
 	"license": "MIT",

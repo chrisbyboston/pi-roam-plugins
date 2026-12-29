@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "chrisbyboston.named-agents",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Named Agents",
 	"description": "Start a fresh chat with a Dispatch role. Opie coordinates Antigravity workers in the selected project.",
 	"requires": [
@@ -11,6 +11,8 @@
 		"pi.providers",
 		"pi.harness",
 		"pi.environments",
-		"pi.tools"
+		"pi.tools",
+		"pi.preferences",
+		"pi.chrome"
 	]
 }

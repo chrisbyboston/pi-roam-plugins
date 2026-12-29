@@ -1,212 +1,158 @@
-import { Button, Popover } from "@earendil-works/elanor-react";
-import { checkValue, defineFacet, Pi, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { CodingApp, Project } from "@earendil-works/pi-roam/v1/coding";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { contribute, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import {
 	AutoAwesomeIcon,
-	ErrorLine,
+	Components,
+	componentOf,
 	thingPage,
-	useAction,
-	useLinks,
+	useHeld,
 	useMakeIn,
 	useThings,
-	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
-import { useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
-import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useState } from "react";
-import { messages, Profile, SelectionKind } from "./contract.ts";
+import type { ComponentEntry } from "@earendil-works/pi-roam/v1/web/kit";
+import { preferenceSection, usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
+import { ModelPicker, type ModelPickerProps } from "@earendil-works/pi-roam/v1/web/providers";
+import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import {
+	Composer,
+	ComposerFooterView,
+	type ComposerFooterViewProps,
+	type ComposerProps,
+} from "@earendil-works/pi-roam/v1/web/transcript";
+import { type ComponentType, cloneElement, isValidElement, useMemo, useState } from "react";
+import { title } from "./choices.ts";
+import { Library, messages, SelectionKind } from "./contract.ts";
+import { AgentSettings } from "./library.tsx";
 import { opie } from "./opie.generated.ts";
 import styles from "./picker.module.css";
+import { type Pick, Picker } from "./picker.tsx";
 import { named } from "./plugin.ts";
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
 	thingPage(self, SelectionKind, {
 		title: messages.message("title"),
 		icon: AutoAwesomeIcon,
 		views: [],
 		configuration: true,
 	});
-	composerPart(self, { slot: "below", part: named.id("launch"), component: Launcher });
 	self.contribute(Translations, messages.translations);
+	preferenceSection(self, {
+		name: "named-agents",
+		title: messages.message("section"),
+		icon: AutoAwesomeIcon,
+		component: AgentSettings,
+	});
+	// Capture the native composer before replacing its token, as Model Shortlist does for the model picker.
+	contribute(host, named.id("composer"), (part) => {
+		const components = part.registry(Components);
+		const wrapped = part.writable<readonly ComponentEntry[]>([]);
+		part.contribute(Components, wrapped);
+		part.on(components, ({ value }) => {
+			const entry = value.get(Composer.name)?.value;
+			if (wrapped.value.length || !entry || entry.replaces) return;
+			const Native = entry.component as ComponentType<ComposerProps>;
+			function WithAgents(props: ComposerProps) {
+				const { footer, where } = props;
+				if (
+					where.session &&
+					isValidElement<ComposerFooterViewProps>(footer) &&
+					typeof footer.type !== "string" &&
+					footer.type.name === ComposerFooterView.name
+				)
+					return <Conversation Native={Native} props={props} session={where.session} />;
+				if (
+					!where.session &&
+					props.draft.startsWith("start/") &&
+					isValidElement<ModelPickerProps>(footer) &&
+					typeof footer.type !== "string" &&
+					footer.type.name === ModelPicker.name &&
+					footer.props.onChange
+				)
+					return <NewChat Native={Native} props={props} picker={footer.props} />;
+				return <Native {...props} />;
+			}
+			wrapped.set([componentOf(Composer, WithAgents, { replaces: true })]);
+		});
+	});
 });
 
-function Launcher({ where }: ComposerButtonProps) {
-	if (where.session) return <Badge workspace={where.session} />;
-	return <Start key={where.workspace} workspace={where.workspace} />;
-}
-function Badge({ workspace }: { workspace: WorkspaceId }) {
-	const list = useThings(workspace, { kind: SelectionKind, from: "here" });
-	const item = list.kind === "ready" ? list.rows.find((r) => r.available) : undefined;
-	return item ? (
-		<span className={styles.badge} data-named-badge="">
-			{item.name}
-		</span>
-	) : null;
-}
-function Start({ workspace }: { workspace: WorkspaceId }) {
-	const here = useWorkspace(workspace, ["info"]);
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	if (here.kind !== "ready" || !here.held.can.make) return null;
-	const kind = here.held.data.info.kind;
-	if (kind !== Pi.name && kind !== Project.name) return null;
+type Wrapper = { Native: ComponentType<ComposerProps>; props: ComposerProps };
+function NewChat({ Native, props, picker }: Wrapper & { picker: ModelPickerProps }) {
+	const [picked, setPicked] = useState<Pick>();
+	const makeIn = useMakeIn();
+	// Do not offer the default Antigravity setting before the person's own preference has loaded.
+	const [library] = usePreference(Library);
+	const ready = useHeld(MyPreferences, { key: Library.name }, ["current"]).kind === "ready";
+	const agents = useMemo(
+		() => (ready ? [{ profile: opie, antigravity: library.opieAgy }, ...library.roles] : []),
+		[ready, library],
+	);
+	// A model command outside this picker also changes the native choice. Never keep a stale role attached.
+	const pick = picked && picked.choice === picker.value ? picked : undefined;
+	const send: ComposerProps["send"] = async (parts, how, ctx, handOver) => {
+		if (!pick) return props.send(parts, how, ctx, handOver);
+		if (!handOver) throw new Error("A named agent needs a new chat.");
+		const { choice } = pick;
+		const agent = agents.find(
+			(a) => a.profile.id === pick.agent.profile.id && a.profile.revision === pick.agent.profile.revision,
+		);
+		if (!agent) throw new Error("This agent is no longer available. Select an agent or model again.");
+		if (
+			!picker.models?.some(
+				(r) =>
+					r.provider === choice.provider &&
+					r.models.some((m) => m.model === choice.model && m.thinkingLevels.includes(choice.thinking)),
+			)
+		)
+			throw new Error("The agent’s model is no longer available. Choose another agent or model.");
+		// Coding owns the selected project, folder and privacy. Delay only the message handoff, including pending uploads.
+		let created: SessionId | undefined;
+		await props.send(parts, how, ctx, (session) => {
+			created = session;
+		});
+		if (!created) throw new Error("No session was created.");
+		const name = title(agent.profile.id);
+		await makeIn(
+			created,
+			SelectionKind,
+			{ name: agent.antigravity ? `${name} · Antigravity` : name, input: agent },
+			ctx,
+		);
+		handOver(created);
+	};
+	if (!pick && !picker.models?.some((r) => r.models.length)) return <Native {...props} send={send} />;
 	return (
-		<Popover.Root
-			open={open}
-			onOpenChange={(v) => {
-				if (!busy) setOpen(v);
-			}}
-		>
-			<Popover.Trigger
-				render={
-					<Button
-						type="button"
-						data-named-launch=""
-						hierarchy="tertiary"
-						density="compact"
-						iconStart={<AutoAwesomeIcon />}
-					>
-						New chat with Opie
-					</Button>
-				}
-			/>
-			<Popover.Portal>
-				<Popover.Positioner side="top" sideOffset={6}>
-					<Popover.Popup aria-label="Named agents" className={styles.panel}>
-						<Picker workspace={workspace} setBusy={setBusy} />
-					</Popover.Popup>
-				</Popover.Positioner>
-			</Popover.Portal>
-		</Popover.Root>
+		<Native
+			{...props}
+			placeholder={pick ? `Message ${title(pick.agent.profile.id)}…` : props.placeholder}
+			send={send}
+			footer={<Picker agents={agents} picker={picker} pick={pick} select={setPicked} />}
+		/>
 	);
 }
 
-function Picker({ workspace, setBusy }: { workspace: WorkspaceId; setBusy: (v: boolean) => void }) {
-	const [profile, setProfile] = useState<Profile>(opie);
-	const [agy, setAgy] = useState(true);
-	const [issue, setIssue] = useState<string>();
-	const [binding, setBinding] = useState("");
-	const here = useWorkspace(workspace, ["info"]);
-	const make = here.kind === "ready" ? here.held.can.make : undefined;
-	const defaults = useNearestDefaults(workspace);
-	const models = useSessionModels(workspace, "new");
-	const links = useLinks();
-	const makeIn = useMakeIn();
-	const action = useAction();
-	const matches = (models.kind === "ready" ? models.rows : []).flatMap((row) =>
-		row.models
-			.filter((m) => m.model === profile.model && m.thinkingLevels.includes(profile.thinking))
-			.map((m) => ({ row, m })),
-	);
-	const exact = matches.filter((x) => x.row.providerName.toLowerCase() === profile.provider.toLowerCase());
-	const choice = binding ? matches.find((x) => x.row.provider === binding) : exact.length === 1 ? exact[0] : undefined;
-	const name = profile.id.slice(0, 1).toUpperCase() + profile.id.slice(1);
-	const preset = defaults.kind === "ready" ? defaults.defaults : undefined;
-	const folder = preset?.location?.kind === "folder" ? preset.location.location.folder : "New scratch folder";
-	const start = async () => {
-		if (!make || !choice || action.pending || defaults.kind !== "ready") return;
-		setBusy(true);
-		try {
-			await action.run(async (ctx) => {
-				const model = { provider: choice.row.provider, model: choice.m.model, thinking: profile.thinking };
-				const created = await make.makeWorkspace(
-					{
-						kind: SessionWorkspace.name,
-						name: `Chat with ${name}`,
-						input: { model, ...(preset?.shared === false ? { shared: false } : {}), nameFromFirstMessage: true },
-					},
-					ctx,
-				);
-				await makeIn(
-					created.workspace,
-					SelectionKind,
-					{ name: agy ? `${name} · Antigravity` : name, input: { profile, antigravity: agy } },
-					ctx,
-				);
-				links.open({ kind: "workspace", workspace: created.workspace }, { kind: "app", app: CodingApp });
-			});
-		} finally {
-			setBusy(false);
-		}
-	};
-	async function load(file: File) {
-		try {
-			if (file.size > 400000) throw new Error("too large");
-			const value: unknown = JSON.parse(await file.text());
-			if (checkValue(Profile, value) !== undefined) throw new Error("bad export");
-			setProfile(value as Profile);
-			setBinding("");
-			setAgy(false);
-			setIssue(undefined);
-		} catch {
-			setIssue("Choose a valid Dispatch role JSON from export-agent.mjs.");
-		}
-	}
+function Conversation({ Native, props, session }: Wrapper & { session: SessionId }) {
+	const things = useThings(session, { kind: SelectionKind, from: "here" });
+	const picked = things.kind === "ready" ? things.rows.find((r) => r.available) : undefined;
+	const main = useSessionAgent(session, ["main"]);
+	const footer = props.footer;
+	if (
+		!picked ||
+		main.kind !== "ready" ||
+		main.held.data.main !== props.where.conversation ||
+		!isValidElement<ComposerFooterViewProps>(footer)
+	)
+		return <Native {...props} />;
 	return (
-		<div className={styles.stack}>
-			<strong>{profile.description}</strong>
-			<span>
-				{choice?.m.name ?? profile.model} · {profile.thinking} · {choice?.row.name ?? profile.provider}
-			</span>
-			{models.kind === "ready" && !matches.length ? (
-				<ErrorLine text="This model and thinking level are not available here." />
-			) : null}
-			{matches.length > 0 && (exact.length !== 1 || matches.length > 1) ? (
-				<select
-					aria-label="Model provider"
-					data-named-provider=""
-					value={choice?.row.provider ?? ""}
-					onChange={(e) => setBinding(e.target.value)}
-				>
-					<option value="">Choose provider…</option>
-					{matches.map((x) => (
-						<option key={x.row.provider} value={x.row.provider}>
-							{x.row.name} · {x.row.providerName}
-						</option>
-					))}
-				</select>
-			) : null}
-			<span className={styles.hint}>Fresh session · {folder} · No imported history</span>
-			<label>
-				<input type="checkbox" checked={agy} disabled={action.pending} onChange={(e) => setAgy(e.target.checked)} />{" "}
-				Enable Antigravity (agy acp)
-			</label>
-			{agy ? (
-				<span className={styles.hint}>
-					Uses the machine’s agy login and permissions. It can run commands and edit files. Explicit approval
-					requests are declined.
-				</span>
-			) : null}
-			<details>
-				<summary>Role · {profile.revision.slice(0, 8)}</summary>
-				<pre>{profile.instructions}</pre>
-			</details>
-			<details>
-				<summary>Use another Dispatch role</summary>
-				<input
-					aria-label="Dispatch role JSON"
-					type="file"
-					accept=".json"
-					disabled={action.pending}
-					onChange={(e) => {
-						const file = e.target.files?.[0];
-						if (file) void load(file);
-					}}
-				/>
-				<p>Only import trusted instructions. They will be stored with this session.</p>
-			</details>
-			<ErrorLine text={issue ?? action.error} />
-			<Button
-				data-named-start=""
-				type="button"
-				onClick={start}
-				pending={action.pending}
-				disabled={!choice || !make || defaults.kind !== "ready" || !!issue || action.pending}
-			>
-				Start with {name}
-			</Button>
-		</div>
+		<Native
+			{...props}
+			footer={cloneElement(footer, {
+				pickers: (
+					<span className={styles.badge} data-named-badge="">
+						{picked.name}
+					</span>
+				),
+			})}
+		/>
 	);
 }
