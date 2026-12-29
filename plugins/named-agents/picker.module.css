@@ -1,0 +1,40 @@
+.panel {
+	width: min(365px, calc(100vw - 24px));
+	max-height: min(65dvh, 540px);
+	overflow: auto;
+	padding: 16px;
+}
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	overflow-wrap: anywhere;
+	font-size: 13px;
+	line-height: 1.45;
+}
+.stack strong {
+	font-size: 15px;
+}
+.stack input {
+	max-width: 100%;
+	vertical-align: middle;
+}
+.stack summary {
+	cursor: pointer;
+}
+.stack pre {
+	font: inherit;
+	white-space: pre-wrap;
+	max-height: 160px;
+	overflow: auto;
+}
+.hint,
+.badge {
+	font-size: 12px;
+	color: var(--semantic-color-text-secondary);
+}
+.badge {
+	padding: 2px 8px;
+	border-radius: 12px;
+	background: var(--semantic-color-background-surface);
+}

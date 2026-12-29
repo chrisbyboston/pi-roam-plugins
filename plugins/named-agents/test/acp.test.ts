@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
+import { runAgy } from "../acp.ts";
+
+const cwd = "/work/a folder";
+const prompt = "line 1\nline 2";
+const sessionId = "chat-1";
+const encode = (s: string) => new TextEncoder().encode(s);
+const frame = (data: object) => `${JSON.stringify({ jsonrpc: "2.0", ...data })}\n`;
+const update = (data: object, id = sessionId) => ({
+	method: "session/update",
+	params: { sessionId: id, update: data },
+});
+const text = (value: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } });
+const end = { id: 3, result: { stopReason: "end_turn" } };
+
+async function machine(resume?: string) {
+	const abort = new AbortController();
+	const writes: unknown[] = [];
+	const progress: string[] = [];
+	const exit = Promise.withResolvers<number>();
+	let closed = 0;
+	let options!: MachineProcessOptions;
+	const result = runAgy({
+		cwd,
+		prompt,
+		signal: abort.signal,
+		sessionId: resume,
+		onProgress: (s) => progress.push(s),
+		start: async (opts) => {
+			options = opts;
+			return {
+				write: (data) => {
+					assert.equal(typeof data, "string");
+					assert.match(String(data), /^[^\n]+\n$/);
+					writes.push(JSON.parse(String(data)));
+				},
+				closeStdin() {},
+				close() {
+					closed++;
+					exit.reject(new Error("closed"));
+				},
+				exited: exit.promise,
+			};
+		},
+	});
+	await Promise.resolve();
+	assert.deepEqual(options.argv, ["agy", "acp"]);
+	assert.deepEqual(writes.shift(), {
+		jsonrpc: "2.0",
+		id: 1,
+		method: "initialize",
+		params: { protocolVersion: 1, clientCapabilities: {} },
+	});
+	const emit = (...packets: object[]) => options.onStdout(encode(packets.map(frame).join("")));
+	emit({ id: 1, result: { protocolVersion: 1 } });
+	assert.deepEqual(writes.shift(), {
+		jsonrpc: "2.0",
+		id: 2,
+		method: resume ? "session/resume" : "session/new",
+		params: { cwd, mcpServers: [], ...(resume ? { sessionId: resume } : {}) },
+	});
+	return { result, abort, writes, progress, emit, bytes: options.onStdout, exit, closed: () => closed };
+}
+
+test("new chat: only the current assistant's text survives mixed frames and split UTF-8", async () => {
+	const m = await machine();
+	m.emit({ id: 2, result: { sessionId } });
+	assert.deepEqual(m.writes.shift(), {
+		jsonrpc: "2.0",
+		id: 3,
+		method: "session/prompt",
+		params: { sessionId, prompt: [{ type: "text", text: prompt }] },
+	});
+	m.emit(update(text("other"), "other"), update({ ...text("private"), sessionUpdate: "agent_thought_chunk" }));
+	for (const byte of encode(frame(update(text("Hi 🌍"))))) m.bytes(Uint8Array.of(byte));
+	m.emit(update(text("!")), end, update(text("late")));
+	assert.deepEqual(await m.result, { sessionId, answer: "Hi 🌍!", stopReason: "end_turn", activity: [] });
+	assert.equal(m.closed(), 1);
+});
+
+test("resume: ignore replay, deny even allow-only requests, reject unknown RPC, summarize tools", async () => {
+	const m = await machine(sessionId);
+	m.emit(update(text("history")), { id: 2, result: {} });
+	m.writes.shift();
+	const toolCall = { toolCallId: "t", title: "Read\nfile", rawInput: { secret: "private" } };
+	m.emit(
+		update({ sessionUpdate: "tool_call", ...toolCall }),
+		{
+			id: 3,
+			method: "session/request_permission",
+			params: { sessionId, toolCall, options: [{ kind: "allow_always", optionId: "yes" }] },
+		},
+		{ id: "other", method: "fs/write_text_file" },
+		update({ sessionUpdate: "tool_call_update", toolCallId: "t", status: "failed" }),
+		update(text("Blocked")),
+		end,
+	);
+	assert.deepEqual(m.writes, [
+		{ jsonrpc: "2.0", id: 3, result: { outcome: { outcome: "cancelled" } } },
+		{ jsonrpc: "2.0", id: "other", error: { code: -32601, message: "Method not supported" } },
+	]);
+	const result = await m.result;
+	assert.equal(result.answer, "Blocked");
+	assert.equal(result.sessionId, sessionId);
+	assert.deepEqual(result.activity, ["Read file: started", "Permission denied: Read file", "Read file: failed"]);
+	assert.deepEqual(m.progress, result.activity);
+});
+
+test("resume failure never silently starts another session", async () => {
+	const m = await machine(sessionId);
+	m.emit({ id: 2, error: { code: -1, message: "unknown session" } });
+	await assert.rejects(m.result, /unknown session/);
+	assert.deepEqual(m.writes, []);
+	assert.equal(m.closed(), 1);
+});
+
+test("a different resumed session ID never receives the prompt", async () => {
+	const m = await machine(sessionId);
+	m.emit({ id: 2, result: { sessionId: "other-chat" } });
+	await assert.rejects(m.result, /Invalid agy session ID/);
+	assert.deepEqual(m.writes, []);
+});
+
+test("bounded activity retains a denial through a long tool run", async () => {
+	const m = await machine();
+	m.emit({ id: 2, result: { sessionId } }, { id: 0, method: "session/request_permission", params: { sessionId } });
+	for (let i = 0; i < 120; i++) m.emit(update({ sessionUpdate: "tool_call", title: `Read ${i}` }));
+	m.emit(end);
+	const { activity } = await m.result;
+	assert.equal(activity.length, 100);
+	assert.equal(activity[0], "Permission denied: tool request");
+	assert.equal(activity.at(-1), "Read 119: started");
+});
+
+test("malformed or oversized responses fail and close the process", async () => {
+	const bad = await machine();
+	bad.bytes(encode("not json\n"));
+	await assert.rejects(bad.result, /Invalid agy ACP JSON/);
+	assert.equal(bad.closed(), 1);
+	const large = await machine();
+	large.emit({ id: 2, result: { sessionId } }, update(text("x".repeat(1_000_001))), end);
+	await assert.rejects(large.result, /answer too large/);
+	assert.equal(large.closed(), 1);
+	const unframed = await machine();
+	unframed.bytes(new Uint8Array(8 * 1024 * 1024));
+	await assert.rejects(unframed.result, /output too large/);
+	assert.equal(unframed.closed(), 1);
+});
+
+test("abort, exit, lost machine and timeout all settle without a prompt response", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const m = await machine();
+	m.abort.abort(new Error("user stopped"));
+	await assert.rejects(m.result, /user stopped/);
+	assert.equal(m.closed(), 1);
+	const exited = await machine();
+	exited.exit.resolve(7);
+	await assert.rejects(exited.result, /exited early \(7\)/);
+	const lost = await machine();
+	lost.exit.reject(new Error("connection lost"));
+	await assert.rejects(lost.result, /connection lost/);
+	const slow = await machine();
+	t.mock.timers.tick(600_000);
+	await assert.rejects(slow.result, /timed out/);
+	assert.equal(slow.closed(), 1);
+});
+
+test("abort while starting settles immediately and closes a late process without sending a prompt", async () => {
+	const abort = new AbortController();
+	const starting = Promise.withResolvers<MachineProcess>();
+	const result = runAgy({ cwd, prompt, signal: abort.signal, start: () => starting.promise });
+	abort.abort();
+	await assert.rejects(result, { name: "AbortError" });
+	let closed = false;
+	starting.resolve({
+		write: () => assert.fail("wrote after abort"),
+		closeStdin() {},
+		close: () => {
+			closed = true;
+		},
+		exited: Promise.resolve(0),
+	});
+	await Promise.resolve();
+	assert.ok(closed);
+});
