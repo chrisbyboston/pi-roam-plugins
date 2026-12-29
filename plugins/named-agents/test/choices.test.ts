@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { checkValue } from "@earendil-works/pi-roam/v1";
 import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { filterOptions, options } from "../choices.ts";
+import { Library, Selection } from "../contract.ts";
+import { museModels } from "../delegates.ts";
 import { opie } from "../opie.generated.ts";
 
 const provider = "one" as ProviderRows["provider"];
@@ -64,4 +67,27 @@ test("the worker combinations are independent of the selected primary", () => {
 		filterOptions(entries, "antigravity muse").map((o) => o.label),
 		["Demo 11"],
 	);
+});
+
+test("every Muse menu pair fits the saved preferences and session snapshot, independently of AGY", () => {
+	for (const [model, , levels] of museModels)
+		for (const thinking of levels) {
+			const musePin = { model, thinking };
+			const role = {
+				profile: opie,
+				antigravity: true,
+				agyPin: { model: "gemini-4-carbon", thinking: "medium" },
+				muse: true,
+				musePin,
+			};
+			assert.equal(checkValue(Selection, role), undefined, `${model} ${thinking}: snapshot`);
+			assert.equal(
+				checkValue(Library.schema, { opieAgy: true, opieMuse: true, opieMusePin: musePin, roles: [role] }),
+				undefined,
+				`${model} ${thinking}: library`,
+			);
+			const entry = options([row], [role], [], null).find((o) => o.agent);
+			assert.ok(entry?.hint.includes(`muse ${model} ${thinking}`));
+			assert.ok(entry?.hint.includes("agy gemini-4-carbon medium"));
+		}
 });

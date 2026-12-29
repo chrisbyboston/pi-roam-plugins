@@ -6,7 +6,7 @@ import { opie } from "./opie.generated.ts";
 import { named } from "./plugin.ts";
 
 const snapshot = named.thingValue(SelectionKind, "snapshot", {
-	version: 3,
+	version: 4,
 	migrate: upgradeSelection,
 	schema: Selection,
 	empty: { profile: opie, antigravity: false },
@@ -16,6 +16,7 @@ export default defineFacet((host, self) => {
 	thingServer(host, SelectionKind, {
 		values: [snapshot],
 		accepts: {
+			3: { state: { selection: ({ musePin: _, ...previous }) => previous } },
 			2: {
 				state: {
 					selection: ({ profile, antigravity, muse }) => ({

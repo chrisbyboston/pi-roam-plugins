@@ -1,10 +1,10 @@
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
-import type { AgyPin } from "./contract.ts";
-import type { Delegate } from "./delegates.ts";
+import type { WorkerPin } from "./contract.ts";
+import { type Delegate, museModels } from "./delegates.ts";
 
 type Input = {
 	cli: Delegate["cli"];
-	agyPin?: AgyPin;
+	pin?: WorkerPin;
 	images?: readonly ImageBlock[];
 	start: (options: MachineProcessOptions) => Promise<MachineProcess>;
 	cwd: string;
@@ -40,7 +40,7 @@ export async function runAcp(input: Input): Promise<Turn> {
 	let partial = "";
 	let requestId = 0;
 	let pending = "";
-	const pin = cli === "agy" ? input.agyPin : undefined;
+	const pin = input.pin;
 	let configuring: "model" | "thought_level" | undefined;
 	let sessionId = input.sessionId;
 	let answer = "";
@@ -94,18 +94,27 @@ export async function runAcp(input: Input): Promise<Turn> {
 			const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
 			const model = options.find((o) => o.id === "model");
 			const level = options.find((o) => o.id === "thought_level");
-			const set = (id: "model" | "thought_level", option: Packet | undefined, value: string) => {
-				if (!Array.isArray(option?.options) || !option.options.some((o) => object(o).value === value))
-					throw new Error(`agy: ${id} ${value} unavailable for ${pin.model} on this machine`);
-				configuring = id;
-				call("session/set_config_option", { sessionId, configId: id, value });
-			};
-			if (!configuring && model?.currentValue !== pin.model) return set("model", model, pin.model);
-			if (model?.currentValue !== pin.model) throw new Error(`agy did not confirm model ${pin.model}`);
-			if (configuring !== "thought_level" && level?.currentValue !== pin.thinking)
-				return set("thought_level", level, pin.thinking);
-			if (level?.currentValue !== pin.thinking) throw new Error(`agy did not confirm thinking ${pin.thinking}`);
-			progress(`AGY: ${pin.model} · ${pin.thinking}`);
+			// Muse uses a process-local effort override. Most models expose no ACP
+			// effort selector. Only claim confirmation when the server supplies it.
+			if (cli === "muse") {
+				if (model?.currentValue !== pin.model) throw new Error(`Muse did not confirm model ${pin.model}`);
+				if (level && level.currentValue !== pin.thinking)
+					throw new Error(`Muse did not confirm thinking ${pin.thinking}`);
+				progress(`Muse: ${pin.model} · ${pin.thinking} ${level ? "confirmed" : "requested (CLI)"}`);
+			} else {
+				const set = (id: "model" | "thought_level", option: Packet | undefined, value: string) => {
+					if (!Array.isArray(option?.options) || !option.options.some((o) => object(o).value === value))
+						throw new Error(`agy: ${id} ${value} unavailable for ${pin.model} on this machine`);
+					configuring = id;
+					call("session/set_config_option", { sessionId, configId: id, value });
+				};
+				if (!configuring && model?.currentValue !== pin.model) return set("model", model, pin.model);
+				if (model?.currentValue !== pin.model) throw new Error(`agy did not confirm model ${pin.model}`);
+				if (configuring !== "thought_level" && level?.currentValue !== pin.thinking)
+					return set("thought_level", level, pin.thinking);
+				if (level?.currentValue !== pin.thinking) throw new Error(`agy did not confirm thinking ${pin.thinking}`);
+				progress(`AGY: ${pin.model} · ${pin.thinking}`);
+			}
 		}
 		call("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }, ...(input.images ?? [])] });
 	}
@@ -258,5 +267,14 @@ async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout
 		check?.close();
 	}
 	input.signal.throwIfAborted();
-	return input.start({ argv: ["muse", "acp", "--provider", "meta"], env, onStdout });
+	const argv = ["muse", "acp", "--provider", "meta"];
+	const { pin } = input;
+	if (pin) {
+		if (
+			!museModels.some(([model, , levels]) => model === pin.model && levels.some((level) => level === pin.thinking))
+		)
+			throw new Error("Unsupported Muse model or thinking level");
+		argv.push("--model", pin.model, "-c", `reasoning_effort=${JSON.stringify(pin.thinking)}`);
+	}
+	return input.start({ argv, env, onStdout });
 }

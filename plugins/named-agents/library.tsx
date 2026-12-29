@@ -4,27 +4,31 @@ import { ErrorLine, useAction } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useState } from "react";
 import { title } from "./choices.ts";
-import { type AgyPin, Library, Profile, rolesFor, type Selection } from "./contract.ts";
-import { type Delegate, delegates } from "./delegates.ts";
+import { Library, Profile, rolesFor, type Selection, type WorkerPin } from "./contract.ts";
+import { type Delegate, delegates, enabled, museModels } from "./delegates.ts";
 import { opie } from "./opie.generated.ts";
 import styles from "./picker.module.css";
 
-// Suggested pairs for AGY 1.6.5. The working machine's ACP response is authoritative.
-const models = [
-	["gemini-4-neon", "Gemini Neon", true],
-	["gemini-4-carbon", "Gemini Carbon", false],
-	["gemini-helium", "Gemini Helium", true],
-	["gemini-4-hydrogen", "Gemini Hydrogen", true],
-	["claude-sonnet-5-5", "Claude Sonnet 5.5", false],
-	["claude-opus-5-5", "Claude Opus 5.5", false],
+const levels = ["low", "medium", "high"];
+const extra = [...levels, "xhigh"];
+const agyModels = [
+	["gemini-4-neon", "Gemini Neon", extra],
+	["gemini-4-carbon", "Gemini Carbon", levels],
+	["gemini-helium", "Gemini Helium", extra],
+	["gemini-4-hydrogen", "Gemini Hydrogen", extra],
+	["claude-sonnet-5-5", "Claude Sonnet 5.5", levels],
+	["claude-opus-5-5", "Claude Opus 5.5", levels],
 ] as const;
-const pins = models.flatMap(([model, name, extra]) =>
-	["low", "medium", "high", ...(extra ? ["xhigh"] : [])].map((thinking) => ({
-		value: `${model}:${thinking}`,
-		label: `${name} · ${thinking}`,
-		pin: { model, thinking },
-	})),
-);
+function menu(models: readonly (readonly [string, string, readonly string[]])[]) {
+	return models.flatMap(([model, name, tiers]) =>
+		tiers.map((thinking) => ({
+			value: `${model}:${thinking}`,
+			label: `${name} · ${thinking}`,
+			pin: { model, thinking },
+		})),
+	);
+}
+const pins = { agy: menu(agyModels), muse: menu(museModels) };
 
 export function AgentSettings() {
 	const [library, save] = usePreference(Library);
@@ -44,24 +48,18 @@ export function AgentSettings() {
 				ctx,
 			),
 		);
-	const setPin = (item: Selection, pin?: AgyPin) => {
-		const { opiePin: _, ...rest } = library;
-		const { agyPin: _old, ...role } = item;
-		void run((ctx) =>
-			save(
-				item.profile.id === opie.id
-					? pin
-						? { ...rest, opiePin: pin }
-						: rest
-					: {
-							...library,
-							roles: library.roles.map((r) =>
-								r.profile.id === item.profile.id ? (pin ? { ...role, agyPin: pin } : role) : r,
-							),
-						},
-				ctx,
-			),
-		);
+	const setPin = (item: Selection, { pinKey, opieKey }: Delegate, pin?: WorkerPin) => {
+		const next = { ...library };
+		if (item.profile.id === opie.id) {
+			if (pin) next[opieKey] = pin;
+			else delete next[opieKey];
+		} else {
+			const role = { ...item };
+			if (pin) role[pinKey] = pin;
+			else delete role[pinKey];
+			next.roles = library.roles.map((r) => (r.profile.id === role.profile.id ? role : r));
+		}
+		void run((ctx) => save(next, ctx));
 	};
 	const remove = (id: string) =>
 		void run((ctx) => save({ ...library, roles: library.roles.filter((r) => r.profile.id !== id) }, ctx));
@@ -121,24 +119,29 @@ export function AgentSettings() {
 							</Button>
 						) : null}
 					</div>
-					{r.antigravity ? (
-						<label>
-							AGY model · thinking{" "}
-							<select
-								data-agy-pin=""
-								disabled={pending}
-								value={r.agyPin ? `${r.agyPin.model}:${r.agyPin.thinking}` : ""}
-								onChange={(e) => setPin(r, pins.find((p) => p.value === e.target.value)?.pin)}
-							>
-								<option value="">Machine default</option>
-								{pins.map((p) => (
-									<option key={p.value} value={p.value}>
-										{p.label}
-									</option>
-								))}
-							</select>
-						</label>
-					) : null}
+					{enabled(r).map((d) => {
+						const pin = r[d.pinKey];
+						const choices = pins[d.cli];
+						return (
+							<label key={d.cli}>
+								{d.cli === "agy" ? "AGY" : "Muse"} model · thinking{" "}
+								<select
+									data-agy-pin={d.cli === "agy" ? "" : undefined}
+									data-muse-pin={d.cli === "muse" ? "" : undefined}
+									disabled={pending}
+									value={pin ? `${pin.model}:${pin.thinking}` : ""}
+									onChange={(e) => setPin(r, d, choices.find((p) => p.value === e.target.value)?.pin)}
+								>
+									<option value="">Machine default</option>
+									{choices.map((p) => (
+										<option key={p.value} value={p.value}>
+											{p.label}
+										</option>
+									))}
+								</select>
+							</label>
+						);
+					})}
 				</section>
 			))}
 			<strong>Import a Dispatch role</strong>

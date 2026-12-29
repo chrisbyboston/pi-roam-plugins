@@ -32,28 +32,50 @@ const AgyPin = obj({
 	model: str({ min: 1, max: 128, pattern: "^[a-z0-9_-]+$" }),
 	thinking: str({ min: 1, max: 16, pattern: "^[a-z]+$" }),
 });
+const MusePin = obj({
+	model: str({ min: 1, max: 128, pattern: "^muse-[a-z0-9.-]+$" }),
+	thinking: str({ min: 1, max: 16, pattern: "^[a-z]+$" }),
+});
 export type AgyPin = Static<typeof AgyPin>;
-export const Selection = obj({ profile: Profile, antigravity: bool(), muse: opt(bool()), agyPin: opt(AgyPin) });
+export type WorkerPin = AgyPin | Static<typeof MusePin>;
+export const SelectionV3 = obj({ profile: Profile, antigravity: bool(), muse: opt(bool()), agyPin: opt(AgyPin) });
+export const SelectionV3Kind = SelectionV2Kind.evolve((e) => e.state("selection", SelectionV3), { input: SelectionV3 });
+export const Selection = obj({
+	profile: Profile,
+	antigravity: bool(),
+	muse: opt(bool()),
+	agyPin: opt(AgyPin),
+	musePin: opt(MusePin),
+});
 export type Selection = Static<typeof Selection>;
-export const SelectionKind = SelectionV2Kind.evolve((e) => e.state("selection", Selection), { input: Selection });
+export const SelectionKind = SelectionV3Kind.evolve((e) => e.state("selection", Selection), { input: Selection });
 export function upgradeSelection(old: unknown, from: number): Selection {
+	if (from === 3 && checkValue(SelectionV3, old) === undefined) return old as Static<typeof SelectionV3>;
 	if (from === 2 && checkValue(SelectionV2, old) === undefined) return old as Static<typeof SelectionV2>;
 	if (from !== 1 || checkValue(SelectionV1, old) !== undefined) throw new Error("Invalid named agent selection");
 	return { ...(old as Static<typeof SelectionV1>), muse: false };
 }
 export const LibraryV1 = obj({ opieAgy: bool(), roles: arr(SelectionV1, { max: 100 }) });
 export const LibraryV2 = obj({ opieAgy: bool(), opieMuse: bool(), roles: arr(SelectionV2, { max: 100 }) });
+export const LibraryV3 = obj({
+	opieAgy: bool(),
+	opieMuse: bool(),
+	opiePin: opt(AgyPin),
+	roles: arr(SelectionV3, { max: 100 }),
+});
 const Preferences = obj({
 	opieAgy: bool(),
 	opieMuse: bool(),
 	opiePin: opt(AgyPin),
+	opieMusePin: opt(MusePin),
 	roles: arr(Selection, { max: 100 }),
 });
 export const Library = named.preference("library", {
-	version: 3,
+	version: 4,
 	schema: Preferences,
 	default: { opieAgy: true, opieMuse: false, roles: [] },
 	migrate(old, from): Static<typeof Preferences> {
+		if (from === 3 && checkValue(LibraryV3, old) === undefined) return old as Static<typeof LibraryV3>;
 		if (from === 2 && checkValue(LibraryV2, old) === undefined) return old as Static<typeof LibraryV2>;
 		if (from !== 1 || checkValue(LibraryV1, old) !== undefined) throw new Error("Invalid named agent preferences");
 		const saved = old as Static<typeof LibraryV1>;
@@ -66,6 +88,7 @@ export function rolesFor(library: Static<typeof Preferences>, builtin: Profile):
 			profile: builtin,
 			antigravity: library.opieAgy,
 			muse: library.opieMuse,
+			...(library.opieMusePin ? { musePin: library.opieMusePin } : {}),
 			...(library.opiePin ? { agyPin: library.opiePin } : {}),
 		},
 		...library.roles,

@@ -24,7 +24,7 @@ async function machine(resume?: string, agyPin?: { model: string; thinking: stri
 	let options!: MachineProcessOptions;
 	const result = runAcp({
 		cli: "agy",
-		agyPin,
+		pin: agyPin,
 		cwd,
 		prompt,
 		signal: abort.signal,
@@ -278,6 +278,92 @@ test("Muse starts and resumes via its CLI only after subscription verification, 
 			["initialize", resume ? "session/resume" : "session/new", "session/prompt"],
 		);
 		assert.deepEqual(writes[2]?.params, { sessionId, prompt: [{ type: "text", text: prompt }, image] });
+	}
+});
+
+test("Muse pins use process-local overrides and validate ACP before sending any assignment", async () => {
+	const model = "muse-ember-1.1";
+	const choice = { id: "model", currentValue: model };
+	const thinking = { id: "thought_level", currentValue: "low" };
+	for (const resume of [undefined, sessionId]) {
+		for (const [configOptions, expected] of [
+			[[choice], "requested (CLI)"],
+			[[choice, thinking], "confirmed"],
+			[[], /did not confirm model/],
+			[[{ ...choice, currentValue: "other" }], /did not confirm model/],
+			[[choice, { ...thinking, currentValue: "medium" }], /did not confirm thinking/],
+		] as const) {
+			const methods: string[] = [];
+			let starts = 0;
+			const task = runAcp({
+				cli: "muse",
+				pin: { model, thinking: "low" },
+				sessionId: resume,
+				cwd,
+				prompt,
+				signal: new AbortController().signal,
+				start: async (opts) => {
+					if (!starts++) return meter(opts);
+					assert.deepEqual(opts.argv, [
+						"muse",
+						"acp",
+						"--provider",
+						"meta",
+						"--model",
+						model,
+						"-c",
+						'reasoning_effort="low"',
+					]);
+					assert.equal(opts.env?.META_API_KEY, "");
+					return {
+						exited: new Promise<number>(() => {}),
+						close() {},
+						closeStdin() {},
+						write(data) {
+							const msg = JSON.parse(String(data));
+							methods.push(msg.method);
+							const reply =
+								msg.id === 1
+									? { id: 1, result: { protocolVersion: 1 } }
+									: msg.id === 2
+										? { id: 2, result: { ...(resume ? {} : { sessionId }), configOptions } }
+										: end;
+							queueMicrotask(() => opts.onStdout(encode(frame(reply))));
+						},
+					};
+				},
+			});
+			const setup = ["initialize", resume ? "session/resume" : "session/new"];
+			if (typeof expected === "string") {
+				const result = await task;
+				assert.deepEqual(methods, [...setup, "session/prompt"]);
+				assert.deepEqual(result.activity, [`Muse: ${model} · low ${expected}`]);
+			} else {
+				await assert.rejects(task, expected);
+				assert.deepEqual(methods, setup);
+			}
+			assert.equal(starts, 2);
+		}
+	}
+});
+
+test("invalid Muse pins never start ACP", async () => {
+	for (const pin of [
+		{ model: "muse-spark-1.2", thinking: "max" },
+		{ model: "muse-ember-1.1", thinking: "invalid" },
+		{ model: "other", thinking: "low" },
+	]) {
+		await assert.rejects(
+			runAcp({
+				cli: "muse",
+				cwd,
+				prompt,
+				pin,
+				signal: new AbortController().signal,
+				start: async (opts) => meter(opts),
+			}),
+			/Unsupported Muse/,
+		);
 	}
 });
 

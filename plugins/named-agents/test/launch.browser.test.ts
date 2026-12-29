@@ -132,10 +132,16 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 		await browser.settled(`${opie} [data-worker=muse]`);
 		await browser.click(`${opie} [data-worker=muse]`);
 		await browser.wait(`document.querySelector('${opie} [data-worker=muse]:checked:enabled')`);
-		await browser.evaluate(
-			`(()=>{const el=document.querySelector('${opie} [data-agy-pin]');el.value="gemini-4-carbon:low";el.dispatchEvent(new Event("change",{bubbles:true}));})()`,
-		);
-		await browser.wait(`document.querySelector('${opie} [data-agy-pin]:enabled')?.value==="gemini-4-carbon:low"`);
+		const pin = async (role: string, cli: string, pair: string) => {
+			const selector = `${role} [data-${cli}-pin]`;
+			await browser.settled(selector);
+			await browser.evaluate(
+				`(()=>{const el=document.querySelector('${selector}');el.value="${pair}";el.dispatchEvent(new Event("change",{bubbles:true}));})()`,
+			);
+			await browser.wait(`document.querySelector('${selector}:enabled')?.value==="${pair}"`);
+		};
+		await pin(opie, "agy", "gemini-4-carbon:low");
+		await pin(opie, "muse", "muse-ember-1.1:medium");
 		const role = {
 			id: "reviewer",
 			description: "An editor",
@@ -157,6 +163,7 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 		assert.equal(await browser.evaluate(`document.querySelectorAll('${reviewer} :checked').length`), 0);
 		await browser.click(`${reviewer} [data-worker=muse]`);
 		await browser.wait(`document.querySelector('${reviewer} [data-worker=muse]:checked:enabled')`);
+		await pin(reviewer, "muse", "muse-spark-1.3:minimal");
 		for (const id of ["reviewer", "opie"]) {
 			await page.open(start);
 			await browser.settled("[data-agent-picker]");
@@ -174,11 +181,14 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 				assert.equal(req.reasoning_effort, "low");
 				assert.match(req.raw, /You are the reviewer/);
 				assert.doesNotMatch(JSON.stringify(req.tools), /agy_delegate/);
-				assert.doesNotMatch(req.raw, /gemini-4-carbon/);
+				assert.doesNotMatch(req.raw, /gemini-4-carbon|muse-ember/);
+				assert.match(req.raw, /muse-spark-1.3 · minimal thinking/);
 			} else {
 				assert.equal(req.model, "claude-opus-5-6");
 				assert.match(JSON.stringify(req.tools), /agy_delegate/);
 				assert.match(req.raw, /gemini-4-carbon · low thinking/);
+				assert.match(req.raw, /muse-ember-1.1 · medium thinking/);
+				assert.doesNotMatch(req.raw, /muse-spark/);
 			}
 		}
 	} catch (e) {
