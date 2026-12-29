@@ -21,7 +21,8 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ComponentType, cloneElement, isValidElement, useMemo, useState } from "react";
 import { title } from "./choices.ts";
-import { Library, messages, SelectionKind } from "./contract.ts";
+import { Library, messages, rolesFor, SelectionKind } from "./contract.ts";
+import { enabled } from "./delegates.ts";
 import { AgentSettings } from "./library.tsx";
 import { opie } from "./opie.generated.ts";
 import styles from "./picker.module.css";
@@ -83,10 +84,7 @@ function NewChat({ Native, props, picker }: Wrapper & { picker: ModelPickerProps
 	// Do not offer the default Antigravity setting before the person's own preference has loaded.
 	const [library] = usePreference(Library);
 	const ready = useHeld(MyPreferences, { key: Library.name }, ["current"]).kind === "ready";
-	const agents = useMemo(
-		() => (ready ? [{ profile: opie, antigravity: library.opieAgy }, ...library.roles] : []),
-		[ready, library],
-	);
+	const agents = useMemo(() => (ready ? rolesFor(library, opie) : []), [ready, library]);
 	// A model command outside this picker also changes the native choice. Never keep a stale role attached.
 	const pick = picked && picked.choice === picker.value ? picked : undefined;
 	const send: ComposerProps["send"] = async (parts, how, ctx, handOver) => {
@@ -115,7 +113,7 @@ function NewChat({ Native, props, picker }: Wrapper & { picker: ModelPickerProps
 		await makeIn(
 			created,
 			SelectionKind,
-			{ name: agent.antigravity ? `${name} · Antigravity` : name, input: agent },
+			{ name: [name, ...enabled(agent).map((d) => d.label)].join(" · "), input: agent },
 			ctx,
 		);
 		handOver(created);

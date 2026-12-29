@@ -1,12 +1,13 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
-import { Library, Selection, SelectionKind } from "./contract.ts";
+import { Library, Selection, SelectionKind, upgradeSelection } from "./contract.ts";
 import { opie } from "./opie.generated.ts";
 import { named } from "./plugin.ts";
 
 const snapshot = named.thingValue(SelectionKind, "snapshot", {
-	version: 1,
+	version: 2,
+	migrate: upgradeSelection,
 	schema: Selection,
 	empty: { profile: opie, antigravity: false },
 });
@@ -14,6 +15,7 @@ export default defineFacet((host, self) => {
 	self.contribute(Preferences, [Library]);
 	thingServer(host, SelectionKind, {
 		values: [snapshot],
+		accepts: { 1: { state: { selection: ({ profile, antigravity }) => ({ profile, antigravity }) } } },
 		making: async ({ thing, input }, ctx) => {
 			await snapshot.start(thing, input, ctx);
 		},

@@ -67,6 +67,7 @@ test("Opie starts with its own role, main tool and high reasoning; no foreign AC
 		assert.match(a.raw, /Check the worker/);
 		assert.match(a.raw, /You are Opie, the coordinator/);
 		assert.match(JSON.stringify(a.tools), /agy_delegate/);
+		assert.doesNotMatch(JSON.stringify(a.tools), /muse_delegate/);
 		assert.match(b!.raw, /Worker unavailable here/);
 		// Switching back to the same underlying model must not carry over the agent's tools or instructions.
 		await page.open(start);
@@ -89,13 +90,94 @@ test("Opie starts with its own role, main tool and high reasoning; no foreign AC
 		const plain = provider.requests.find((req) => req.raw.includes("Plain model please."));
 		assert.equal(plain?.reasoning_effort, "low");
 		assert.doesNotMatch(plain.raw, /You are Opie, the coordinator/);
-		assert.doesNotMatch(JSON.stringify(plain.tools), /agy_delegate/);
+		assert.doesNotMatch(JSON.stringify(plain.tools), /agy_delegate|muse_delegate/);
 	} catch (error) {
 		console.log(
 			await browser.evaluate("document.body.innerText.slice(-700)"),
 			provider.requests.map((r) => r.raw.slice(-600)),
 		);
 		throw error;
+	} finally {
+		provider.close();
+		await page.close(BACKGROUND_CONTEXT);
+	}
+});
+
+test("imported role delegates to Muse independently of Opie and keeps its own primary model", async () => {
+	const provider = await standInProvider({
+		models: [
+			{ id: "primary-demo", reasoning: true, thinking: "low" },
+			{ id: "claude-opus-5-6", reasoning: true, thinking: "high" },
+		],
+		answer: "review-complete",
+	});
+	const page = await openPage(
+		{
+			plugins: plugins("named-agents"),
+			viewport: { width: 1280, height: 850, phone: false },
+			as: async (server) => ({ kind: "person", person: await ownerOf(server), name: "Owner" }),
+		},
+		BACKGROUND_CONTEXT,
+	);
+	const { server, browser } = page;
+	try {
+		await provider.addTo(server);
+		const start = `/w/${await piOf(server)}?app=pi.coding.app`;
+		await page.open(start);
+		await browser.settled("[data-agent-picker]");
+		await browser.click("[data-agent-picker]");
+		await browser.settled("[data-agent-manage]");
+		await browser.click("[data-agent-manage]");
+		const opie = "[data-agent-settings-id=opie]";
+		await browser.settled(`${opie} [data-worker=muse]`);
+		await browser.click(`${opie} [data-worker=muse]`);
+		await browser.wait(`document.querySelector('${opie} [data-worker=muse]:checked:enabled')`);
+		const role = {
+			id: "reviewer",
+			description: "An editor",
+			model: "primary-demo",
+			provider: "mock",
+			thinking: "low",
+			revision: "a",
+			instructions: "You are the reviewer.",
+		};
+		await browser.evaluate(
+			`(()=>{const input=document.querySelector('[data-agent-settings] input[type=file]'); const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(${JSON.stringify(role)})],'test.json',{type:'application/json'})); input.files=dt.files; input.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+		);
+		await browser.wait(`document.body.innerText.includes('Add Reviewer')`);
+		await browser.evaluate(
+			`Array.from(document.querySelectorAll('[data-agent-settings] button')).find(b=>b.innerText.includes('Add Reviewer')).click()`,
+		);
+		const reviewer = "[data-agent-settings-id=reviewer]";
+		await browser.settled(`${reviewer} [data-worker=muse]`);
+		assert.equal(await browser.evaluate(`document.querySelectorAll('${reviewer} :checked').length`), 0);
+		await browser.click(`${reviewer} [data-worker=muse]`);
+		await browser.wait(`document.querySelector('${reviewer} [data-worker=muse]:checked:enabled')`);
+		for (const id of ["reviewer", "opie"]) {
+			await page.open(start);
+			await browser.settled("[data-agent-picker]");
+			await browser.click("[data-agent-picker]");
+			await browser.settled(`[data-agent-id=${id}]`);
+			await browser.click(`[data-agent-id=${id}]`);
+			await browser.type("[data-message]", `hello ${id}`);
+			await browser.click("[data-composer-send]");
+			await browser.wait(`document.body.innerText.includes('review-complete')`);
+			const req = provider.requests.at(-1)!;
+			assert.match(req.raw, new RegExp(`hello ${id}`));
+			assert.match(JSON.stringify(req.tools), /muse_delegate/);
+			if (id === "reviewer") {
+				assert.equal(req.model, "primary-demo");
+				assert.equal(req.reasoning_effort, "low");
+				assert.match(req.raw, /You are the reviewer/);
+				assert.doesNotMatch(JSON.stringify(req.tools), /agy_delegate/);
+			} else {
+				assert.equal(req.model, "claude-opus-5-6");
+				assert.match(JSON.stringify(req.tools), /agy_delegate/);
+			}
+		}
+	} catch (e) {
+		console.log(await browser.evaluate("document.body.innerText.slice(-750)"));
+		throw e;
 	} finally {
 		provider.close();
 		await page.close(BACKGROUND_CONTEXT);

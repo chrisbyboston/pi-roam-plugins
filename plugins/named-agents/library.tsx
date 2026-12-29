@@ -4,7 +4,8 @@ import { ErrorLine, useAction } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useState } from "react";
 import { title } from "./choices.ts";
-import { Library, Profile, type Selection } from "./contract.ts";
+import { Library, Profile, rolesFor, type Selection } from "./contract.ts";
+import { type Delegate, delegates } from "./delegates.ts";
 import { opie } from "./opie.generated.ts";
 import styles from "./picker.module.css";
 
@@ -13,17 +14,15 @@ export function AgentSettings() {
 	const { pending, error, run } = useAction();
 	const [preview, setPreview] = useState<Profile>();
 	const [issue, setIssue] = useState<string>();
-	const roles = [{ profile: opie, antigravity: library.opieAgy }, ...library.roles];
-	const update = (item: Selection, on: boolean) =>
+	const roles = rolesFor(library, opie);
+	const update = (item: Selection, key: Delegate["key"], on: boolean) =>
 		void run((ctx) =>
 			save(
 				item.profile.id === opie.id
-					? { ...library, opieAgy: on }
+					? { ...library, [key === "antigravity" ? "opieAgy" : "opieMuse"]: on }
 					: {
 							...library,
-							roles: library.roles.map((r) =>
-								r.profile.id === item.profile.id ? { ...r, antigravity: on } : r,
-							),
+							roles: library.roles.map((r) => (r.profile.id === item.profile.id ? { ...r, [key]: on } : r)),
 						},
 				ctx,
 			),
@@ -49,11 +48,11 @@ export function AgentSettings() {
 		<div className={styles.stack} data-agent-settings="">
 			<div>Pick an agent in the new chat model menu. Changes here apply to future chats only.</div>
 			<div className={styles.hint}>
-				Antigravity uses the machine’s agy login and permissions. It can run commands and edit files. Explicit
-				approval requests are declined.
+				Workers use their own CLI login and permissions on the working machine. They can edit files and run
+				commands. Explicit approvals are declined. Muse Code requires a subscription (muse login).
 			</div>
 			{roles.map((r) => (
-				<section className={styles.role} key={r.profile.id}>
+				<section className={styles.role} data-agent-settings-id={r.profile.id} key={r.profile.id}>
 					<strong>{title(r.profile.id)}</strong>
 					<span className={styles.hint}>
 						{r.profile.model} · {r.profile.thinking}
@@ -63,15 +62,18 @@ export function AgentSettings() {
 						<pre>{r.profile.instructions}</pre>
 					</details>
 					<div className={styles.actions}>
-						<label>
-							<input
-								type="checkbox"
-								disabled={pending}
-								checked={r.antigravity}
-								onChange={(e) => update(r, e.target.checked)}
-							/>{" "}
-							Antigravity
-						</label>
+						{delegates.map(({ key, label }) => (
+							<label key={key}>
+								<input
+									type="checkbox"
+									data-worker={key}
+									disabled={pending}
+									checked={r[key] ?? false}
+									onChange={(e) => update(r, key, e.target.checked)}
+								/>{" "}
+								{label}
+							</label>
+						))}
 						{r.profile.id !== opie.id ? (
 							<Button
 								density="compact"

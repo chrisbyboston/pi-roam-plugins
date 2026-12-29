@@ -1,6 +1,7 @@
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import type { Selection } from "./contract.ts";
+import { enabled } from "./delegates.ts";
 
 export function title(id: string) {
 	return id
@@ -36,6 +37,7 @@ export function options(
 	}
 	for (const agent of agents) {
 		const p = agent.profile;
+		const workers = enabled(agent);
 		const matching = all.filter((o) => o.model.model === p.model && o.model.thinkingLevels.includes(p.thinking));
 		const exact = matching.filter((o) => o.row.providerName.toLowerCase() === p.provider.toLowerCase());
 		// An alternate provider must be named explicitly in the row; never silently resolve to it.
@@ -45,14 +47,16 @@ export function options(
 				o.model.name,
 				p.thinking,
 				...(exact.length === 1 ? [] : [o.row.name]),
-				...(agent.antigravity ? ["agy"] : []),
+				...workers.map((d) => d.cli),
 			].join(" · ");
 			presets.push({
 				...o,
 				key: `agent:${p.id}:${o.key}`,
 				label,
 				hint,
-				words: `${p.id} ${label} ${p.description} ${hint} ${o.words}`.toLowerCase(),
+				words: `${p.id} ${label} ${p.description} ${hint} ${workers
+					.map((d) => d.label)
+					.join(" ")} ${o.words}`.toLowerCase(),
 				agent,
 			});
 		}

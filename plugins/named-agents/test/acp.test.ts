@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
-import { runAgy } from "../acp.ts";
+import { runAcp } from "../acp.ts";
 
 const cwd = "/work/a folder";
 const prompt = "line 1\nline 2";
@@ -22,7 +22,8 @@ async function machine(resume?: string) {
 	const exit = Promise.withResolvers<number>();
 	let closed = 0;
 	let options!: MachineProcessOptions;
-	const result = runAgy({
+	const result = runAcp({
+		cli: "agy",
 		cwd,
 		prompt,
 		signal: abort.signal,
@@ -170,7 +171,7 @@ test("abort, exit, lost machine and timeout all settle without a prompt response
 test("abort while starting settles immediately and closes a late process without sending a prompt", async () => {
 	const abort = new AbortController();
 	const starting = Promise.withResolvers<MachineProcess>();
-	const result = runAgy({ cwd, prompt, signal: abort.signal, start: () => starting.promise });
+	const result = runAcp({ cli: "agy", cwd, prompt, signal: abort.signal, start: () => starting.promise });
 	abort.abort();
 	await assert.rejects(result, { name: "AbortError" });
 	let closed = false;
@@ -184,4 +185,163 @@ test("abort while starting settles immediately and closes a late process without
 	});
 	await Promise.resolve();
 	assert.ok(closed);
+});
+
+const allowed = JSON.stringify({ reason: null, allowance: { tier: "maximum" } });
+function meter(opts: MachineProcessOptions, raw = allowed, code = 0): MachineProcess {
+	assert.deepEqual(opts.argv, ["muse", "usage", "--json"]);
+	assert.equal(opts.env?.META_API_KEY, "");
+	opts.onStdout(encode(raw));
+	return {
+		write: () => assert.fail("prompt sent to billing check"),
+		closeStdin() {},
+		close() {},
+		exited: Promise.resolve(code),
+	};
+}
+
+test("Muse refuses API keys, missing login and unknown billing before opening ACP", async () => {
+	for (const [raw, code] of [
+		[allowed, 1],
+		["", 1],
+		["not json", 0],
+		['{"allowance":null,"reason":"api_key"}', 0],
+		['{"allowance":{"tier":"maximum"},"reason":"api_key"}', 0],
+		['{"allowance":{}}', 0],
+		['{"allowance":true}', 0],
+		[allowed + " ".repeat(65536), 0],
+		["{}", 0],
+	] as const) {
+		let count = 0;
+		await assert.rejects(
+			runAcp({
+				cli: "muse",
+				cwd,
+				prompt,
+				signal: new AbortController().signal,
+				start: async (opts) => {
+					count++;
+					return meter(opts, raw, code);
+				},
+			}),
+			/muse login/,
+		);
+		assert.equal(count, 1);
+	}
+});
+
+test("Muse starts and resumes via its CLI only after subscription verification, with explicit images", async () => {
+	const image = { type: "image", mimeType: "image/png", data: "AA==" } as const;
+	for (const resume of [undefined, sessionId]) {
+		const writes: Record<string, unknown>[] = [];
+		let count = 0;
+		const result = await runAcp({
+			cli: "muse",
+			cwd,
+			prompt,
+			images: [image],
+			sessionId: resume,
+			signal: new AbortController().signal,
+			start: async (opts) => {
+				if (!count++) return meter(opts);
+				assert.deepEqual(opts.argv, ["muse", "acp", "--provider", "meta"]);
+				assert.equal(opts.env?.META_API_KEY, "");
+				return {
+					exited: new Promise<number>(() => {}),
+					close() {},
+					closeStdin() {},
+					write(data) {
+						const msg = JSON.parse(String(data));
+						writes.push(msg);
+						const reply =
+							msg.id === 1
+								? frame({
+										id: 1,
+										result: {
+											protocolVersion: 1,
+											agentCapabilities: { promptCapabilities: { image: true } },
+										},
+									})
+								: msg.id === 2
+									? frame({ id: 2, result: resume ? {} : { sessionId } })
+									: frame(update(text("done"))) + frame(end);
+						queueMicrotask(() => opts.onStdout(encode(reply)));
+					},
+				};
+			},
+		});
+		assert.equal(result.answer, "done");
+		assert.equal(result.sessionId, sessionId);
+		assert.deepEqual(
+			writes.map((w) => w.method),
+			["initialize", resume ? "session/resume" : "session/new", "session/prompt"],
+		);
+		assert.deepEqual(writes[2]?.params, { sessionId, prompt: [{ type: "text", text: prompt }, image] });
+	}
+});
+
+test("a cancelled or timed-out subscription check never starts Muse ACP, even after a late success", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	for (const mode of ["late", "timeout", "abort"]) {
+		const abort = new AbortController();
+		const starting = Promise.withResolvers<MachineProcess>();
+		const exit = Promise.withResolvers<number>();
+		const ready = Promise.withResolvers<void>();
+		let calls = 0,
+			closed = 0;
+		const task = runAcp({
+			cli: "muse",
+			cwd,
+			prompt,
+			signal: abort.signal,
+			start: async (opts) => {
+				calls++;
+				const child = {
+					...meter(opts),
+					exited: exit.promise,
+					closeStdin: () => ready.resolve(),
+					close() {
+						closed++;
+					},
+				};
+				if (mode !== "late") starting.resolve(child);
+				else ready.promise.then(() => starting.resolve(child));
+				return starting.promise;
+			},
+		});
+		if (mode !== "late") await ready.promise;
+		if (mode === "abort") abort.abort();
+		else t.mock.timers.tick(30000);
+		await assert.rejects(task, mode === "abort" ? { name: "AbortError" } : /muse login/);
+		ready.resolve();
+		exit.resolve(0);
+		await starting.promise;
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		assert.equal(closed, 1);
+		assert.equal(calls, 1);
+	}
+});
+
+test("a CLI lacking image support gets neither session nor prompt", async () => {
+	const writes: string[] = [];
+	await assert.rejects(
+		runAcp({
+			cli: "agy",
+			cwd,
+			prompt,
+			images: [{ type: "image", data: "AA==", mimeType: "image/png" }],
+			signal: new AbortController().signal,
+			start: async (opts) => ({
+				exited: new Promise<number>(() => {}),
+				close() {},
+				closeStdin() {},
+				write(data) {
+					writes.push(JSON.parse(String(data)).method);
+					queueMicrotask(() => opts.onStdout(encode(frame({ id: 1, result: { protocolVersion: 1 } }))));
+				},
+			}),
+		}),
+		/does not support images/,
+	);
+	assert.deepEqual(writes, ["initialize"]);
 });

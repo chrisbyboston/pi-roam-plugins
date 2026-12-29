@@ -44,3 +44,24 @@ test("shortlist limits raw models but not presets, keeps chosen model, and falls
 	const unsupported = { ...row, models: row.models.map((m) => ({ ...m, thinkingLevels: ["low" as const] })) };
 	assert.equal(options([unsupported], agents, [], null).length, 2);
 });
+
+test("the worker combinations are independent of the selected primary", () => {
+	const roles = [false, true].flatMap((antigravity) =>
+		[false, true].map((muse) => ({
+			profile: { ...opie, id: `demo-${Number(antigravity)}${Number(muse)}`, description: "A contributor" },
+			antigravity,
+			muse,
+		})),
+	);
+	const entries = options([row], roles, [], null).filter((o) => o.agent);
+	assert.equal(entries.length, 4);
+	assert.ok(entries.every((e) => e.model.model === opie.model && e.row.provider === provider));
+	assert.deepEqual(
+		filterOptions(entries, "muse").map((o) => o.label),
+		["Demo 01", "Demo 11"],
+	);
+	assert.deepEqual(
+		filterOptions(entries, "antigravity muse").map((o) => o.label),
+		["Demo 11"],
+	);
+});

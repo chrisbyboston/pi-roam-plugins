@@ -1,6 +1,9 @@
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
+import type { Delegate } from "./delegates.ts";
 
 type Input = {
+	cli: Delegate["cli"];
+	images?: readonly ImageBlock[];
 	start: (options: MachineProcessOptions) => Promise<MachineProcess>;
 	cwd: string;
 	prompt: string;
@@ -9,6 +12,7 @@ type Input = {
 	onProgress?: (text: string) => void;
 };
 
+export type ImageBlock = { type: "image"; data: string; mimeType: string };
 type Turn = { sessionId: string; answer: string; stopReason: string; activity: string[] };
 type Packet = Record<string, unknown>;
 
@@ -21,8 +25,8 @@ function summary(value: unknown): string {
 }
 
 // One process, one outstanding client request at a time. Server request IDs are independent.
-export async function runAgy(input: Input): Promise<Turn> {
-	const { signal, cwd, prompt } = input;
+export async function runAcp(input: Input): Promise<Turn> {
+	const { signal, cwd, prompt, cli } = input;
 	signal.throwIfAborted();
 	const turn = Promise.withResolvers<Turn>();
 	const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -44,7 +48,7 @@ export async function runAgy(input: Input): Promise<Turn> {
 	}
 
 	function send(packet: Packet) {
-		if (!process) throw new Error("agy sent an unexpected message before initialization");
+		if (!process) throw new Error(`${cli} sent an unexpected message before initialization`);
 		process.write(`${JSON.stringify({ jsonrpc: "2.0", ...packet })}\n`);
 	}
 
@@ -68,7 +72,7 @@ export async function runAgy(input: Input): Promise<Turn> {
 			const content = object(update.content);
 			if (content.type !== "text" || typeof content.text !== "string") return;
 			answer += content.text;
-			if (answer.length > 1_000_000) throw new Error("agy answer too large");
+			if (answer.length > 1_000_000) throw new Error(`${cli} answer too large`);
 		} else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
 			const id = summary(update.toolCallId);
 			const title = summary(update.title) || titles.get(id) || summary(update.kind) || "Tool";
@@ -81,7 +85,7 @@ export async function runAgy(input: Input): Promise<Turn> {
 
 	function receive(packet: Packet) {
 		const { method, id } = packet;
-		if (packet.jsonrpc !== "2.0") throw new Error("Invalid agy ACP message");
+		if (packet.jsonrpc !== "2.0") throw new Error(`Invalid ${cli} ACP message`);
 		if (typeof method === "string") {
 			const params = object(packet.params);
 			if (method === "session/request_permission") {
@@ -96,11 +100,13 @@ export async function runAgy(input: Input): Promise<Turn> {
 			return;
 		}
 
-		if (id !== requestId || !pending) throw new Error("Unexpected agy response ID");
-		if (packet.error) throw new Error(`agy: ${summary(object(packet.error).message) || "ACP request failed"}`);
+		if (id !== requestId || !pending) throw new Error(`Unexpected ${cli} response ID`);
+		if (packet.error) throw new Error(`${cli}: ${summary(object(packet.error).message) || "ACP request failed"}`);
 		const result = object(packet.result);
 		if (pending === "initialize") {
-			if (result.protocolVersion !== 1) throw new Error("Unsupported agy ACP version");
+			if (input.images?.length && object(object(result.agentCapabilities).promptCapabilities).image !== true)
+				throw new Error(`${cli} does not support images`);
+			if (result.protocolVersion !== 1) throw new Error(`Unsupported ${cli} ACP version`);
 			const options = { cwd, mcpServers: [] };
 			if (sessionId === undefined) call("session/new", options);
 			else call("session/resume", { ...options, sessionId });
@@ -111,12 +117,12 @@ export async function runAgy(input: Input): Promise<Turn> {
 				sessionId.length > 512 ||
 				(result.sessionId !== undefined && result.sessionId !== sessionId)
 			) {
-				throw new Error("Invalid agy session ID");
+				throw new Error(`Invalid ${cli} session ID`);
 			}
-			call("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
+			call("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }, ...(input.images ?? [])] });
 		} else {
 			const stopReason = summary(result.stopReason);
-			if (!stopReason || !sessionId) throw new Error("Missing agy stop reason");
+			if (!stopReason || !sessionId) throw new Error(`Missing ${cli} stop reason`);
 			done = true;
 			turn.resolve({ sessionId, answer, stopReason, activity });
 		}
@@ -126,7 +132,7 @@ export async function runAgy(input: Input): Promise<Turn> {
 		if (done) return;
 		try {
 			bytes += chunk.byteLength;
-			if (bytes > 8 * 1024 * 1024) throw new Error("agy output too large");
+			if (bytes > 8 * 1024 * 1024) throw new Error(`${cli} output too large`);
 			const lines = decoder.decode(chunk, { stream: true }).split("\n");
 			lines[0] = partial + lines[0];
 			partial = lines.pop() ?? "";
@@ -135,18 +141,17 @@ export async function runAgy(input: Input): Promise<Turn> {
 				if (line.trim()) receive(object(JSON.parse(line)));
 			}
 		} catch (error) {
-			fail(error instanceof SyntaxError ? new Error("Invalid agy ACP JSON") : error);
+			fail(error instanceof SyntaxError ? new Error(`Invalid ${cli} ACP JSON`) : error);
 		}
 	}
 
 	const abort = () => fail(signal.reason);
 	signal.addEventListener("abort", abort, { once: true });
-	const timeout = setTimeout(() => fail(new Error("agy timed out after 10 minutes")), 600_000);
+	const timeout = setTimeout(() => fail(new Error(`${cli} timed out after 10 minutes`)), 600_000);
 	try {
-		input
-			.start({ argv: ["agy", "acp"], onStdout })
+		(cli === "muse" ? startMuse(input, onStdout) : input.start({ argv: ["agy", "acp"], onStdout }))
 			.then((child) => {
-				child.exited.then((code) => fail(new Error(`agy exited early (${code})`)), fail);
+				child.exited.then((code) => fail(new Error(`${cli} exited early (${code})`)), fail);
 				// Machine start can complete after an abort or timeout.
 				if (done) return child.close();
 				process = child;
@@ -159,4 +164,70 @@ export async function runAgy(input: Input): Promise<Turn> {
 		signal.removeEventListener("abort", abort);
 		process?.close();
 	}
+}
+
+// On machines without Palm's wrapper, also refuse an inherited or saved pay-as-you-go key.
+async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout"]) {
+	const env = { META_API_KEY: "" };
+	const decoder = new TextDecoder("utf-8", { fatal: true });
+	let raw = "";
+	let overflow = false;
+	const stopped = Promise.withResolvers<never>();
+	const stop = () => stopped.reject(new Error("Muse subscription check interrupted"));
+	const timeout = setTimeout(stop, 30000);
+	input.signal.addEventListener("abort", stop, { once: true });
+	let check: MachineProcess | undefined;
+	let finished = false;
+	try {
+		const starting = input
+			.start({
+				argv: ["muse", "usage", "--json"],
+				env,
+				onStdout(chunk) {
+					if (overflow) return;
+					if (chunk.byteLength > 65536 || raw.length > 65536) {
+						overflow = true;
+						stop();
+						return;
+					}
+					try {
+						raw += decoder.decode(chunk, { stream: true });
+					} catch {
+						overflow = true;
+						stop();
+					}
+				},
+			})
+			.then((child) => {
+				// A remote machine may finish starting after the check has already timed out.
+				child.exited.catch(() => {});
+				if (finished) child.close();
+				else check = child;
+				return child;
+			});
+		const child = await Promise.race([starting, stopped.promise]);
+		child.closeStdin();
+		const code = await Promise.race([child.exited, stopped.promise]);
+		const status = object(JSON.parse(raw + decoder.decode()));
+		if (
+			overflow ||
+			raw.length > 65536 ||
+			code !== 0 ||
+			status.reason ||
+			!Object.keys(object(status.allowance)).length
+		)
+			throw new Error();
+	} catch {
+		input.signal.throwIfAborted();
+		throw new Error(
+			"Muse Code needs a verified subscription. Check that Muse is installed, then run `muse login` and `muse usage` on the working machine. No API fallback.",
+		);
+	} finally {
+		finished = true;
+		clearTimeout(timeout);
+		input.signal.removeEventListener("abort", stop);
+		check?.close();
+	}
+	input.signal.throwIfAborted();
+	return input.start({ argv: ["muse", "acp", "--provider", "meta"], env, onStdout });
 }

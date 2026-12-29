@@ -4,9 +4,16 @@ In **Coding → New session**, open the model menu. Type to filter agents and mo
 
 Use the normal Send button. You can switch before sending without losing your draft, attachments, or working folder. The session gets a snapshot of the role before the first message is handed over. Each chat starts fresh with no extra memory. Start another chat to change roles.
 
-Opie uses Claude Opus 5.6 High. With Antigravity enabled the main agent gets `agy_delegate` for whole tasks using the signed-in `agy acp` on the working machine. It requires the CLI on PATH, Work access and enabled coding tools. **Native agy settings apply**: it can execute commands or edit files without asking. The plugin cancels explicit approval requests. Do not use this as a read-only sandbox. The Pi model and the worker have separate usage limits.
+## ACP workers
 
-Ask: “Use an Antigravity worker to explain this project’s entry point. Don’t edit files. Verify the answer yourself.” Each tool call waits up to ten minutes. Use Stop to interrupt. The tool result includes the ACP session ID, recent activity and answer. A follow-up may reuse a worker in the same session and folder while the Pi worker remains loaded. A restart loses that mapping, not the chat. No scheduled jobs or permanent background agents.
+In **Manage agents…** (or **Preferences → Named agents**), choose Antigravity, Muse Code, both, or neither for each role. The agent’s own model and thinking level stay in charge. Only the main agent in a new named chat gets the selected tools. Existing chats keep their original selection. Opie starts with Antigravity; Muse is opt-in for everyone.
+
+- **Antigravity** (`agy_delegate`) runs `agy acp` with the working machine’s Google login.
+- **Muse Code** (`muse_delegate`) runs the official `muse acp --provider meta`, using the model configured in Muse. Run `muse login` and `muse usage` as the working machine’s user first. The plugin clears `META_API_KEY` for these processes and requires a subscription allowance from `muse usage --json` before starting ACP. It never requests the Meta provider credential from Pi or retries with an API key.
+
+Both require the CLI on PATH, Work access and enabled coding tools. Workers receive only the delegated assignment, optional `imagePaths` (up to four PNG, JPEG or WebP files on that machine, 8 MiB total), and their own session context. They do not inherit the chat. **Native CLI settings apply**: workers may run commands and edit files without asking. The plugin declines explicit approval requests. This is not a read-only sandbox. Each worker has separate usage limits from the primary model.
+
+Ask: “Have Muse Code review the project entry point without editing files, then verify its findings.” Stop interrupts the call. Calls time out after ten minutes. Results include the answer, stop reason, recent activity and ACP session ID. Follow up through the same tool in the same chat, machine and folder. A worker restart loses that mapping, not the chat.
 
 ## Bring a Dispatch role
 
@@ -16,4 +23,4 @@ Run the exporter on a trusted Markdown-only definition, pointing `DISPATCH_RUNNE
 DISPATCH_RUNNER=/path/to/dispatch/packages/runner/dist/index.js node export-agent.mjs /path/to/agents-app my-agent > /tmp/my-agent.json
 ```
 
-Select **Manage agents…** in the picker (or **Preferences → Named agents**). Import the JSON once, reviewing inherited instructions before adding it. Antigravity is optional per role and off by default for imports. Removing a role does not change existing chats. The role is copied into the new chat, visible to people with access. This does not install Dispatch extensions, tools, credentials, schedules or environments. Roles with `agent.ts` are not supported. The example comes from `agents/opie/agent.md` and can be exported the same way.
+Select **Manage agents…** in the picker (or **Preferences → Named agents**). Import the JSON once, reviewing inherited instructions before adding it. Both workers are off by default for imports. Removing a role does not change existing chats. The role is copied into the new chat, visible to people with access. This does not install Dispatch extensions, tools, credentials, schedules or environments. Roles with `agent.ts` are not supported. The example comes from `agents/opie/agent.md` and can be exported the same way.

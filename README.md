@@ -26,7 +26,7 @@ Or copy/link it into your Pi's plugin root (`~/.config/pi/plugins/` or `~/.confi
 
 ## Plugins
 
-- **[`named-agents`](plugins/named-agents/)** (`chrisbyboston.named-agents`) — Start a fresh Coding chat with Opie or an exported Dispatch role. Optionally delegate whole tasks to Antigravity over ACP.
+- **[`named-agents`](plugins/named-agents/)** (`chrisbyboston.named-agents`) — Start a fresh Coding chat with Opie or an exported Dispatch role. Optionally delegate whole tasks to Antigravity and Muse Code over ACP.
 
 - **[`answer-actions`](plugins/answer-actions/)** (`chrisbyboston.answer-actions`) — Owns the single `AnswerFoot` replacement and exposes the `AnswerActions` registry so multiple plugins can add buttons beside **Copy** without conflicting.
 - **[`fork-chat`](plugins/fork-chat/)** (`chrisbyboston.fork-chat`) — Registers a fork icon (`CallSplitIcon`) with `answer-actions` to create a new chat named `<Original Name> (1)` (incrementing `(2)`, `(3)`, etc.) with the history copied up to that answer.
