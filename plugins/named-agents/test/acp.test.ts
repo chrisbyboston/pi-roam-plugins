@@ -489,3 +489,56 @@ test("AGY pin: do not send a prompt when settings are unavailable or not confirm
 		assert.equal(m.closed(), 1);
 	}
 });
+
+test("Muse closes and returns ACP before optional usage reporting, including an empty reset window", async () => {
+	const empty = JSON.stringify({ schemaVersion: 1, reason: "server_sent_no_usage", allowance: null });
+	for (const post of [allowed, empty, "not json"]) {
+		let meters = 0;
+		let closed = 0;
+		let reported: unknown;
+		let reporting: Promise<void> | undefined;
+		const result = await runAcp({
+			cli: "muse",
+			cwd,
+			prompt,
+			signal: new AbortController().signal,
+			onUsage: async (usage) => {
+				reported = usage;
+			},
+			onUsageTask: (task) => {
+				reporting = task;
+			},
+			start: async (opts) => {
+				if (opts.argv?.[1] === "usage") {
+					meters++;
+					if (meters === 2) assert.equal(closed, 1, "ACP must close before the post-turn meter");
+					return meter(opts, meters === 1 ? allowed : post, meters === 1 || post !== "not json" ? 0 : 1);
+				}
+				return {
+					exited: new Promise<number>(() => {}),
+					close() {
+						closed++;
+					},
+					closeStdin() {},
+					write(data) {
+						const msg = JSON.parse(String(data));
+						const reply =
+							msg.id === 1
+								? frame({ id: 1, result: { protocolVersion: 1 } })
+								: msg.id === 2
+									? frame({ id: 2, result: { sessionId } })
+									: frame(update(text("done"))) + frame(end);
+						queueMicrotask(() => opts.onStdout(encode(reply)));
+					},
+				};
+			},
+		});
+		assert.equal(result.answer, "done");
+		assert.ok(reporting);
+		await reporting;
+		assert.equal(meters, 2);
+		assert.equal(closed, 1);
+		if (post === "not json") assert.equal(reported, undefined);
+		else assert.deepEqual(reported, JSON.parse(post));
+	}
+});
