@@ -237,6 +237,10 @@
 	border-top: 1px solid var(--semantic-color-border-subtle, color-mix(in srgb, currentColor 10%, transparent));
 }
 
+.subSection[data-provider-usage-linked] {
+	gap: 10px;
+}
+
 .subHeading {
 	font-size: 11px;
 	font-weight: 600;

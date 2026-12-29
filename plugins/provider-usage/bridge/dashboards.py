@@ -1,4 +1,4 @@
-"""Read AI Studio in a dedicated local CUA Linux desktop, never the host browser.
+"""Read AI Studio and Refuseless Billing in a dedicated local CUA Linux desktop, never the host browser.
 
 Called by cua sb exec. Only normalized amounts/status leave the guest. The
 signed-in profile, accessibility tree and any error details remain here.
@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 PROFILE = Path('/home/cua/.config/chromium')
 BITWARDEN = Path('/usr/share/chromium/extensions/bitwarden')
+REFUSELESS = 'https://refuseless.com/console/billing'
 STUDIO = 'https://aistudio.google.com/'
 PACIFIC = ZoneInfo('America/Los_Angeles')
 
@@ -53,6 +54,38 @@ def monthly(values, now):
         first = datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=PACIFIC)
         reset = int(first.timestamp() * 1000)
     return {'spentCents': used, 'capCents': cap, 'resetsAt': reset}
+
+
+def refuseless_balance(values, buttons, email):
+    # The sidebar also has a Balance. Use the USD amount in the Billing section only.
+    accounts = [b.casefold() for b in buttons if b.casefold().startswith('account menu, ')]
+    if accounts != ['account menu, ' + email.casefold()]:
+        raise ValueError('Unverified Refuseless account')
+    if values.count('Available balance') != 1:
+        raise ValueError('Missing or ambiguous available balance')
+    section = values[values.index('Available balance') + 1:]
+    if 'Auto-refill' in section:
+        section = section[:section.index('Auto-refill')]
+    raw = section[0]
+    if raw.endswith(' USD'):
+        raw = raw[:-4]
+    elif section[1:2] != ['USD']:
+        raise ValueError('Missing currency')
+    result = {'balanceCents': cents(raw)}
+    if section.count('This month') == 1:
+        try:
+            result['monthCents'] = cents(section[section.index('This month') + 1])
+        except (ValueError, IndexError):
+            pass
+    return result
+
+
+def signing_in(url, expected):
+    location = urlsplit(url)
+    if location.hostname == 'accounts.google.com':
+        return True
+    return (expected == REFUSELESS and location.hostname == 'refuseless.com' and
+            location.path.rstrip('/') == '/login')
 
 
 def matches(actual, expected):
@@ -98,7 +131,7 @@ def fields(doc):
         role = node.getRoleName()
         if role in ('password text', 'entry'):
             continue
-        if role in ('push button', 'toggle button', 'link', 'menu button'):
+        if role in ('push button', 'toggle button', 'link', 'menu button', 'push button menu'):
             buttons.append(node.name.strip())
         # Chromium wraps the Spend heading in a label with a static text child.
         # Traverse container labels, counting the heading exactly once.
@@ -134,7 +167,7 @@ class SignIn(Exception):
 def read_page(desktop, url, email, parse):
     before = dict(frames(desktop))
     for frame in before.values():
-        if urlsplit(document(frame)[1]).hostname == 'accounts.google.com':
+        if signing_in(document(frame)[1], url):
             raise SignIn()  # Leave interactive sign-in alone, including on retry.
     subprocess.Popen(['/usr/bin/chromium', '--force-renderer-accessibility', '--lang=en-US',
                       '--password-store=gnome-libsecret', '--load-extension=' + str(BITWARDEN),
@@ -150,13 +183,13 @@ def read_page(desktop, url, email, parse):
                 if key in before:
                     continue
                 doc, current = document(frame)
-                if urlsplit(current).hostname == 'accounts.google.com':
+                if signing_in(current, url):
                     raise SignIn()
                 if doc is None or not matches(current, url):
                     continue
                 owned = frame
                 values, buttons = fields(doc)
-                if not account_matches(buttons, email):
+                if url != REFUSELESS and not account_matches(buttons, email):
                     continue
                 try:
                     result = parse(values, buttons)
@@ -172,15 +205,19 @@ def read_page(desktop, url, email, parse):
 
 def sample(cfg):
     import pyatspi
-    email, billing, project = (cfg[k] for k in ('email', 'billing', 'project'))
-    if not (re.fullmatch(r'[0-9A-F]{6}(-[0-9A-F]{6}){2}', billing) and
-            re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', project)):
-        raise ValueError('Invalid binding')
     if not (BITWARDEN / 'manifest.json').is_file() or Path('/etc/hostname').read_text().strip() != 'personal-provider-usage':
         raise ValueError('Not the configured Palm desktop')
     desktop = pyatspi.Registry.getDesktop(0)
     if any(app.name == 'gcr-prompter' and app.childCount for app in desktop):
         return {'status': 'keyring'}  # never interact with secret fields
+    if cfg.get('site') == 'refuseless':
+        email = cfg['email']
+        return read_page(desktop, REFUSELESS, email,
+                         lambda values, buttons: refuseless_balance(values, buttons, email))
+    email, billing, project = (cfg[k] for k in ('email', 'billing', 'project'))
+    if not (re.fullmatch(r'[0-9A-F]{6}(-[0-9A-F]{6}){2}', billing) and
+            re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', project)):
+        raise ValueError('Invalid binding')
     result = read_page(desktop, STUDIO + 'billing?billing=' + billing, email,
                        lambda values, buttons: balance(values, buttons, billing))
     result['monthly'] = None

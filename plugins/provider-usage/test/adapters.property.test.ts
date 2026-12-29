@@ -62,7 +62,10 @@ test("adapter registry maps supported and unsupported (providerType, method) pai
 
 	assert.equal(findAdapter("google", "api_key"), undefined);
 	assert.match(unsupportedReasonFor("google", "api_key"), /Gemini/i);
-	assert.match(unsupportedReasonFor("compatible", "api_key"), /compatible/i);
+	assert.match(unsupportedReasonFor("compatible", "api_key"), /custom endpoint/i);
+
+	assert.equal(findAdapter("google-ai-ultra", "oauth")?.id, "google-ai-ultra-oauth");
+	assert.equal(findAdapter("fireworks", "api_key")?.id, "fireworks-key");
 	assert.match(unsupportedReasonFor("radius", "oauth"), /Radius/i);
 });
 

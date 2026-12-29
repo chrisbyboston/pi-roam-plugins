@@ -7,6 +7,7 @@
 // - Also registers a `ServerCommands` command (`chrisbyboston.provider-usage.status`) on the Pi's private
 //   socket for diagnostics and CLI inspection.
 
+import { watch } from "node:fs";
 import {
 	type Admission,
 	type Admit,
@@ -34,11 +35,12 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { builtInModelProviders, CompatibleKind, ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { Gives, ServerCommands, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { googleAdapterFor } from "./adapters/google.ts";
-import { findAdapter, unsupportedReasonFor } from "./adapters/index.ts";
-import { readTestOrigins } from "./adapters/types.ts";
+import { adapterFor, unsupportedReasonFor } from "./adapters/index.ts";
+import { credentialOf, readTestOrigins } from "./adapters/types.ts";
 import { FRESH_TTL_MS, fingerprintToken, type ProviderDescriptor, UsageCache } from "./cache.ts";
 import { type ProviderQuota, ProviderUsage, USAGE_COMMAND, type UsageSnapshot } from "./contract.ts";
+import { readLinkedUsage } from "./linked.ts";
+import { onMuseReport, readMuseReport } from "./muse-report.ts";
 import { providerUsagePlugin } from "./plugin.ts";
 
 /** Background refresh cadence while at least one client holds `ProviderUsage`. */
@@ -155,6 +157,7 @@ async function readProviderQuota(
 	options: {
 		readonly force?: boolean;
 		readonly dataDir: string;
+		readonly linkedCache: UsageCache;
 		readonly testOrigins: Readonly<Record<string, string>>;
 	},
 ): Promise<ProviderQuota> {
@@ -187,10 +190,7 @@ async function readProviderQuota(
 			method: info.method,
 		};
 
-		const adapter =
-			info.providerType === "google" && info.method === "api_key"
-				? await googleAdapterFor(options.dataDir, item.thing)
-				: findAdapter(info.providerType, info.method);
+		const adapter = await adapterFor(options.dataDir, item.thing, info.providerType, info.method);
 		if (adapter === undefined) {
 			cache.delete(item.thing);
 			return unsupportedQuota(desc, unsupportedReasonFor(info.providerType, info.method));
@@ -220,7 +220,12 @@ async function readProviderQuota(
 			return unsupportedQuota(desc, "Server could not obtain Use access on this provider.");
 		}
 
-		return await cache.getOrFetch(desc, { force: options.force, scope: adapter.cacheScope }, async () => {
+		const signal = server.abortSignal ?? new AbortController().signal;
+		const primary = cache.getOrFetch(desc, { force: options.force, scope: adapter.cacheScope }, async () => {
+			// A local reader uses its own login, not the model provider credential.
+			if ("readLocal" in adapter) {
+				return { tokenFingerprint: adapter.cacheScope, result: await adapter.readLocal(signal) };
+			}
 			let authResult: Awaited<ReturnType<typeof usable.authorize>>;
 			try {
 				authResult = await usable.authorize({}, server);
@@ -247,8 +252,8 @@ async function readProviderQuota(
 				};
 			}
 
-			const apiKey = authResult.auth.apiKey;
-			if (!apiKey) {
+			const apiKey = credentialOf(authResult.auth);
+			if (apiKey === undefined) {
 				return {
 					tokenFingerprint: "",
 					result: {
@@ -261,7 +266,6 @@ async function readProviderQuota(
 
 			const tokenFingerprint = fingerprintToken(apiKey);
 			const cachedIdentity = cache.cachedIdentity(desc.provider, tokenFingerprint);
-			const signal = server.abortSignal ?? new AbortController().signal;
 			const result = await adapter.fetch({
 				providerType: desc.providerType,
 				method: desc.method,
@@ -273,6 +277,12 @@ async function readProviderQuota(
 
 			return { tokenFingerprint, result };
 		});
+		if (!("linked" in adapter) || !adapter.linked) return await primary;
+		const [quota, linkedUsage] = await Promise.all([
+			primary,
+			readLinkedUsage(adapter.linked, desc, options.linkedCache, options.dataDir, signal, options.force),
+		]);
+		return linkedUsage ? { ...quota, linkedUsage } : quota;
 	} finally {
 		ref.release();
 	}
@@ -301,10 +311,11 @@ async function collectSnapshot(
 	{ host, dataDir }: Pick<ServerRuntime, "host" | "dataDir">,
 	caller: AdmittedCaller,
 	workspace: WorkspaceId,
-	cache: UsageCache,
+	cache: { primary: UsageCache; linked: UsageCache },
 	options: { readonly provider?: ThingId; readonly force?: boolean },
 	context: Context,
 ): Promise<UsageSnapshot> {
+	await readMuseReport(cache.primary, dataDir);
 	const testOrigins = readTestOrigins();
 	return host.root(async (server) => {
 		const discovered = await discoverProviders(server, caller, workspace);
@@ -312,7 +323,12 @@ async function collectSnapshot(
 			discovered.map((item) => {
 				const shouldForce =
 					options.force === true && (options.provider === undefined || options.provider === item.thing);
-				return readProviderQuota(server, item, cache, { force: shouldForce, testOrigins, dataDir });
+				return readProviderQuota(server, item, cache.primary, {
+					force: shouldForce,
+					testOrigins,
+					dataDir,
+					linkedCache: cache.linked,
+				});
 			}),
 		);
 		// Supported providers first (sorted by providerName then name), unsupported last.
@@ -338,7 +354,7 @@ const INITIAL_SNAPSHOT: UsageSnapshot = {
 
 export default defineFacet((host) => {
 	// Shared across every caller and tab so concurrent viewers coalesce into a single upstream request.
-	const cache = new UsageCache();
+	const cache = { primary: new UsageCache(), linked: new UsageCache() };
 
 	host.serve(
 		ProviderUsage,
@@ -373,14 +389,33 @@ export default defineFacet((host) => {
 					const controller = new AbortController();
 					const bg = withAbortSignal(controller.signal, BACKGROUND_CONTEXT);
 					void runCollect({}, bg);
+					const update = () => void runCollect({}, bg);
+					const unreport = onMuseReport(runtime.value.dataDir, update);
+					const sync = () => void readMuseReport(cache.primary, runtime.value.dataDir);
+					sync();
+					let watcher: ReturnType<typeof watch> | undefined;
+					try {
+						watcher = watch(runtime.value.dataDir, { persistent: false }, (_event, file) => {
+							if (
+								file?.toString().startsWith("provider-usage-muse-report.") &&
+								file?.toString().endsWith(".json")
+							)
+								sync();
+						});
+						watcher.on("error", () => {});
+					} catch {
+						/* The optional handoff may not exist on this installation. */
+					}
 					const timer = setInterval(() => {
 						void runCollect({}, bg);
 					}, FOLLOW_REFRESH_MS);
 					timer.unref?.();
-					return { controller, timer };
+					return { controller, timer, watcher, unreport };
 				},
-				({ controller, timer }) => {
+				({ controller, timer, watcher, unreport }) => {
 					clearInterval(timer);
+					watcher?.close();
+					unreport();
 					controller.abort();
 				},
 			);

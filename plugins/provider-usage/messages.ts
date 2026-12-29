@@ -17,7 +17,7 @@ export const messages = providerUsagePlugin.messages({
 		currentChat: "This chat",
 		loading: "Checking provider usage…",
 		empty: "No model providers are configured here yet.",
-		unsupportedHeading: "Without a usage API",
+		unsupportedHeading: "Usage not available",
 		prepaidHeading: "Prepaid balance",
 		extraUsageHeading: "Extra usage & credits",
 		resetsHeading: "Reset credits",
@@ -32,6 +32,7 @@ export const messages = providerUsagePlugin.messages({
 		limitReached: "Limit reached",
 		resetsIn: (when: string) => `Resets ${when}`,
 		unknownWindow: "No active usage recorded yet",
+		awaitingRefresh: "Window ended · awaiting update",
 		unlimited: "Unlimited",
 	},
 });

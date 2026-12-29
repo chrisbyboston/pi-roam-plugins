@@ -1,6 +1,6 @@
 {
 	"name": "@chrisbyboston/pi-roam-provider-usage",
-	"version": "0.1.0",
+	"version": "0.6.0",
 	"type": "module",
 	"description": "Shows remaining subscription quotas, reset countdowns, extra usage and available reset grants for your Pi Roam inference providers.",
 	"license": "MIT",

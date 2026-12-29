@@ -12,6 +12,9 @@ type Input = {
 	signal: AbortSignal;
 	sessionId?: string;
 	onProgress?: (text: string) => void;
+	onUsage?: (usage: Record<string, unknown>) => Promise<void>;
+	onUsageTask?: (task: Promise<void>) => void;
+	reportStart?: Input["start"];
 };
 
 export type ImageBlock = { type: "image"; data: string; mimeType: string };
@@ -196,7 +199,23 @@ export async function runAcp(input: Input): Promise<Turn> {
 				call("initialize", { protocolVersion: 1, clientCapabilities: {} });
 			})
 			.catch(fail);
-		return await turn.promise;
+		const result = await turn.promise;
+		// The answer and ACP cleanup never wait for optional usage reporting.
+		process?.close();
+		process = undefined;
+		if (cli === "muse" && input.onUsage) {
+			const reporting = (async () => {
+				// ACP drops usage/changed. Its successful turn makes Meta issue a fresh
+				// observation, which the official CLI can read without another model call.
+				const usage = await readMuseUsage({ ...input, signal: new AbortController().signal }).catch(
+					() => undefined,
+				);
+				if (usage) await input.onUsage?.(usage);
+			})();
+			input.onUsageTask?.(reporting);
+			void reporting.catch(() => {});
+		}
+		return result;
 	} finally {
 		clearTimeout(timeout);
 		signal.removeEventListener("abort", abort);
@@ -205,7 +224,7 @@ export async function runAcp(input: Input): Promise<Turn> {
 }
 
 // On machines without Palm's wrapper, also refuse an inherited or saved pay-as-you-go key.
-async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout"]) {
+async function readMuseUsage(input: Input, preflight = false): Promise<Record<string, unknown> | undefined> {
 	const env = { META_API_KEY: "" };
 	const decoder = new TextDecoder("utf-8", { fatal: true });
 	let raw = "";
@@ -217,8 +236,8 @@ async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout
 	let check: MachineProcess | undefined;
 	let finished = false;
 	try {
-		const starting = input
-			.start({
+		const starting = (preflight ? input.start : (input.reportStart ?? input.start))
+			.call(null, {
 				argv: ["muse", "usage", "--json"],
 				env,
 				onStdout(chunk) {
@@ -247,14 +266,15 @@ async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout
 		child.closeStdin();
 		const code = await Promise.race([child.exited, stopped.promise]);
 		const status = object(JSON.parse(raw + decoder.decode()));
+		const emptyWindow = !preflight && status.reason === "server_sent_no_usage" && status.allowance === null;
 		if (
 			overflow ||
 			raw.length > 65536 ||
 			code !== 0 ||
-			status.reason ||
-			!Object.keys(object(status.allowance)).length
+			(!emptyWindow && (status.reason || !Object.keys(object(status.allowance)).length))
 		)
 			throw new Error();
+		return status;
 	} catch {
 		input.signal.throwIfAborted();
 		throw new Error(
@@ -267,6 +287,10 @@ async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout
 		check?.close();
 	}
 	input.signal.throwIfAborted();
+}
+
+async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout"]) {
+	await readMuseUsage(input, true);
 	const argv = ["muse", "acp", "--provider", "meta"];
 	const { pin } = input;
 	if (pin) {
@@ -276,5 +300,5 @@ async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout
 			throw new Error("Unsupported Muse model or thinking level");
 		argv.push("--model", pin.model, "-c", `reasoning_effort=${JSON.stringify(pin.thinking)}`);
 	}
-	return input.start({ argv, env, onStdout });
+	return input.start({ argv, env: { META_API_KEY: "" }, onStdout });
 }

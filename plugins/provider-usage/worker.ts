@@ -23,7 +23,7 @@ export default defineFacet((host) => {
 			namespace,
 			description:
 				"Shows remaining subscription quotas, reset times, extra usage/credits and available reset grants " +
-				"for the inference providers this session may use (Anthropic OAuth, OpenAI Codex OAuth, OpenRouter, configured Google AI Studio Prepay). " +
+				"for the inference providers this session may use (Anthropic OAuth, OpenAI Codex OAuth, Google AI Ultra plan (separate Antigravity/agy limits in linkedUsage when bound), Fireworks, OpenRouter, Meta (linked Muse Code subscription only, not API billing), xAI OAuth, linked Refuseless and Google AI Studio dashboards). " +
 				"Pass `refresh: true` to force a fresh read (subject to rate-limit backoff); `provider` narrows a forced refresh to one provider id.",
 			parameters: obj({
 				refresh: opt(bool()),
