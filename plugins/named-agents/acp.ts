@@ -220,7 +220,7 @@ async function startMuse(input: Input, onStdout: MachineProcessOptions["onStdout
 	} catch {
 		input.signal.throwIfAborted();
 		throw new Error(
-			"Muse Code needs a verified subscription. Check that Muse is installed, then run `muse login` and `muse usage` on the working machine. No API fallback.",
+			"Could not verify a Muse subscription. Run `muse usage --json` on the working machine. If signed out, run `muse login`. If usage or acp is unavailable, install or upgrade Muse Code (tested with 1.5.5). No API fallback.",
 		);
 	} finally {
 		finished = true;
