@@ -125,3 +125,20 @@ test("e2e: a session archived before backups were on is backed up, and goes on f
 			return /said before the archive.*said after it came back/.test(saidIn(pulled));
 		});
 	}));
+
+test("e2e: backups go on after Pi restarts", async () => {
+	const s3 = await fakeS3();
+	let server = await testServer({ plugins: plugins("answer-actions", "fork-chat", "s3-backup") }, context);
+	try {
+		const session = await makeChat(server, "Before", null as never, [{ user: "said before the restart" }]);
+		await backUpTo(s3, (await server.host.registry(ServerRuntime, context)).value.dataDir);
+		await until("the session at the bucket", () => headOf(s3, session) !== undefined);
+		server = await server.restart(context);
+		const before = headOf(s3, session);
+		await addTo(server, session, [{ user: "said after the restart" }]);
+		await until("what was said since at the bucket", () => headOf(s3, session) !== before);
+	} finally {
+		await server.close(context);
+		await s3.close();
+	}
+});
