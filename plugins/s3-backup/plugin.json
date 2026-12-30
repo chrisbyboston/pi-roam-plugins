@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "chrisbyboston.s3-backup",
+	"version": "0.1.0",
+	"title": "S3 Backup",
+	"description": "Lets Pi's own backup write to an S3 bucket, and keeps the backup of a session you delete.",
+	"requires": ["pi.backup"]
+}
