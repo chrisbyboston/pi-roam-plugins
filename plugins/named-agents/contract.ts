@@ -3,8 +3,32 @@ import { ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import { named } from "./plugin.ts";
 
 export const messages = named.messages({
-	en: { section: "Named agents", title: "Named agent", read: "Read agent selection" },
-	de: { section: "Benannte Agenten", title: "Benannter Agent", read: "Agentenauswahl lesen" },
+	en: {
+		section: "Named agents",
+		title: "Named agent",
+		read: "Read agent selection",
+		thingName: (role: string) => `${role} · Agent role`,
+		about: "This session’s agent role. Deleting it keeps the chat but drops these instructions and any worker tools.",
+		role: "Role",
+		model: "Model preset",
+		off: "Off",
+		machineDefault: "On · machine default",
+		instructions: "Instructions",
+		copy: "A copy saved when the role was added. Later changes to your named agents don’t affect it.",
+	},
+	de: {
+		section: "Benannte Agenten",
+		title: "Benannter Agent",
+		read: "Agentenauswahl lesen",
+		thingName: (role: string) => `${role} · Agentenrolle`,
+		about: "Die Agentenrolle dieser Sitzung. Beim Löschen bleibt der Chat erhalten, aber diese Anweisungen und die Worker-Tools entfallen.",
+		role: "Rolle",
+		model: "Modellvorgabe",
+		off: "Aus",
+		machineDefault: "An · Standard der Maschine",
+		instructions: "Anweisungen",
+		copy: "Eine Kopie vom Zeitpunkt des Hinzufügens. Spätere Änderungen an deinen benannten Agenten wirken sich nicht aus.",
+	},
 });
 export const Profile = obj({
 	id: str({ min: 1, max: 80, pattern: "^[a-z0-9_-]+$" }),

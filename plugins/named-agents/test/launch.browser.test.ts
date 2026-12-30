@@ -221,6 +221,19 @@ test("imported role delegates to Muse independently of Opie and keeps its own pr
 				assert.doesNotMatch(JSON.stringify(req.tools), /agy_delegate/);
 				assert.doesNotMatch(req.raw, /gemini-4-carbon|muse-ember/);
 				assert.match(req.raw, /muse-spark-1.3 · minimal thinking/);
+				const text = (selector: string) => browser.evaluate(`document.querySelector('${selector}')?.innerText`);
+				// The sidebar item says what it is, and its page what it holds.
+				await browser.wait(`document.querySelector('[data-named-badge]')?.textContent==='Reviewer · Muse Code'`);
+				await browser.click("[data-coding-add]");
+				await browser.settled("[data-coding-add-thing]");
+				assert.equal(await text("[data-coding-add-thing]"), "Reviewer · Agent role");
+				await browser.click("[data-coding-add-thing]");
+				await browser.settled("[data-role-instructions]");
+				assert.match(String(await text("[data-role-page=reviewer]")), /Deleting it keeps the chat/);
+				assert.match(String(await text("[data-role-worker=muse]")), /muse-spark-1.3 · minimal/);
+				assert.match(String(await text("[data-role-worker=antigravity]")), /Off/);
+				await browser.click("[data-role-instructions]");
+				await browser.wait(`document.querySelector('[role=dialog]')?.innerText.includes('You are the reviewer.')`);
 			} else {
 				assert.equal(req.model, "claude-opus-5-6");
 				assert.match(JSON.stringify(req.tools), /agy_delegate/);

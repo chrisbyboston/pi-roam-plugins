@@ -1,4 +1,4 @@
-import { contribute, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, idOf, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
 import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import {
 	AutoAwesomeIcon,
@@ -7,6 +7,8 @@ import {
 	thingPage,
 	useHeld,
 	useMakeIn,
+	useMessages,
+	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComponentEntry } from "@earendil-works/pi-roam/v1/web/kit";
@@ -21,13 +23,14 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ComponentType, cloneElement, isValidElement, useMemo, useState } from "react";
 import { title } from "./choices.ts";
-import { Library, messages, rolesFor, SelectionKind } from "./contract.ts";
+import { Library, messages, rolesFor, type Selection, SelectionKind } from "./contract.ts";
 import { enabled } from "./delegates.ts";
 import { AgentSettings } from "./library.tsx";
 import { opie } from "./opie.generated.ts";
 import styles from "./picker.module.css";
 import { type Pick, Picker } from "./picker.tsx";
 import { named } from "./plugin.ts";
+import { RolePage } from "./role-page.tsx";
 
 export default defineFacet((host, self) => {
 	thingPage(self, SelectionKind, {
@@ -35,6 +38,7 @@ export default defineFacet((host, self) => {
 		icon: AutoAwesomeIcon,
 		views: [],
 		configuration: true,
+		settings: { component: RolePage },
 	});
 	self.contribute(Translations, messages.translations);
 	preferenceSection(self, {
@@ -77,10 +81,14 @@ export default defineFacet((host, self) => {
 	});
 });
 
+const SELECTION = ["selection"] as const;
+const badge = (role: Selection) => [title(role.profile.id), ...enabled(role).map((d) => d.label)].join(" · ");
+
 type Wrapper = { Native: ComponentType<ComposerProps>; props: ComposerProps };
 function NewChat({ Native, props, picker }: Wrapper & { picker: ModelPickerProps }) {
 	const [picked, setPicked] = useState<Pick>();
 	const makeIn = useMakeIn();
+	const { t } = useMessages(messages);
 	// Do not offer the default Antigravity setting before the person's own preference has loaded.
 	const [library] = usePreference(Library);
 	const ready = useHeld(MyPreferences, { key: Library.name }, ["current"]).kind === "ready";
@@ -109,13 +117,7 @@ function NewChat({ Native, props, picker }: Wrapper & { picker: ModelPickerProps
 			created = session;
 		});
 		if (!created) throw new Error("No session was created.");
-		const name = title(agent.profile.id);
-		await makeIn(
-			created,
-			SelectionKind,
-			{ name: [name, ...enabled(agent).map((d) => d.label)].join(" · "), input: agent },
-			ctx,
-		);
+		await makeIn(created, SelectionKind, { name: t("thingName", title(agent.profile.id)), input: agent }, ctx);
 		handOver(created);
 	};
 	if (!pick && !picker.models?.some((r) => r.models.length)) return <Native {...props} send={send} />;
@@ -132,6 +134,7 @@ function NewChat({ Native, props, picker }: Wrapper & { picker: ModelPickerProps
 function Conversation({ Native, props, session }: Wrapper & { session: SessionId }) {
 	const things = useThings(session, { kind: SelectionKind, from: "here" });
 	const picked = things.kind === "ready" ? things.rows.find((r) => r.available) : undefined;
+	const role = useThing(SelectionKind, session, picked && idOf(SelectionKind, picked), SELECTION);
 	const main = useSessionAgent(session, ["main"]);
 	const footer = props.footer;
 	if (
@@ -147,7 +150,7 @@ function Conversation({ Native, props, session }: Wrapper & { session: SessionId
 			footer={cloneElement(footer, {
 				pickers: (
 					<span className={styles.badge} data-named-badge="">
-						{picked.name}
+						{role.kind === "ready" ? badge(role.held.data.selection) : picked.name}
 					</span>
 				),
 			})}

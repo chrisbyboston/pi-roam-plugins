@@ -99,3 +99,9 @@
 .option > :last-child {
 	align-self: center;
 }
+.instructions {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}

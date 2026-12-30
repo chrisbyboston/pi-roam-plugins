@@ -4,6 +4,8 @@ In **Coding → New session**, open the model menu. Type to filter agents and mo
 
 Use the normal Send button. You can switch before sending without losing your draft, attachments, or working folder. The session gets a snapshot of the role before the first message is handed over. Each chat starts fresh with no extra memory. Start another chat to change roles.
 
+The session's **`<Role>` · Agent role** item (under **+**, or in the sidebar with **Show all things**) shows the role, model preset, workers and full instructions it holds. Deleting it keeps the chat but drops the instructions and worker tools.
+
 ## ACP workers
 
 In **Manage agents…** (or **Preferences → Named agents**), choose Antigravity, Muse Code, both, or neither for each role. The agent’s own model and thinking level stay in charge. Only the main agent in a new named chat gets the selected tools. Existing chats keep their original selection. Opie starts with Antigravity; Muse is opt-in for everyone.
