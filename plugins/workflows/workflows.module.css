@@ -1,0 +1,286 @@
+/*
+ * Styles for the Workflows side pane, Inbox pause form, and Settings page.
+ * Uses Elanor semantic tokens and stays readable and free of horizontal overflow on phone and desktop widths.
+ */
+
+.pane {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-medium);
+	block-size: 100%;
+	min-inline-size: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	box-sizing: border-box;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.empty {
+	padding: var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: center;
+}
+
+.runCard {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-surface-primary);
+	min-inline-size: 0;
+}
+
+.runHeader {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.runTitleRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.runId {
+	font: var(--semantic-typography-ui-primary-strong);
+	color: var(--semantic-color-text-primary);
+}
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	font: var(--semantic-typography-ui-tertiary);
+	background: var(--semantic-color-surface-secondary);
+	color: var(--semantic-color-text-secondary);
+	white-space: nowrap;
+}
+
+.badgeRunning {
+	background: var(--semantic-color-surface-accent-subtle, var(--semantic-color-surface-secondary));
+	color: var(--semantic-color-text-accent, var(--semantic-color-text-primary));
+}
+
+.badgePaused {
+	background: var(--semantic-color-surface-warning-subtle, var(--semantic-color-surface-secondary));
+	color: var(--semantic-color-text-warning, var(--semantic-color-text-primary));
+}
+
+.badgeDone {
+	background: var(--semantic-color-surface-positive-subtle, var(--semantic-color-surface-secondary));
+	color: var(--semantic-color-text-positive, var(--semantic-color-text-primary));
+}
+
+.badgeFailed {
+	background: var(--semantic-color-surface-negative-subtle, var(--semantic-color-surface-secondary));
+	color: var(--semantic-color-text-negative, var(--semantic-color-text-primary));
+}
+
+.requestText {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.meta {
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding-block-start: var(--semantic-dimension-space-gap-x-small);
+	border-block-start: 1px solid var(--semantic-color-border-secondary, var(--semantic-color-border-primary));
+}
+
+.sectionHeading {
+	margin: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.stepList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.stepRow {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-surface-secondary);
+	min-inline-size: 0;
+}
+
+.stepTop {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.stepNameGroup {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.stepName {
+	font: var(--semantic-typography-ui-secondary-strong, var(--semantic-typography-ui-primary-strong));
+	color: var(--semantic-color-text-primary);
+}
+
+.stepSummary {
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.revisions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.revisionChip {
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-secondary);
+	background: var(--semantic-color-surface-primary);
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	padding: 1px 6px;
+	max-inline-size: 100%;
+	overflow-wrap: anywhere;
+}
+
+.evidenceBlock {
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-surface-secondary);
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-primary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-block-size: 16rem;
+	overflow-y: auto;
+}
+
+.pauseBox {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	border: 1px solid var(--semantic-color-border-warning, var(--semantic-color-border-primary));
+	background: var(--semantic-color-surface-secondary);
+	min-inline-size: 0;
+}
+
+.pauseForm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.textarea {
+	inline-size: 100%;
+	min-block-size: 4.5rem;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-surface-primary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	resize: vertical;
+	box-sizing: border-box;
+}
+
+.actionsRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.settingsStack {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-inline-size: 0;
+}
+
+.roleCard {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	min-inline-size: 0;
+}
+
+.fieldGroup {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.fieldLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.codeTextarea {
+	inline-size: 100%;
+	min-block-size: 5rem;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-surface-primary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-code-secondary);
+	resize: vertical;
+	box-sizing: border-box;
+}
+
+.news {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
